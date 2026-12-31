@@ -63,8 +63,6 @@ change:
       Undeclared JSON Schema output remains rejected for this exact combination.
     - The actual Alibaba CN Qwen3.5-plus output rule binds the unchanged W2 answer
       budget to max_tokens; no inferred total-thinking cap or persisted default is added.
-    - Saved-outlet auxiliary prompt generation consumes normalized text and configured
-      defaults, closes streams, propagates cancellation and never adds an outer retry.
     - Long-text entry points reuse the unchanged truncation preparation with the saved
       outlet sender; missing capacity fails explicitly. VLM is excluded by user scope.
     - Sync cancellation shuts down owned sockets but defers client close to the request
@@ -93,8 +91,7 @@ change:
     - test/sdk/core/model_service/test_outlet_binding.py
     - test/sdk/core/model_service/test_gateway_long_text_outlet.py
     - test/sdk/core/models/test_openai_long_context_model.py
-    - test/sdk/core/model_service/test_prompt_generation_outlet.py
-    - test/backend/utils/test_llm_utils.py
+    - test/backend/services/test_model_runtime_commands.py
     - test/sdk/core/model_service/test_backend_snapshot_hydration.py
     - test/backend/services/test_model_gateway_service.py
     - test/backend/agents/test_create_agent_info.py

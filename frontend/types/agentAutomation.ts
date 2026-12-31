@@ -96,6 +96,7 @@ export interface AgentAutomationRun {
 export interface AgentAutomationProposalData {
   ui_state?: "PREPARING";
   proposal_id?: number | null;
+  expires_at?: string | null;
   conversation_id?: number | null;
   confidence?: number;
   intent_analysis_source?: "llm" | "rule" | "existing";

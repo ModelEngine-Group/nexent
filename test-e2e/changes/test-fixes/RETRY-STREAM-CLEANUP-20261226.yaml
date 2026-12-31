@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: RETRY-STREAM-CLEANUP-20261226
+  change_type: test-fix
+  title: Align retry budgets, capture creator events and confirm deferred deletion
+  description: >-
+    Validate the A2A timeout from the management configuration repository and
+    exercise three authenticated attempts at ten seconds each. Collect Jiuwen
+    events from the live fetch stream. Wait up to three minutes for an owned
+    knowledge deletion receipt and retain failure details on timeout.
+  affected_features:
+    existing:
+    - F-092
+    - F-096
+    - AGENT-CORE-CONFIG
+    - V5-PW-AGENT-02
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - CTR-038
+    - CTR-043
+    - JIUWEN-CREATOR-RESOURCES-D4-001
+    - PW-AGENT-02
+    retired: []

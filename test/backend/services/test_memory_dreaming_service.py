@@ -1,58 +1,42 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contextlib import contextmanager
+import json
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 import pytest
 from management.services.memory.dreaming.service import (
-    DreamingConflictError,
     DreamingRunError,
     MemoryDreamingService,
 )
+from test.common.memory_trace import memory_trace
 
 
 @pytest.fixture(autouse=True)
 def mock_automatic_memory_policy(monkeypatch):
     package = "management.services.memory.dreaming.service"
+    from management.services.memory.dreaming import service as dreaming
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", lambda *_, **__: dreaming._utcnow())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_run_state", lambda *_: ("running", None, "2026-12-18T00:15:00Z"))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "has_other_draft", lambda *_: False)
+    monkeypatch.setattr(dreaming, "get_db_session", lambda: nullcontext(object()))
     monkeypatch.setattr(f"{package}.dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(f"{package}.source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(f"{package}.get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
-
-
-@contextmanager
-def lock(value):
-    yield value
-
-
-def test_ac007_lock_busy_skips(monkeypatch):
     monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.create_audit",
-        lambda *_: 41,
+        f"{package}.get_config_snapshot",
+        lambda: {
+            "RECENCY_HALF_LIFE_DAYS": 14,
+            "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+        },
     )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(False),
-    )
-    finish = MagicMock()
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit", finish
-    )
-    result = MemoryDreamingService(record_service=MagicMock()).run(
-        tenant_id="t", user_id="u", agent_id="a"
-    )
-    assert result == {"run_id": 41, "status": "skipped", "reason": "lock_busy"}
-    finish.assert_called_once_with(41, status="skipped", reason="lock_busy")
+    monkeypatch.setattr(f"{package}.memory_dreaming_db.read_evidence_checkpoint", lambda *_: (None, set()))
 
 
-@pytest.mark.parametrize(
-    "thresholds, generation_status",
-    [
-        ({}, "summarized"),
-        ({"long_term_length_tolerance_percent": 0}, "mechanical_fallback"),
-    ],
-)
-def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, generation_status):
+def test_dreaming_plans_evidence_from_light_rem_and_deep(monkeypatch, memory_trace):
+    from management.services.memory.dreaming import service as dreaming
+
     now = datetime.utcnow()
     record = {
         "memory_id": 7,
@@ -77,17 +61,12 @@ def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, gener
         "concept_tags": [],
     }
     monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.create_audit",
-        lambda *_: 42,
-    )
-    monkeypatch.setattr(
         "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(True),
+        lambda *_: nullcontext(True),
     )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.update_audit",
-        lambda *_args, **_kwargs: True,
-    )
+    update_audit = MagicMock()
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", update_audit)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "requeue", MagicMock())
     finish = MagicMock(return_value=True)
     monkeypatch.setattr(
         "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit",
@@ -95,7 +74,7 @@ def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, gener
     )
     monkeypatch.setattr(
         "management.services.memory.dreaming.service.memory_dreaming_db.get_thresholds",
-        lambda *_args: {"long_term_max_chars": 100, **thresholds},
+        lambda *_args: {"long_term_max_chars": 100},
     )
     monkeypatch.setattr(
         "management.services.memory.dreaming.service.memory_retrieval_hit_db.aggregate_dreaming_stats",
@@ -115,10 +94,6 @@ def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, gener
         "management.services.memory.dreaming.service.memory_record_db.list_memory_records",
         lambda *_args, **_kwargs: [record],
     )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_record_db.find_by_idempotency",
-        lambda *_args, **_kwargs: None,
-    )
     update_record = MagicMock(return_value=True)
     monkeypatch.setattr(
         "management.services.memory.dreaming.service.memory_record_db.update_memory_record",
@@ -128,64 +103,43 @@ def test_ac001_ac006_full_run_and_idempotency_key(monkeypatch, thresholds, gener
         "management.services.memory.dreaming.service.memory_record_db.apply_dreaming_phase",
         lambda *_args, **_kwargs: True,
     )
-    record_service = MagicMock()
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_long_term_db.get_active",
-        lambda *_args: None,
+    monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: None)
+    result = MemoryDreamingService().run(
+        tenant_id="t", user_id="u", agent_id="a", run_id=42,
+        min_score=0, min_recall_count=0, min_unique_queries=0,
     )
-    create_version = MagicMock(
-        return_value={"version_id": 1, "version_no": 1, "is_active": True}
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_long_term_db.create_and_activate",
-        create_version,
-    )
-    text = "## Transaction Preferences\n\n- Always prefer stable transaction rollback behavior"
-    summary = text + "x" * (104 - len(text))
-    result = MemoryDreamingService(
-        record_service=record_service,
-        summarizer=lambda _request: __import__(
-            "nexent.memory.dreaming", fromlist=["DreamingSummarizationOutput"]
-        ).DreamingSummarizationOutput(
-            markdown=summary
-        ),
-    ).run(
-        tenant_id="t",
-        user_id="u",
-        agent_id="a",
-        min_score=0,
-        min_recall_count=0,
-        min_unique_queries=0,
-    )
-    assert result["status"] == "completed"
-    assert result["light_count"] == 1
-    assert result["promoted_count"] == 1
+    assert result["status"] == "queued"
+    saved = update_audit.call_args.args[1]
+    assert saved["draft"]["config"]["long_term_max_chars"] == 100
+    assert saved["decisions"][0]["reason"] == "processing_deferred"
+    finish.assert_not_called()
     light_payload = update_record.call_args_list[0].args[2]
     assert light_payload["recall_count"] == 4
     assert light_payload["daily_count"] == 2
     assert light_payload["grounded_count"] == 1
     assert light_payload["query_hashes"] == ["q1", "q2"]
-    assert result["version"]["version_no"] == 1
-    version_payload = create_version.call_args.kwargs
-    assert version_payload["expected_active_version_id"] is None
-    assert version_payload["evidence_ids"] == ["7"]
-    assert version_payload["source"] == "dreaming"
-    assert version_payload["generation_audit"]["status"] == generation_status
-    finish_payload = finish.call_args.kwargs
-    assert finish_payload["published_version_id"] == 1
-    assert finish_payload["decisions"] == result["decisions"]
-    assert "result_json" not in finish_payload
+    spans = memory_trace()
+    evidence = json.loads(spans["memory.dreaming.evidence_window"].attributes["output.value"])
+    assert evidence["candidates"]["sample"] == [{"id": 7, "content": record["content"]}]
+    light = spans["memory.dreaming.light"]
+    assert json.loads(light.attributes["output.value"])["sample"][0]["hits"] == 4
+    assert light.events[0].attributes["memory.record_id"] == 7
+    rem = spans["memory.dreaming.rem"]
+    assert json.loads(rem.attributes["output.value"])["classified"]["sample"][0]["id"] == 7
+    assert rem.events[0].name == "memory.candidate"
+    deep = spans["memory.dreaming.deep"]
+    assert json.loads(deep.attributes["output.value"])["eligible"]["sample"][0]["id"] == 7
+    assert deep.events[0].name == "memory.decision"
+    run = spans["memory.dreaming"]
+    assert json.loads(run.attributes["output.value"])["decisions"]["sample"][0]["event"] == "DEFER"
+    assert run.events[0].attributes["memory.record_id"] == 7
 
 
 @pytest.mark.parametrize("failing_read", ["list_memory_records", "aggregate_dreaming_stats"])
 def test_ac008_failure_is_audited(monkeypatch, failing_read):
     monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.create_audit",
-        lambda *_: 43,
-    )
-    monkeypatch.setattr(
         "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(True),
+        lambda *_: nullcontext(True),
     )
     storage_error = RuntimeError("database unavailable")
     monkeypatch.setattr(
@@ -198,13 +152,13 @@ def test_ac008_failure_is_audited(monkeypatch, failing_read):
     )
     finish = MagicMock()
     monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit", finish
+        "management.services.memory.dreaming.service.memory_dreaming_db.discard_draft", finish
     )
-    service = MemoryDreamingService(record_service=MagicMock())
+    service = MemoryDreamingService()
     publish = MagicMock()
-    monkeypatch.setattr(service, "_build_version", publish)
+    monkeypatch.setattr("management.services.memory.dreaming.service.drafts.advance", publish)
     with pytest.raises(DreamingRunError) as exc_info:
-        service.run(tenant_id="t", user_id="u", agent_id="a")
+        service.run(tenant_id="t", user_id="u", agent_id="a", run_id=43)
     assert exc_info.value.__cause__ is storage_error
     assert finish.call_args.kwargs["status"] == "failed"
     assert "RuntimeError" in finish.call_args.kwargs["error"]
@@ -213,63 +167,13 @@ def test_ac008_failure_is_audited(monkeypatch, failing_read):
 
 
 def test_run_rejects_empty_ids():
-    service = MemoryDreamingService(record_service=MagicMock())
+    service = MemoryDreamingService()
     with pytest.raises(DreamingRunError, match="required"):
-        service.run(tenant_id="", user_id="u", agent_id="a")
+        service.run(tenant_id="", user_id="u", agent_id="a", run_id=42)
     with pytest.raises(DreamingRunError, match="required"):
-        service.run(tenant_id="t", user_id="", agent_id="a")
+        service.run(tenant_id="t", user_id="", agent_id="a", run_id=42)
     with pytest.raises(DreamingRunError, match="required"):
-        service.run(tenant_id="t", user_id="u", agent_id="")
-
-
-def test_run_with_preexisting_run_id(monkeypatch):
-    update = MagicMock(return_value=True)
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.update_audit", update
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(False),
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit",
-        lambda *_args, **_kwargs: True,
-    )
-
-    service = MemoryDreamingService(record_service=MagicMock())
-    result = service.run(
-        tenant_id="t", user_id="u", agent_id="a", run_id=100
-    )
-
-    assert result["status"] == "skipped"
-    update.assert_called_once_with(
-        100, {"status": "running", "current_phase": "light"}
-    )
-
-
-def test_run_non_manual_trigger_creates_audit(monkeypatch):
-    create_audit = MagicMock(return_value=55)
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.create_audit",
-        create_audit,
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.try_scope_lock",
-        lambda *_: lock(False),
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.service.memory_dreaming_db.finish_audit",
-        lambda *_args, **_kwargs: True,
-    )
-
-    service = MemoryDreamingService(record_service=MagicMock())
-    service.run(
-        tenant_id="t", user_id="u", agent_id="a", trigger_source="scheduler"
-    )
-
-    create_audit.assert_called_once_with(
-        "t", "u", "a", trigger_source="scheduler"
-    )
+        service.run(tenant_id="t", user_id="u", agent_id="", run_id=42)
 
 
 def test_list_audits_delegates(monkeypatch):
@@ -278,7 +182,7 @@ def test_list_audits_delegates(monkeypatch):
         "management.services.memory.dreaming.service.memory_dreaming_db.list_audits", mock_list
     )
 
-    service = MemoryDreamingService(record_service=MagicMock())
+    service = MemoryDreamingService()
     result = service.list_audits("t", "u", agent_id="a", run_id=1, limit=50)
 
     assert result == [{"run_id": 1}]
@@ -312,7 +216,7 @@ def test_expired_window_evidence_does_not_count_toward_promotion(monkeypatch):
         "recall_count": 30, "daily_count": 3, "grounded_count": 3,
         "query_hashes": ["old1", "old2", "old3"], "recall_days": ["2026-08-01"],
     }
-    candidate, = MemoryDreamingService(record_service=MagicMock())._run_rem("t", [record], {})
+    candidate, = MemoryDreamingService()._run_rem("t", [record], {})
     assert candidate.recall_count == 0
     assert candidate.daily_count == 0
     assert candidate.query_hashes == []
@@ -324,10 +228,10 @@ def test_queued_dreaming_checks_current_policy(monkeypatch):
 
     monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: False)
     monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
-    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: lock(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
     finish = MagicMock()
-    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", finish)
-    service = MemoryDreamingService(record_service=MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "discard_draft", finish)
+    service = MemoryDreamingService()
     read_sources = MagicMock()
     monkeypatch.setattr(service, "_eligible_source_records", read_sources)
 
@@ -338,34 +242,75 @@ def test_queued_dreaming_checks_current_policy(monkeypatch):
     finish.assert_called_once_with(9, status="skipped", reason="memory_disabled")
 
 
-@pytest.mark.parametrize("revoked_scope", ["tenant", "source"])
-def test_dreaming_rechecks_policy_after_summary_before_publish(monkeypatch, revoked_scope):
+def test_run_reads_recency_half_life_from_changed_snapshot(monkeypatch):
     from management.services.memory.dreaming import service as dreaming
 
-    state = {"tenant": True, "source": True}
-    create = MagicMock()
-    active = {"version_id": 99, "content": "previous memory", "source": "manual", "evidence_ids": ["7"]}
+    values = {
+        "RECENCY_HALF_LIFE_DAYS": 14,
+        "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+    }
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(dreaming, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", lambda *_: {})
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", MagicMock())
+    service = MemoryDreamingService()
+    candidate = SimpleNamespace(memory_id=1, noise=0)
+    decision = SimpleNamespace(
+        candidate=candidate, promote=False, score=0.0, reason="test",
+        metrics=SimpleNamespace(signal_count=1, context_diversity=1), archive_suggested=False,
+    )
+    monkeypatch.setattr(service, "_eligible_source_records", lambda *_: [])
+    monkeypatch.setattr(service, "_run_light", lambda *_: {})
+    monkeypatch.setattr(service, "_run_rem", lambda *_: [candidate])
+    monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: {"evidence_ids": ["1"]})
+    select = MagicMock(return_value=[decision])
+    monkeypatch.setattr(dreaming, "select_candidates", select)
 
-    def summarize(**kwargs):
-        assert kwargs["parent_units"][0].content == "previous memory"
-        assert kwargs["new_units"][0].evidence_ids == ["10"]
-        state[revoked_scope] = False
-        return object()
+    service.run(tenant_id="t", user_id="u", agent_id="__user__", run_id=5)
+    values["RECENCY_HALF_LIFE_DAYS"] = 21
+    service.run(tenant_id="t", user_id="u", agent_id="__user__", run_id=5)
 
-    monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: active)
-    monkeypatch.setattr(dreaming.memory_long_term_db, "create_and_activate", create)
-    monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: state["tenant"])
-    monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: state["source"])
-    monkeypatch.setattr(dreaming, "get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
-    unit = SimpleNamespace(unit_id="new-evidence", content="new memory", evidence_ids=["10"])
-    monkeypatch.setattr(dreaming, "units_from_decisions", lambda *_, **__: [unit])
-    monkeypatch.setattr(dreaming, "build_user_memory_summary", summarize)
-    service = dreaming.MemoryDreamingService(record_service=MagicMock(), summarizer=MagicMock())
-    candidate = SimpleNamespace(memory_id=10, agent_id="4")
+    assert [
+        call.kwargs["recency_half_life_days"] for call in select.call_args_list
+    ] == [14, 21]
 
-    with pytest.raises(dreaming.DreamingDisabledError):
-        service._build_version("t", "u", "__user__", 1, [SimpleNamespace(candidate=candidate)])
-    create.assert_not_called()
+
+def test_run_reads_lease_deadline_from_changed_snapshot(monkeypatch):
+    from management.services.memory.dreaming import service as dreaming
+
+    values = {
+        "RECENCY_HALF_LIFE_DAYS": 14,
+        "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+    }
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(dreaming, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(dreaming, "monotonic", lambda: 1000.0)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", lambda *_: {})
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", MagicMock())
+    deadlines = []
+
+    def read_cutoff(tenant_id, user_id, deadline=None):
+        deadlines.append(deadline)
+        return dreaming._utcnow()
+
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_cutoff", read_cutoff)
+    service = MemoryDreamingService()
+    monkeypatch.setattr(service, "_eligible_source_records", lambda *_: [])
+    monkeypatch.setattr(service, "_run_light", lambda *_: {})
+    monkeypatch.setattr(service, "_run_rem", lambda *_: [])
+    monkeypatch.setattr(dreaming, "select_candidates", lambda *_args, **_kwargs: [])
+
+    service.run(tenant_id="t", user_id="u", agent_id="a", run_id=5)
+    values["DREAMING_SCHEDULER_LEASE_SECONDS"] = 30.0
+    service.run(tenant_id="t", user_id="u", agent_id="a", run_id=5)
+
+    assert deadlines == [1120.0, 1030.0]
 
 
 def test_dreaming_source_queries_only_eligible_agent_memories(monkeypatch):
@@ -399,27 +344,51 @@ def test_dreaming_no_publication_reports_specific_audit_reason(monkeypatch, deci
     from management.services.memory.dreaming import service as dreaming
 
     finish = MagicMock()
-    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: lock(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
     monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", lambda *_: {})
     monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", finish)
-    service = MemoryDreamingService(record_service=MagicMock())
+    service = MemoryDreamingService()
     candidate = SimpleNamespace(memory_id=1, noise=0)
     decision = SimpleNamespace(
         candidate=candidate, promote=decision_kind, score=1.0, reason="test",
         metrics=SimpleNamespace(signal_count=1, context_diversity=1), archive_suggested=False,
     )
-    release = MagicMock(return_value=None)
     monkeypatch.setattr(service, "_eligible_source_records", lambda *_: [])
     monkeypatch.setattr(service, "_run_light", lambda *_: {})
     monkeypatch.setattr(service, "_run_rem", lambda *_: [] if decision_kind is None else [candidate])
-    monkeypatch.setattr(service, "_build_version", release)
+    monkeypatch.setattr(dreaming.memory_long_term_db, "get_active", lambda *_: {"evidence_ids": ["1"]})
     monkeypatch.setattr(dreaming, "select_candidates", lambda *_args, **_kwargs: [] if decision_kind is None else [decision])
 
     result = service.run(tenant_id="t", user_id="u", agent_id="__user__", run_id=5)
     assert result["status"] == "completed"
     assert result["reason"] == reason
-    assert result["version"] is None
     assert finish.call_args.kwargs["reason"] == reason
-    assert finish.call_args.kwargs["published_version_id"] is None
-    assert release.called is (decision_kind is True)
+
+
+@pytest.mark.parametrize(("days_since_checkpoint", "lookback"), [(1, 1), (10, 7)])
+def test_dreaming_window_uses_latest_successful_boundary_and_keeps_scoring_window(
+    monkeypatch, days_since_checkpoint, lookback,
+):
+    from management.services.memory.dreaming import service as dreaming
+
+    now = datetime(2026, 12, 17, 12)
+    prior = now - timedelta(days=days_since_checkpoint)
+    monkeypatch.setattr(dreaming, "_utcnow", lambda: now)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_checkpoint", lambda *_: (prior, {8}))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "get_thresholds", MagicMock(return_value={}))
+    finish = MagicMock(return_value=True)
+    monkeypatch.setattr(dreaming.memory_dreaming_db, "finish_audit", finish)
+    stats = MagicMock(return_value=[])
+    monkeypatch.setattr(dreaming.memory_retrieval_hit_db, "aggregate_dreaming_stats", stats)
+    service = MemoryDreamingService()
+    read = MagicMock(return_value=[])
+    monkeypatch.setattr(service, "_eligible_source_records", read)
+
+    service.run(tenant_id="t", user_id="u", agent_id="7", run_id=10)
+
+    read.assert_called_once_with("t", "u", "7", (now - timedelta(days=lookback), now), {8})
+    stats.assert_called_once_with("t", "u", "7", since=now - timedelta(days=7), through=now, memory_ids=[])
+    assert finish.call_args.kwargs["evidence_through"] == now

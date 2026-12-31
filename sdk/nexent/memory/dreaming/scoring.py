@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """OpenClaw-compatible Deep Sleep scoring and deterministic selection."""
 
 from __future__ import annotations
@@ -75,8 +77,8 @@ def compute_metrics(
     light_strength = clamp_score(math.log1p(max(0, candidate.light_hits)) / math.log1p(6))
     rem_strength = clamp_score(math.log1p(max(0, candidate.rem_hits)) / math.log1p(6))
     phase_boost = clamp_score(
-        0.06 * light_strength * _recency(candidate.last_light_at, now, 14)
-        + 0.09 * rem_strength * _recency(candidate.last_rem_at, now, 14)
+        0.06 * light_strength * _recency(candidate.last_light_at, now, recency_half_life_days)
+        + 0.09 * rem_strength * _recency(candidate.last_rem_at, now, recency_half_life_days)
     )
     return DreamingMetrics(
         signal_count=signal_count,

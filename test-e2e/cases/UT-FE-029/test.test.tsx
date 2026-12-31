@@ -1,7 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { describe, expect, it } from "vitest";
 import {
   collectStream,
-  restoreHistory,
   summaryEvent,
   summaryParts,
 } from "../../infra/automation/d1/frontend/newchat-fixture";
@@ -11,11 +12,13 @@ describe("UT-FE-029 newchat SSE history summaries", () => {
     const results = await collectStream([
       summaryEvent({
         status: "accepted",
+        display_id: "maintenance:test-turn:1",
         covered_through_message_id: 4,
         summary: "older",
       }),
       summaryEvent({
         status: "accepted",
+        display_id: "maintenance:test-turn:1",
         covered_through_message_id: 4,
         summary: "newer",
       }),
@@ -27,6 +30,7 @@ describe("UT-FE-029 newchat SSE history summaries", () => {
         name: "history-summary",
         data: {
           status: "accepted",
+          display_id: "maintenance:test-turn:1",
           covered_through_message_id: 4,
           summary: "newer",
         },

@@ -1,0 +1,81 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-UPGRADE-D5-001
+  feature_id: F-173
+  requirement_ids: [DEPLOY-UNIFIED-UPGRADE-20261217, DEPLOY-LATEST-SELF-UPGRADE-20261224, DEPLOY-DOCKER-REUSE-DATA-20261224, DEPLOY-DOCKER-MANAGEMENT-PREFLIGHT-20261225]
+  business_rule_ids: [F-173-RULE-15]
+  title: 原业务进程运行时完成 Compose 与 Helm 升级准备、失败重试和恢复
+  type: DEPLOYMENT
+  priority: P0
+  status: manual
+  automation: manual
+  objective: 按环境分别记录 Compose 与 Helm 的停写、备份及恢复结果。Docker 环境只验收 Compose，不计作 Helm 已通过。
+  preconditions:
+  - 按所选环境使用独占 Docker 主机或 Kubernetes 集群，具备原部署和在线或离线目标版本，运维可暂停外部请求和自动任务。
+  test_data:
+    seed: 已有账号、历史会话、附件、工具和可调用的工作台。另备旧认证账号库及可恢复的数据库备份和 ES 快照。
+  steps:
+  - order: 1
+    action: 分别在空环境、已有配置的空环境、只有历史数据、应用异常、查询失败的环境执行 bash deploy.sh docker 或 bash deploy.sh k8s。在无项目容器和命名卷的 Docker 环境中保留原配置与数据，分别通过默认路径、保存的 ROOT_DIR、--root-dir、交互输入和 --reuse-from 重新部署。模拟 Docker 安装在工作台初始化时中断，保留 PostgreSQL、Redis、MinIO 和 Elasticsearch 四个容器，修复原因后重跑 bash deploy.sh docker。核对原挂载、文件权限及业务样本，另测普通文件路径、遗留项目命名卷和冲突的升级锁。正常部署后记录容器 ID、Pod UID、镜像和数据并停写。从源码和离线包分别追加 --reuse-from DIR 指向其他目录的旧部署，核对旧配置及目标配置、挂载和镜像加载记录。在 Linux 和使用原生 Windows Python 的 Git Bash 中，使用带空格的目录执行 Docker 升级及回退。各操作期间从另一目录对同一数据目录发起升级和回退。检查锁和容器清单，验证正常退出、失败和 Ctrl+C 后可重试。单独模拟残留锁，确认无任务后手工清理再试。再次执行部署命令，分别验证默认路径、自定义 --backup-dir PATH、不可写目录和空间不足。
+    expected: 两个入口均能读取原挂载和备份映射。Docker 原子创建 .nexent-upgrade.lock.d，竞争者在修改配置或数据前退出，不创建锁容器。持有者正常结束、失败或处理中断后释放自己的锁。残留锁阻止重试并提示核对持有者，缺失或损坏的记录也不会触发自动删除。跨目录复用时原配置不变，目标配置补齐新变量，Docker 挂载仍指向原数据，在线入口不自动加载离线镜像。Docker 忽略旧用户目录。无项目命名卷时，仅保留非空 ROOT_DIR 或同时保留四个基础设施容器均按安装流程复用数据，不自动备份，原账号和样本可读，数据库文件权限保持不变。不存在的目录可创建，非目录或锁冲突时中止。Docker 管理容器未运行或归属冲突、Kubernetes 管理服务未就绪、查询失败、遗留的 Docker 项目卷和未授权复用的 Kubernetes 存储仍阻止部署。已有正常应用自动升级，旧管理镜像为非 latest 时无需交互确认即备份到 ~/nexent-backups 或自定义目录，原应用仍运行。只计量和备份 PostgreSQL、技能、项目配置及已有的 Docker nginx 目录，保留原路径和自定义 PVC 名，轨迹、监控、工作区、旧 Supabase 和无关 PVC 不复制。物理备份失败不执行迁移。
+  - order: 2
+    action: 在各自独立副本中依次模拟账号源不可达、无效 SQL、损坏的必需技能和工作台发布冲突。观察应用实例身份和迁移日志。Docker 分别准备运行中、失败退出和成功退出的旧迁移容器，核对旧任务处置与临时 Config 容器退出情况。
+    expected: 必要步骤失败退出非零，无全局停止、缩零或新版替换。临时资源释放，未报告可以恢复写入。Docker 仅移除成功退出的旧迁移服务，保留失败容器日志，遇到活动迁移时阻止本次部署。
+  - order: 3
+    action: 修复后重新升级并重复执行。核对六阶段日志，第 4 阶段只调用一次账号入口，按需准备旧账号源并按文件顺序执行 SQL，检查 v2.5.0 邮箱索引、v2.9.0 账号导入、后续迁移、工具和技能、工作台发布顺序及管理员。通过两端的官方智能体脚本安装 Profile，检查挂载并重建 Config，运行沙箱文件工具。验证登录、历史会话、附件及新工具调用。
+    expected: 第 4 阶段完成初始化前原实例持续运行，第 5 阶段按需更新，第 6 阶段验收，服务就绪，工作台不重复发布，原备份仍在。需要导入时，两端由独立 Management 任务按顺序迁移，初始化按相同校验和跳过已完成的 SQL。其他情况由原初始化任务执行 SQL。临时任务自动回收，Compose 启动应用时无额外迁移服务。Docker 在 ROOT_DIR 下独立挂载 official-skills-zip（只读）、official-agents 和 agent-workspace。Kubernetes 的 Profile 保存在工作区 PVC。重建后官方智能体可见，运行文件可读写，两端均不创建或改写旧用户目录。
+  - order: 4
+    action: 在隔离副本中制造新版 Config 未就绪。分别破坏最近恢复点的清单、备份文件、旧版目录或镜像，替换测试卷绑定，尝试 bash deploy.sh --rollback docker 或 k8s。另测无 rollback.json 的旧备份。核对恢复点选择、运行状态和数据。
+    expected: 预检失败退出非零，不停止业务或覆盖数据，不跳过失效的最近恢复点。
+  - order: 5
+    action: 在源码与离线包中，向默认目录加入其他平台和实例的备份，修改较早备份的文件时间，验证按目录名时间选择当前实例最近的恢复点。将完整备份移动到自定义位置，用 --backup-dir 指定该升级目录，确认不依赖用户目录下的额外索引。使用 --reuse-from 指向重新准备的旧版目录，注入 --verify-script 验收失败，排除故障后以同一命令重试。核对 PostgreSQL、技能、配置、官方包、旧 Supabase 卷、保留存储样本、服务镜像、原副本和业务读写。再次回退，确认拒绝重复覆盖。分别回退到 Docker v2.4.0 和 v2.6.0，检查 Config、Runtime 两阶段探测路径，对新版注入就绪接口错误并检查超时提示。另在 Docker Desktop 的 WSL 测试实例上，保留使用同一镜像不同标签的 MinIO，回退后再次升级。分别让 Runtime 的技能挂载经中转路径指向原目录和其他目录，核对部署日志，最后清理自建资源。
+    expected: 先展示版本和覆盖范围，再无交互停服覆盖，不另存新版数据。验收失败保持停写并可重试。恢复后原样本可读，未选数据和卷绑定保留，旧服务和副本恢复，重复命令不覆盖。v2.4.0 通过 /docs 确认应用响应，v2.6.0 仍要求 /health/ready 成功。探测失败不得报告成功，超时提示包含服务名和探测路径。同一目录的中转挂载允许继续升级，保留服务的镜像 ID 必须一致。挂载指向其他目录时，在备份和迁移前退出，日志包含服务和目录。备份原件未变，锁和临时资源清理完成。
+  - order: 6
+    action: 在两个平台分别从正式标签升级至 latest，再从 latest 升级至 latest 和正式标签，交替使用默认目录和 --backup-dir。另测自定义旧标签以及仅其他服务使用 latest。核对阶段日志、锁、备份和迁移结果。尝试默认回退、指定历史 latest 恢复点以及指定受支持的旧恢复点，最后清理测试实例。
+    expected: 仅旧管理镜像为 latest 时跳过配置和数据备份，明确警告无法回退，仍保留互斥、迁移、切换及验收，退出后清理临时目录。默认回退不会自动选择更早备份，显式回退到 latest 在停服前被拒绝。显式选择其他有效版本仍可恢复。
+  - order: 7
+    action: 在独占且已停写的 Docker 测试副本中，分别使用 nexent-management 和旧版 nexent-config。使原容器因等待目标迁移而保持 running，分别在健康状态为 starting、unhealthy 时执行 bash deploy.sh docker。核对升级识别、备份策略、迁移记录及切换结果。另测容器处于 exited、paused、restarting 状态，归属其他项目，新旧管理容器并存，或无法读取状态。最后在隔离副本中让切换后的管理容器持续不健康并等待验收超时。
+    expected: 运行中的原容器即使健康检查未通过也进入升级，沿用旧镜像标签对应的备份策略，必要初始化完成后才更新服务。非 running 状态、归属冲突、新旧管理容器并存或查询失败均在修改配置或数据前中止。切换后的管理容器未就绪时部署返回非零，不报告验收成功。
+  acceptance:
+  - id: AC-01
+    description: Docker 没有新旧管理容器且无项目命名卷时，可保留其他容器并复用原数据目录重试安装。常规升级只备份选定数据并保留原路径、未选存储及旧认证卷，备份失败阻断迁移。
+    steps: [1, 4, 5]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 迁移及初始化先于服务切换，失败可重试。历史账号在对应版本的 SQL 中导入，旧列在历史索引执行时仍可用。两端在达到目标版本后跳过 SQL 并继续工作台初始化。
+    steps: [2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 正常激活后验收，失败恢复原版本并清理测试资源。
+    steps: [3, 4, 5]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: 仅升级前的管理镜像带有 latest 标签时跳过自动备份，禁止回退到 latest，禁止误选早期备份。
+    steps: [6]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-05
+    description: Docker 升级预检根据原管理容器的运行状态和项目归属识别升级，允许正在等待迁移的容器进入升级，同时保留切换后的服务就绪检查。
+    steps: [7]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  expected_results:
+  - 两端线上和离线升级按原管理镜像标签决定是否备份，全部必要步骤成功后才替换实例。
+  - 失败重试与恢复不会覆盖原备份或破坏样本。
+  forbidden_side_effects:
+  - 禁止触及共享部署、日志输出凭据、升级准备或回退预检时停止业务或清理测试范围外的资源。
+  risk_type: DEPLOYMENT
+  risk: 旧进程提前退出或未完成初始化就切换造成数据损坏。
+  condition:
+  - 在停写窗口升级并进行故障注入及回滚验证。
+  metrics:
+  - 初始化结束前实例变更次数、故障退出码、备份及业务样本完整性。
+  thresholds:
+  - 提前替换次数为零，故障返回非零，全部样本通过。
+  recovery_expectations:
+  - 完成恢复核验后，仅回收测试专属容器、卷、命名空间和备份，并核对释放结果。

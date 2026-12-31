@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: SHW-FILES-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_SHW_FILES_D3_001
+    profiles: [mock]
+timeout_seconds: 120
+notes: Real transfer tools and temporary workspaces with a controlled storage client.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_SHW_FILES_D3_001]
+  AC-02: [test_SHW_FILES_D3_001]
+  AC-03: [test_SHW_FILES_D3_001]

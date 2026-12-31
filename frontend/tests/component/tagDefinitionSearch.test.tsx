@@ -1,11 +1,14 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { App } from "antd";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { TFunction } from "i18next";
 import { render } from "./resourceDrawerTestUtils";
 import TagDefinitionManagementPanel from "@/components/tag/TagDefinitionManagementPanel";
+import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
+import { getTagSearchPredicates } from "@/lib/systemTagLabels";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagDefinition } from "@/types/tagManagement";
 
@@ -103,35 +106,111 @@ const regionDefinition: TagDefinition = {
   values: [],
 };
 
+// The backend generates "custom_" + uuid4().hex for definitions created
+// without an explicit key; this one is a real shape and contains "2".
+const autoKeyedDefinition: TagDefinition = {
+  definition_id: 4,
+  bucket_id: 1,
+  definition_key: "custom_06fc09d297c848b09c328ce8e3043733",
+  definition_name: "Site Risk Agent",
+  selection_mode: "multi_select",
+  sort_order: 4,
+  status: "active",
+  active_value_count: 1,
+  value_capacity: 1000,
+  values: [
+    {
+      value_id: 41,
+      display_value: "high",
+      normalized_value: "high",
+      sort_order: 1,
+      status: "active",
+    },
+  ],
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(tagManagementApi.listDefinitions).mockResolvedValue([
     keywordsDefinition,
     departmentDefinition,
     regionDefinition,
+    autoKeyedDefinition,
   ]);
 });
 
 let view: ReturnType<typeof render>;
 
-function renderPanel({
-  stableTableHeight = false,
-}: { stableTableHeight?: boolean } = {}) {
+function renderPanel() {
   view = render(
     <App>
       <TagDefinitionManagementPanel
         bucketId={1}
         canManage
-        stableTableHeight={stableTableHeight}
+        library="default_resource"
       />
     </App>
   );
   return view;
 }
 
+it("manages document tag dimensions and values in the document drawer", async () => {
+  const user = userEvent.setup();
+  render(
+    <App>
+      <TagDefinitionManagementModal
+        open
+        onClose={vi.fn()}
+        bucketId={1}
+        documentTags
+        canManage
+      />
+    </App>
+  );
+
+  const drawer = await screen.findByRole("dialog");
+  expect(within(drawer).getByText("knowledge_content")).toBeVisible();
+  const dimension = await within(drawer).findByRole("region", {
+    name: "关键词",
+  });
+  const standalone = within(drawer).getByRole("region", {
+    name: "tagManagement.documentDrawer.noValue",
+  });
+  expect(
+    within(standalone).getByRole("group", { name: "Region" })
+  ).toBeVisible();
+  expect(
+    within(standalone).getByText("tagManagement.documentDrawer.noValue")
+  ).toBeVisible();
+  expect(
+    within(standalone).queryByRole("button", { name: "Region" })
+  ).not.toBeInTheDocument();
+  await user.click(within(dimension).getByRole("button", { name: "关键词" }));
+  await user.click(within(dimension).getByRole("switch", { name: "Cache" }));
+  expect(tagManagementApi.updateValueStatus).toHaveBeenCalledWith(1, 1, 11, {
+    status: "disabled",
+  });
+
+  const search = within(drawer).getByRole("textbox", {
+    name: "tagManagement.documentDrawer.search",
+  });
+  await user.type(search, "Legacy");
+  expect(
+    within(drawer).queryByRole("region", { name: "Department" })
+  ).not.toBeInTheDocument();
+  expect(
+    within(dimension).queryByRole("switch", { name: "Cache" })
+  ).not.toBeInTheDocument();
+  expect(
+    within(dimension).getByRole("switch", { name: "Legacy" })
+  ).toBeVisible();
+});
+
 async function searchFor(keyword: string) {
   const user = userEvent.setup();
-  const input = screen.getByPlaceholderText("tagManagement.form.searchTags");
+  const input = screen.getByPlaceholderText(
+    "tagManagement.documentDrawer.search"
+  );
   await user.clear(input);
   if (keyword) await user.type(input, keyword);
   return input;
@@ -181,6 +260,57 @@ it("matches a definition by its raw key", async () => {
   await searchFor("department");
 
   await expectVisibleNames(["Department"], ["关键词", "Region"]);
+});
+
+it("does not surface a row whose only match is an auto-generated hex key", async () => {
+  renderPanel();
+  await screen.findByText("关键词");
+
+  // "2" occurs only inside custom_06fc09d297c848b09c328ce8e3043733; the table
+  // never renders that key, so matching it would show a row with no visible
+  // relation to the keyword.
+  await searchFor("2");
+
+  expect(await screen.findByText("没有匹配的标签定义")).toBeInTheDocument();
+  ["Site Risk Agent", "关键词", "Department", "Region"].forEach((name) =>
+    expect(renderedText()).not.toContain(name)
+  );
+});
+
+it("still finds a custom-keyed definition by its display name and values", async () => {
+  renderPanel();
+  await screen.findByText("关键词");
+
+  await searchFor("site");
+  await expectVisibleNames(
+    ["Site Risk Agent"],
+    ["关键词", "Department", "Region"]
+  );
+
+  await searchFor("high");
+  await expectVisibleNames(
+    ["Site Risk Agent"],
+    ["关键词", "Department", "Region"]
+  );
+});
+
+it("keeps auto-generated keys out of the resource filter predicates", () => {
+  const t = ((key: string) => translations[key] ?? key) as unknown as TFunction;
+
+  // A digit that only occurs inside the auto-generated hex key must not turn
+  // every custom-tagged resource into a filter hit.
+  expect(
+    getTagSearchPredicates(
+      [keywordsDefinition, departmentDefinition, autoKeyedDefinition],
+      "2",
+      t
+    )
+  ).toEqual([]);
+
+  // Matching values still produce their predicate.
+  expect(getTagSearchPredicates([autoKeyedDefinition], "high", t)).toEqual([
+    { definition_id: 4, value_ids: [41] },
+  ]);
 });
 
 it("matches a definition by a value display value and by a normalized value", async () => {
@@ -310,34 +440,35 @@ it("lets the user collapse a row the search opened", async () => {
 
   const user = userEvent.setup();
   const expandIcon = view.container.querySelector(
-    ".ant-table-row-expand-icon"
+    'button[aria-expanded="true"]'
   ) as HTMLElement;
   await user.click(expandIcon);
 
   await waitFor(() => expect(renderedText()).not.toContain("Cache"));
 });
 
-it("pins the table body a dialog sizes itself against", async () => {
-  renderPanel({ stableTableHeight: true });
-  await screen.findByText("关键词");
-
-  // The scroll body is only as tall as the rows it currently holds, so a search
-  // that filters rows out would otherwise shrink the whole dialog on every
-  // keystroke. jsdom does not lay the table out, so this pins the wiring: the
-  // panel carries the class whose rule fixes the body at the 500px scroll.y
-  // already asks for.
-  const region = view.container.querySelector('[class*="stableTableHeight"]');
-  expect(region).not.toBeNull();
-  expect(region?.querySelector(".ant-table-body")).toBeInTheDocument();
-});
-
-it("leaves an embedded panel its natural height", async () => {
-  renderPanel();
-  await screen.findByText("关键词");
-
-  // The resource management page embeds the same panel without a dialog around
-  // it, and there the table keeps growing with its rows.
+it("uses the same cards and inline creation in the resource drawer", async () => {
+  const user = userEvent.setup();
+  render(
+    <App>
+      <TagDefinitionManagementModal
+        open
+        onClose={vi.fn()}
+        bucketId={1}
+        canManage
+      />
+    </App>
+  );
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(drawer.getByText("default_resource")).toBeVisible();
   expect(
-    view.container.querySelector('[class*="stableTableHeight"]')
-  ).toBeNull();
+    await drawer.findByRole("region", { name: "Department" })
+  ).toBeVisible();
+  expect(drawer.queryByRole("table")).toBeNull();
+  await user.click(
+    drawer.getByRole("button", {
+      name: "tagManagement.documentDrawer.addDimension",
+    })
+  );
+  expect(drawer.getByRole("radiogroup")).toBeVisible();
 });

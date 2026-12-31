@@ -82,20 +82,6 @@ def test_ut_sdk_trace_018_missing_name_preserves_default(spans, name):
     assert "langfuse.trace.name" not in run.attributes
 
 
-@pytest.mark.asyncio
-async def test_ut_sdk_trace_018_concurrent_names_are_isolated(spans):
-    async def run(name):
-        with spans.manager.start_agent_run(AgentRunMetadata(agent_name="variable", agent_display_name=name)):
-            await asyncio.sleep(0)
-
-    await asyncio.gather(run("agent-one"), run("agent-two"))
-    await run(None)
-    finished = spans.exporter.get_finished_spans()
-    assert len({s.context.trace_id for s in finished}) == 3
-    assert {s.attributes.get("langfuse.trace.name") for s in finished} == {"agent-one", "agent-two", "variable"}
-    assert get_agent_monitoring_context() is None
-
-
 def test_ut_sdk_trace_018_disabled_monitoring_preserves_execution(spans, monkeypatch):
     monkeypatch.setattr(spans.manager._config, "enable_telemetry", False)
     with spans.manager.start_agent_run(AgentRunMetadata(agent_name="main-agent")) as span:

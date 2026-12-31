@@ -264,38 +264,22 @@ def test_builtin_skill_tools_are_passively_injected_with_runtime_scope():
     assert injected.params["local_skills_dir"] == "/skills"
 
 
-def test_builtin_skill_tools_are_omitted_without_enabled_skills():
-    tools = agent_runner.inject_production_managed_tools(
-        [],
-        agent_id=8,
-        tenant_id="tenant-a",
-        version_no=2,
-        local_skills_dir="/skills",
-        has_enabled_skills=False,
-    )
-
-    assert [tool.name for tool in tools] == ["parallel_executor"]
-
-
 def test_ut_sdk_dpr_010_parallel_executor_localizes_rendered_resources():
-    """UT-SDK-DPR-010: benchmark injection retains both tool languages."""
+    """UT-SDK-DPR-010: benchmark injection keeps input localization without SDK prose."""
     from nexent.core.agents.context.formatting import _format_tools_description
-    from nexent.core.tools.parallel_executor import ParallelExecutorTool
 
     tools = agent_runner.inject_production_managed_tools(
         [], agent_id=8, tenant_id="tenant-a", version_no=2,
         local_skills_dir="/skills", has_enabled_skills=False,
     )
     parallel_tool = tools[0]
-    assert parallel_tool.description_zh == ParallelExecutorTool.description_zh
+    assert parallel_tool.description == ""
+    assert parallel_tool.description_zh is None
 
     zh_text = _format_tools_description({parallel_tool.name: parallel_tool}, language="zh")
     en_text = _format_tools_description({parallel_tool.name: parallel_tool}, language="en")
-    assert "并行执行多个互不依赖的可用工具或子智能体调用" in zh_text
     assert "单个任务超时秒数" in zh_text
-    assert "Run independent available tools or sub-agents in parallel" not in zh_text
     assert "Per-task timeout in seconds" not in zh_text
-    assert "Run independent available tools or sub-agents in parallel" in en_text
     assert "Per-task timeout in seconds" in en_text
 
 
@@ -445,7 +429,7 @@ def test_build_tools_from_yaml_filters_disabled_and_unsupported_tools(
     monkeypatch.setattr(
         agent_runner,
         "_build_analyze_tool_metadata",
-        lambda class_name: metadata,
+        lambda class_name, **kwargs: metadata,
     )
     tools = agent_runner.build_tools_from_yaml(
         [
@@ -453,6 +437,7 @@ def test_build_tools_from_yaml_filters_disabled_and_unsupported_tools(
                 "tool_class": "SearchTool",
                 "tool_name": "search",
                 "tool_description": "search",
+                "tool_description_zh": "搜索",
                 "tool_inputs": "{}",
                 "tool_output_type": "string",
                 "tool_params": {"limit": 3},
@@ -476,6 +461,8 @@ def test_build_tools_from_yaml_filters_disabled_and_unsupported_tools(
 
     assert [tool.name for tool in tools] == ["search", "analyze"]
     assert tools[0].params == {"limit": 3}
+    assert tools[0].description == "search"
+    assert tools[0].description_zh == "搜索"
     assert tools[1].metadata == metadata
     assert "Skipped 1 tools" in capsys.readouterr().out
 
@@ -487,17 +474,53 @@ def test_analyze_tool_metadata_selects_text_or_vlm_dependencies(monkeypatch):
     monkeypatch.setattr(agent_runner, "_build_storage_client", lambda: storage)
     monkeypatch.setattr(agent_runner, "_build_llm_model", lambda: llm)
     monkeypatch.setattr(agent_runner, "_build_vlm_model", lambda: vlm)
-    monkeypatch.setenv("DATA_PROCESS_SERVICE", "http://data-process")
+    cleanser = lambda *args, **kwargs: "text"
 
-    assert agent_runner._build_analyze_tool_metadata("AnalyzeTextFileTool") == {
+    assert agent_runner._build_analyze_tool_metadata("AnalyzeTextFileTool", text_cleanser=cleanser) == {
         "storage_client": storage,
         "llm_model": llm,
-        "data_process_service_url": "http://data-process",
+        "text_cleanser": cleanser,
     }
     assert agent_runner._build_analyze_tool_metadata("AnalyzeImageTool") == {
         "storage_client": storage,
         "vlm_model": vlm,
     }
+
+
+def test_text_benchmark_rejects_missing_capability_before_initializing_clients(monkeypatch):
+    def unexpected():
+        raise AssertionError("Client must not be constructed")
+    monkeypatch.setattr(agent_runner, "_build_storage_client", unexpected)
+    monkeypatch.setattr(agent_runner, "_build_llm_model", unexpected)
+    with pytest.raises(ValueError, match="text_cleanser capability"):
+        agent_runner._build_analyze_tool_metadata("AnalyzeTextFileTool")
+
+
+def test_text_schema_export_needs_no_runtime_capability(monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Runtime metadata must not be initialized")
+    monkeypatch.setattr(agent_runner, "_build_analyze_tool_metadata", unexpected)
+    tools = agent_runner.build_tools_from_yaml(
+        [{"tool_class": "AnalyzeTextFileTool", "tool_name": "analyze_text_file"}], include_runtime_metadata=False,
+    )
+    assert len(tools) == 1 and tools[0].metadata is None
+
+
+def test_standalone_benchmark_parser_preserves_text_without_a_service(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from nexent.core.concurrency import RunCancellationScope
+    from nexent.storage.errors import OperationCancelled
+    parser = MagicMock()
+    parser.file_process.return_value = ([{"content": "one"}, {"content": "two"}], [])
+    monkeypatch.setattr(agent_runner, "_benchmark_text_parser", lambda: parser)
+    assert agent_runner.benchmark_text_cleanser("source.txt", b"input") == "one\ntwo"
+    parser.file_process.assert_called_once_with(file_data=b"input", filename="source.txt", chunking_strategy="basic")
+    scope = RunCancellationScope()
+    scope.cancel()
+    with pytest.raises(OperationCancelled):
+        agent_runner.benchmark_text_cleanser("source.txt", b"input", cancellation_scope=scope)
+    assert parser.file_process.call_count == 1
 
 
 def test_optional_runtime_dependency_builders_return_none_without_configuration(

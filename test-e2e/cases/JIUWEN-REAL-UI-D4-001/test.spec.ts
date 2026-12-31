@@ -18,6 +18,7 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     throw new FixtureUnavailableError("Run this case through the managed dual Core campaign.");
   }
   const checkpointDir = join(campaign, "core-state");
+  const backup = join(checkpointDir, "real-ui-clone.json");
   const checkpoint = join(checkpointDir, "JIUWEN-REAL-UI-D4-001.json");
   const prior = phase === "local" || !existsSync(checkpoint) ? null : JSON.parse(readFileSync(checkpoint, "utf8"));
   const requiredPrevious = phase === "jiuwen" ? "local" : "jiuwen";
@@ -25,10 +26,6 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     throw new FixtureUnavailableError("The preceding deployment phase did not provide an owned conversation checkpoint.");
   }
   const readRunBody = await observeAgentRunBodies(page);
-  const container = deployment.fixtureContainer;
-  const unique = createHash("sha256").update(campaign).digest("hex").slice(0, 24);
-  const remoteDirectory = `/mnt/nexent/.nexent-e2e-core-${unique}`;
-  const target = `${remoteDirectory}/nexent_real_ui`;
   const localState = join(contract.caseDir, "private-state.json");
   const localImage = join(contract.caseDir, "reference.jpg");
   const docker = (...args: string[]) => {
@@ -38,6 +35,32 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
       throw new Error(failure || "Owned fixture command failed; no successful execution is inferred");
     }
   };
+  let container = deployment.fixtureContainer;
+  let workspace = "/mnt/nexent";
+  if (input.managed_fixture) {
+    const fixture = input.managed_fixture;
+    const baseOrigin = new URL(base);
+    if (!["127.0.0.1", "localhost"].includes(baseOrigin.hostname)
+        || fixture.base_url !== baseOrigin.origin
+        || typeof fixture.project !== "string" || !/^[a-z0-9][a-z0-9_-]+$/.test(fixture.project)
+        || fixture.container !== fixture.project + "-nexent-management"
+        || typeof fixture.directory !== "string" || !/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(fixture.directory)) {
+      throw new FixtureUnavailableError("Bind the managed fixture to a private loopback Compose deployment.");
+    }
+    const labels = JSON.parse(docker("inspect", "--format", "{{json .Config.Labels}}", fixture.container));
+    const mounts = JSON.parse(docker("inspect", "--format", "{{json .Mounts}}", fixture.container));
+    if (labels["com.docker.compose.project"] !== fixture.project
+        || labels["com.docker.compose.service"] !== "nexent-management"
+        || !mounts.some((mount: { Type: string; Destination: string; RW: boolean }) =>
+          mount.Type === "volume" && mount.Destination === fixture.directory && mount.RW)) {
+      throw new FixtureUnavailableError("Use the private Management container with a persistent writable fixture volume.");
+    }
+    container = fixture.container;
+    workspace = fixture.directory;
+  }
+  const unique = createHash("sha256").update(campaign).digest("hex").slice(0, 24);
+  const remoteDirectory = `${workspace}/.nexent-e2e-core-${unique}`;
+  const target = `${remoteDirectory}/nexent_real_ui`;
   const fixture = (mode: string, ...args: string[]) => {
     const output = docker("exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-w", "/opt/backend", container,
       "/opt/backend/.venv/bin/python", target + ".py", mode, target + ".json", ...args);
@@ -63,12 +86,20 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     try {
       if (carry) {
         mkdirSync(checkpointDir, { recursive: true, mode: 0o700 });
+        // Management can be recreated during the switch. Never persist session credentials.
+        docker("cp", container + ":" + target + ".json", localState);
+        const snapshot = JSON.parse(readFileSync(localState, "utf8"));
+        delete snapshot.access_token;
+        delete snapshot.expires_at;
+        writeFileSync(backup + ".tmp", JSON.stringify(snapshot), { mode: 0o600 });
+        renameSync(backup + ".tmp", backup);
         writeFileSync(checkpoint + ".tmp", JSON.stringify({
           phase, conversation, runCount, cmEnabled, referenceCapacity, previous, imageViews, outcomes,
         }), { mode: 0o600 });
         renameSync(checkpoint + ".tmp", checkpoint);
       } else {
         const cleaned = fixture("cleanup");
+        if (existsSync(backup)) unlinkSync(backup);
         outcomes.push(cleaned); save();
         expect(cleaned.cleanup).toBe(true); expect(cleaned.source_unchanged).toBe(true);
         docker("exec", container, "rm", "--", target + ".py");
@@ -86,7 +117,7 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
         String(input.source_message_id), "10");
       outcomes.push(setup); save();
     } else {
-      fixture("refresh-session");
+      fixture("refresh-session", "restore-image");
     }
     docker("cp", container + ":" + target + ".json", localState);
     state = JSON.parse(readFileSync(localState, "utf8"));
@@ -100,6 +131,21 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     return "Authenticated Core, owned assistant, context settings and reference image are verified.";
   });
   const roots = () => page.locator('[data-slot="aui_assistant-message-root"]');
+  const verifyContextMetrics = async (row: ReturnType<typeof roots>) => {
+    const usage = row.getByTestId("turn-metrics");
+    await expect(usage).toContainText(/上下文 \d+%/);
+    await usage.click();
+    await expect(usage).toHaveAttribute("aria-describedby", /^\S+$/);
+    const description = await usage.getAttribute("aria-describedby");
+    const details = page.locator(`[role="tooltip"][id=${JSON.stringify(description)}]`);
+    await expect(details).toContainText("会话上下文");
+    const window = new Intl.NumberFormat("zh", {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(referenceCapacity.window);
+    await expect(details).toContainText(`/ ${window} tokens`);
+    await usage.click();
+  };
   const openHistory = async (count: number) => {
     const before = runCount;
     const query = conversation ? "thread_id=" + conversation : "agent_id=" + state.agent_id;
@@ -216,14 +262,10 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     await expect(page.locator("[data-runtime-output]")).toHaveCount(0);
     const texts = await renderedFinal(row);
     expect(texts).toHaveLength(1); expect(texts[0]).toContain(marker); expect(texts[0]).toContain(input.expected_fact);
-    await expect(row.locator('[data-token-usage="summary"]')).toHaveCount(0);
-    const usageButton = row.getByRole("button", { name: /^\d+%\s*上下文已用$/ });
-    await expect(usageButton).toBeVisible(); await usageButton.click();
-    await expect(row).toContainText(referenceCapacity.window.toLocaleString("en-US"));
-    await usageButton.click();
+    await verifyContextMetrics(row);
     if (upload) {
       await openProcess(row);
-      const tool = row.getByRole("button", { name: "Used tool: analyze_image", exact: true });
+      const tool = row.getByRole("button", { name: /^Used tool: (?:图像理解|analyze_image)$/ });
       await expect(tool).toBeVisible();
       if (await tool.getAttribute("data-state") === "closed") await tool.click();
       await expect(tool.locator("..")).toContainText(input.expected_fact);
@@ -300,11 +342,7 @@ journey("JIUWEN-REAL-UI-D4-001", async ({ page, contract, expect }) => {
     for (let index = 0; index < 10; index++) {
       const text = await renderedFinal(roots().nth(index));
       expect(text).toHaveLength(1); expect(text[0]).toContain(marker); expect(text[0]).toContain(input.expected_fact);
-      const row=roots().nth(index);await expect(row.locator('[data-token-usage="summary"]')).toHaveCount(0);
-      const usage = row.getByRole("button", { name: /^\d+%\s*上下文已用$/ });
-      await expect(usage).toBeVisible();
-      await usage.click();
-      await expect(row).toContainText(referenceCapacity.window.toLocaleString("en-US"));await usage.click();
+      await verifyContextMetrics(roots().nth(index));
     }
     const signatures = imageViews.map(({ reasoning, tool, finals }) => ({ process: reasoning > 0, tool, finals }));
     expect(signatures).toHaveLength(2); expect(signatures[0]).toEqual(signatures[1]);

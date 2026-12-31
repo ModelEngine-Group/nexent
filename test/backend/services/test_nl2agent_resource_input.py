@@ -2,12 +2,13 @@
 
 """Unit tests for the resource search input boundary."""
 
+from contracts.nl2agent.resource_tools import ResourceSearchOutput
 from types import SimpleNamespace
 
 import pytest
 
-from management.services.agent import nl2agent_tools as tools
-from tool_collection.mcp import nl2agent_resource_tools as resource_tools
+from management.services.agent.nl2agent import tools as tools
+from backend.tools.mcp.nl2agent import resources as resource_tools
 
 
 @pytest.mark.parametrize("search_query", [" ", "x" * 81])
@@ -27,8 +28,8 @@ async def test_discovery_rejects_invalid_short_search_query(mocker, search_query
 )
 async def test_resource_search_preserves_batch_boundary(mocker, search, count, expected):
     service = mocker.patch(
-        f"management.services.agent.nl2agent.{search.__name__}_impl",
-        return_value=tools.ResourceSearchOutput(candidates=[], uncovered_requirement_ids=[]),
+        f"management.services.agent.nl2agent.drafts.{search.__name__}_impl",
+        return_value=ResourceSearchOutput(candidates=[], uncovered_requirement_ids=[]),
     )
     resolve_agent = mocker.patch.object(tools, "_resolve_agent_context_id", return_value=42)
     mocker.patch.object(tools, "get_http_request", return_value=SimpleNamespace(headers={}))

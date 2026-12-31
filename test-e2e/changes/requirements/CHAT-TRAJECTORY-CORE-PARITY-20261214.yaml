@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-CORE-PARITY-20261214
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-CORE-PARITY-20261214
+  title: 统一九问和 smolagents 轨迹的阶段、工具统计和诊断
+  description: 业务工具和 Python 执行器分开统计，统一运行准备、执行错误、调用关联和执行前校验记录，保留原始物理调用数。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-CAPTURE-D3-001, CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 共用工具输入输出、安全错误与请求关联，校验拒绝不算作工具执行。
+    - 分离执行器与业务工具的计数，验证历史归档、分页前汇总和页面展示。
+    reason: 单元测试验证数据边界和界面，两组既有 D3 负责实际执行与归档冷读，无需增加 D1。
+    test_selectors:
+    - test/backend/services/trajectory/test_code_nodes.py
+    - test/backend/services/trajectory/test_argument_rejections.py
+    - test/sdk/core/agents/observability/test_tool_parity.py
+    - test/sdk/core/agents/test_jiuwen_tool_spans.py
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+  notes: >
+    可观测性负责。复用原有临时目录、本地模型 HTTP 服务和受管线程及清理断言。
+    CAPTURE 用例保持 blocked，直接运行相关场景，不将局部通过记为整套通过。

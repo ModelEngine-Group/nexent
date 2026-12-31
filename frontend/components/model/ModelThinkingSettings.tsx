@@ -91,6 +91,31 @@ export function detectThinkingMode(
   return "default";
 }
 
+/** Shared prefill for all UI entry points; never invent a request binding. */
+export function thinkingDegreePrefill(
+  rule: ModelParameterRule | undefined,
+  mode: ThinkingDegreeMode,
+  outputLimit?: number | null
+) {
+  if (!rule) return undefined;
+  if (rule.fixed_value !== undefined) return rule.fixed_value;
+  if (rule.default_value !== undefined) return rule.default_value;
+  if (mode === "effort") {
+    const choices = Array.isArray(rule.schema.enum)
+      ? rule.schema.enum
+      : ["low", "medium", "high"];
+    return ["auto", "low", "minimal", "medium", "high", "xhigh", "max"].find((value) =>
+      choices.includes(value)
+    );
+  }
+  const maximum = rule.schema.maximum ?? outputLimit;
+  const minimum =
+    typeof rule.schema.minimum === "number" ? rule.schema.minimum : 1;
+  return mode === "budget_tokens" && typeof maximum === "number"
+    ? Math.max(minimum, Math.floor(maximum / 2))
+    : undefined;
+}
+
 /** Product controls; provider request-field bindings stay behind the profile API. */
 export function ModelThinkingSettings({
   rules,

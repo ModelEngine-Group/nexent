@@ -58,7 +58,7 @@ async def test_configured_model_failure_names_pinned_agent(monkeypatch, root_id)
 
     import httpx
 
-    from backend.http.server.app_factory import create_app
+    from web.server.app_factory import create_app
     from management.api.agent import conversation_run
     from management.services.agent.preparation import compiler
 
@@ -76,7 +76,7 @@ async def test_configured_model_failure_names_pinned_agent(monkeypatch, root_id)
     monkeypatch.setattr(conversation_run, "get_current_user_id", lambda _: ("actor", "tenant"))
     dispatch = Mock(side_effect=AssertionError("Runtime must not receive an invalid Agent graph"))
 
-    async def prepare(payload, user_id, tenant_id):
+    async def prepare(payload, user_id, tenant_id, *, metrics_started_ns=None):
         await compiler.create_agent_config(agent_id=root_id, version_no=1, tenant_id=tenant_id,
                                            user_id=user_id, allow_memory_search=False, portable_evaluation=True)
         return dispatch()

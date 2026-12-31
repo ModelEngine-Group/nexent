@@ -23,7 +23,7 @@ print(json.dumps([e.OPS_MONITORING_ENABLED, e.OPS_POSTGRES_DB, e.POSTGRES_HOST, 
                   e.POSTGRES_USER, e.NEXENT_POSTGRES_PASSWORD == 'override-secret',
                   any(hasattr(e, 'OPS_POSTGRES_' + suffix) for suffix in ('HOST','PORT','USER','PASSWORD'))]))
 if sys.argv[1] == 'validate':
-    from infrastructure.monitoring.store import monitoring_engine
+    from infrastructure.rdb.monitoring_store import monitoring_engine
     monitoring_engine()
 """, "validate" if validate_startup else "settings"], env=env, cwd=root, capture_output=True, text=True, timeout=20)
 
@@ -57,8 +57,8 @@ def test_invalid_ops_database_configuration_fails_before_startup(overrides):
 
 
 def test_control_store_reuses_the_nexent_connection(monkeypatch):
-    from infrastructure.monitoring import store
-    from ops.monitoring import runtime
+    from infrastructure.rdb import monitoring_store as store
+    from ops.services.monitoring import lifespan as runtime
 
     values = {"POSTGRES_HOST": "shared-pg", "POSTGRES_PORT": "6543", "POSTGRES_USER": "shared-owner",
               "NEXENT_POSTGRES_PASSWORD": "shared-password", "POSTGRES_DB": "nexent", "OPS_POSTGRES_DB": "nexent_ops"}

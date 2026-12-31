@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: RUNTIME-EXPIRED-RUNS-20261214
+  change_type: bugfix
+  bug_id: RUNTIME-EXPIRED-RUNS-20261214
+  title: Reclaim expired Runtime reservations for deleted conversations
+  description: Bound the lifetime of orphaned fixed-replica Agent and Workbench reservations after conversation deletion.
+  observed_behavior: Expired running rows for deleted conversations continued to consume all available Agent slots after restart.
+  expected_behavior: Reconcile only expired reservations of deleted conversations owned by the same user. Keep live leases, accessible conversations, Management reservations and the existing Runtime Creator policy intact.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: The capacity case uses an in-memory ledger and the restart case retains an accessible conversation. Neither covers expiry after deletion against PostgreSQL.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [RUNTIME-REPLICAS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [RUNTIME-LEASE-RECOVERY-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Select the fixed-replica recovery policy without widening startup or offline recovery.
+    - Preserve cancellation, failure and journal retry behavior when reclaiming capacity.
+    test_selectors:
+    - test/backend/services/test_startup_recovery_service.py
+    reason: Unit tests verify dispatch and terminal states. D3 proves the PostgreSQL eligibility predicate, row locks and subsequent quota admission.
+  notes: >-
+    Runtime owns this change under nexent-doc/docs/Developing/runtime-replica-scaling/design.md.
+    RUNTIME-POD-RESTART-D5-001 still protects accessible conversations after owner loss and Redis TTL expiry.
+    RUNTIME-CAPACITY-D3-001 covers local worker capacity and does not exercise the database.

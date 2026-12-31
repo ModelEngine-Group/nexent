@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import logging
-from copy import copy, deepcopy
 
 import nexent.core.tools as tool_types
 from nexent.core.agents.contracts.config import ToolConfig
@@ -13,6 +12,7 @@ from nexent.core.agents.mcp_citation import wrap_mcp_tool_with_citation
 from nexent.core.agents.resources.compatibility.smolagents_tools import from_langchain
 from nexent.core.agents.resources.tool_parameters import apply_mcp_tool_parameters
 from nexent.core.agents.resources.tool_user_context import apply_user_context_to_mcp_tool
+from nexent.core.utils.tools_common_message import KNOWLEDGE_TOOL_SCOPE_FIELDS
 
 
 logger = logging.getLogger(__name__)
@@ -27,43 +27,30 @@ class ToolResources:
     def create_local_tool(self, tool_config: ToolConfig):
         class_name = tool_config.class_name
         params = tool_config.params
-        tool_class = self._resolve_tool_class(class_name)
+        tool_class = (
+            tool_config._knowledge_tool_class if class_name == "KnowledgeBaseSearchTool"
+            else self._resolve_tool_class(class_name)
+        )
         if tool_class is None:
             raise ValueError(f"{class_name} not found in local")
         else:
             if class_name == "KnowledgeBaseSearchTool":
-                # Filter out conflicting parameters from params to avoid conflicts.
-                # Parameters declared with exclude=True cannot be passed to __init__
-                # due to smolagents.tools.Tool wrapper restrictions; they are set as
-                # attributes on the instance after construction, sourced from metadata.
-                # `document_paths` is intentionally hidden from the LLM and only
-                # populated via tool_params from the northbound interface.
-                filtered_params = {k: v for k, v in params.items()
-                                   if k not in ["vdb_core", "embedding_model", "observer", "rerank_model", "display_name_to_index_map"]}
-                # Create instance with only non-excluded parameters
-                tools_obj = tool_class(**filtered_params)
-                # Set excluded parameters directly as attributes after instantiation
-                # This bypasses smolagents wrapper restrictions
+                tools_obj = tool_class(**params)
                 tools_obj.observer = self.observer
-                tools_obj.vdb_core = tool_config.metadata.get(
-                    "vdb_core", None) if tool_config.metadata else None
-                tools_obj.embedding_model = tool_config.metadata.get(
-                    "embedding_model", None) if tool_config.metadata else None
-                tools_obj.rerank_model = tool_config.metadata.get(
-                    "rerank_model", None) if tool_config.metadata else None
-                tools_obj.display_name_to_index_map = tool_config.metadata.get(
-                    "display_name_to_index_map", {}) if tool_config.metadata else {}
-                # Internal access control: restrict results to documents whose
-                # path_or_url is in the allow list. Only the northbound interface
-                # may populate this; never the LLM.
-                tools_obj.set_document_paths(
-                    tool_config.metadata.get(
-                        "document_paths") if tool_config.metadata else None
-                )
-                tools_obj.set_allowed_index_names(
-                    tool_config.metadata.get("allowed_index_names")
-                    if tool_config.metadata else None
-                )
+                metadata = tool_config.metadata or {}
+                tools_obj.searcher = metadata.get("knowledge_searcher")
+                tools_obj.image_filterer = metadata.get("image_filterer")
+                tools_obj.cancellation_scope = getattr(self, "cancellation_scope", None)
+                tools_obj.display_name_to_index_map = metadata.get("display_name_to_index_map", {})
+                tools_obj.set_allowed_index_names(metadata.get("allowed_index_names"))
+            elif class_name in {"ExaSearchTool", "TavilySearchTool", "LinkupSearchTool"}:
+                filtered_params = {key: value for key, value in params.items() if key not in {"observer", "image_filterer"}}
+                image_filterer = (tool_config.metadata or {}).get("image_filterer")
+                if not callable(image_filterer):
+                    raise ValueError("Web search requires a runtime image_filterer")
+                tools_obj = tool_class(**filtered_params)
+                tools_obj.observer = self.observer
+                tools_obj.image_filterer = image_filterer
             elif class_name in ["DifySearchTool", "DataMateSearchTool"]:
                 # These parameters have exclude=True and cannot be passed to __init__
                 filtered_params = {k: v for k, v in params.items()
@@ -97,9 +84,10 @@ class ToolResources:
                 tools_obj = tool_class(observer=self.observer,
                                        llm_model=tool_config.metadata.get("llm_model", []),
                                        storage_client=tool_config.metadata.get("storage_client", []),
-                                       data_process_service_url=tool_config.metadata.get("data_process_service_url", []),
+                                       text_cleanser=tool_config.metadata.get("text_cleanser"),
                                        validate_url_access=validate_url_access,
                                        **params)
+                tools_obj.cancellation_scope = getattr(self, "cancellation_scope", None)
             elif class_name in ["AnalyzeImageTool", "AnalyzeAudioTool", "AnalyzeVideoTool"]:
                 # Extract validate_url_access from metadata if it's callable
                 validate_url_access = tool_config.metadata.get("validate_url_access") if tool_config.metadata else None
@@ -176,6 +164,15 @@ class ToolResources:
                 else:
                     # Whitelist not set by backend → treat as uninstalled.
                     tools_obj.set_allowed_kds(None)
+                # Request-scoped northbound download links are installed by
+                # the runtime's internal northbound entrypoint only. Absent
+                # metadata keeps the ordinary page contract.
+                tools_obj.set_northbound_download(
+                    tool_config.metadata.get("northbound_external_url")
+                    if tool_config.metadata
+                    and tool_config.metadata.get("northbound_run")
+                    else None
+                )
             elif class_name == "IndependentAidpSearchTool":
                 filtered_params = {
                     key: value
@@ -201,7 +198,8 @@ class ToolResources:
                 tools_obj = tool_class(**params)
                 if hasattr(tools_obj, 'observer'):
                     tools_obj.observer = self.observer
-            if tool_config.inputs and hasattr(tools_obj, "inputs"):
+            if (tool_config.inputs and hasattr(tools_obj, "inputs")
+                    and tool_class.name not in KNOWLEDGE_TOOL_SCOPE_FIELDS):
                 parsed_inputs = tool_config.inputs
                 if isinstance(parsed_inputs, str):
                     try:
@@ -212,26 +210,49 @@ class ToolResources:
                     tools_obj.inputs = parsed_inputs
             if tool_config.output_type and hasattr(tools_obj, "output_type"):
                 tools_obj.output_type = tool_config.output_type
+            if tool_config.description is not None:
+                tools_obj.description = tool_config.description
+            if tool_config.description_zh is not None:
+                tools_obj.description_zh = tool_config.description_zh
             return tools_obj
 
 
     def create_langchain_tool(self, tool_config: ToolConfig):
         tool_obj = tool_config.metadata
-        return from_langchain(tool_obj)
+        converted = from_langchain(tool_obj)
+        metadata = getattr(tool_obj, "metadata", None)
+        if isinstance(metadata, dict) and metadata.get("nexent_execute_on_host") is True:
+            converted._nexent_execute_on_host = True
+            original_forward = converted.forward
+            argument_names = tuple(converted.inputs)
+
+            def forward(*args, **kwargs):
+                # The upstream wrapper binds every positional value to the first
+                # field; normalize trusted host calls by their declared schema.
+                if len(args) > len(argument_names):
+                    raise TypeError("Too many positional tool arguments")
+                arguments = dict(kwargs)
+                for name, value in zip(argument_names, args):
+                    if name in arguments:
+                        raise TypeError(f"Multiple values for tool argument {name!r}")
+                    arguments[name] = value
+                return original_forward(**arguments)
+
+            converted.forward = forward
+        return converted
 
 
-    def create_mcp_tool(self, class_name):
+    def create_mcp_tool(self, tool_config: ToolConfig):
+        """Build a lazy MCP tool from the cached ToolConfig schema.
+
+        The MCP collection connects to the tool's server on first invocation,
+        so agent construction never opens MCP connections.
+        """
         if self.mcp_tool_collection is None:
             raise ValueError("MCP tool collection is not initialized")
-        tool_obj = next(
-            (tool for tool in self.mcp_tool_collection.tools if tool.name == class_name),
-            None
-        )
-        if tool_obj is None:
-            raise ValueError(f"{class_name} not found in MCP server")
-        # Collections may be shared by multiple runs; never wrap their template.
-        tool_obj = copy(tool_obj)
-        tool_obj.inputs = deepcopy(tool_obj.inputs)
+        tool_obj = self.mcp_tool_collection.create_tool(tool_config)
+        # Freshly built per call: no template sharing, so no defensive copy is
+        # needed. Keep identity-field hiding for MCP servers that declare them.
         return apply_user_context_to_mcp_tool(tool_obj, self.user_context)
 
 
@@ -250,6 +271,13 @@ class ToolResources:
         class_name = tool_config.class_name
         params = tool_config.params or {}
 
+        if class_name == "RunSandboxCommandTool":
+            from nexent.core.agents.sandbox.tool_policy import mutations_enabled
+            from nexent.core.tools.run_sandbox_command_tool import RunSandboxCommandTool, RunWritableSandboxCommandTool
+
+            info = getattr(self, "core_run_info", None)
+            tool_type = RunWritableSandboxCommandTool if mutations_enabled(info) else RunSandboxCommandTool
+            return tool_type(info, tool_config)
         if class_name == "RunSkillScriptTool":
             from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
             metadata = tool_config.metadata or {}
@@ -271,6 +299,8 @@ class ToolResources:
             if params.get("publish_file_artifacts"):
                 kwargs["artifact_path_resolver"] = self._resolve_skill_artifact_path
                 kwargs["artifact_uploader"] = self._upload_skill_artifacts
+            if tool_config._prepare_skill is not None:
+                kwargs["prepare_skill"] = tool_config._prepare_skill
             return RunSkillScriptTool(**kwargs)
         elif class_name == "ReadSkillMdTool":
             from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
@@ -287,6 +317,10 @@ class ToolResources:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
+            if params.get("shared_config_skill_names"):
+                kwargs["shared_config_skill_names"] = params["shared_config_skill_names"]
+            if tool_config._prepare_skill is not None:
+                kwargs["prepare_skill"] = tool_config._prepare_skill
             return ReadSkillMdTool(**kwargs)
         elif class_name == "ReadSkillConfigTool":
             from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
@@ -302,6 +336,8 @@ class ToolResources:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
+            if tool_config._prepare_skill is not None:
+                kwargs["prepare_skill"] = tool_config._prepare_skill
             return ReadSkillConfigTool(**kwargs)
         elif class_name == "DownloadFromS3Tool":
             from nexent.core.tools.download_from_s3_tool import DownloadFromS3Tool
@@ -329,12 +365,6 @@ class ToolResources:
                 ensure_local_file=lambda _path: self._pull_file_workspace_from_sandbox(),
                 uploaded_paths=self._workspace_uploaded_paths,
             )
-        elif class_name == "CreatePlanTool":
-            from nexent.core.tools.plan_tools import CreatePlanTool
-            return CreatePlanTool()
-        elif class_name == "UpdatePlanStepTool":
-            from nexent.core.tools.plan_tools import UpdatePlanStepTool
-            return UpdatePlanStepTool()
         elif class_name == "CreateScheduledTaskProposalTool":
             from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
             metadata = tool_config.metadata or {}
@@ -356,7 +386,7 @@ class ToolResources:
         if source == "local":
             tool_obj = self.create_local_tool(tool_config)
         elif source == "mcp":
-            tool_obj = self.create_mcp_tool(class_name)
+            tool_obj = self.create_mcp_tool(tool_config)
             tool_obj = apply_mcp_tool_parameters(tool_obj, tool_config.params)
             # Same metadata-driven builder wiring as built-in AIDP search
             # tools: the backend may inject an image URL builder so image
@@ -374,6 +404,16 @@ class ToolResources:
             tool_obj = self.create_builtin_tool(tool_config)
         else:
             raise ValueError(f"unsupported tool source: {source}")
+        if source in {"builtin", "mcp"}:
+            if tool_config.description is not None:
+                tool_obj.description = tool_config.description
+            if tool_config.description_zh is not None:
+                tool_obj.description_zh = tool_config.description_zh
+        if class_name == "RunSkillScriptTool" and source in {"builtin", "local"}:
+            from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+            if type(tool_obj) is RunSkillScriptTool:
+                tool_obj.requires_isolation = True
         mapping = getattr(self, "workspace_mapping", None)
         if mapping is not None and class_name in {
             "CreateFileTool", "ReadFileTool", "DeleteFileTool", "DownloadFromS3Tool", "UploadToS3Tool",

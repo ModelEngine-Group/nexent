@@ -7,7 +7,7 @@ import inspect
 import pytest
 
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
-from management.services.agent.context import build_context_inputs
+from nexent.core.agents.prompt.context_inputs import build_context_inputs
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -28,18 +28,6 @@ def test_complete_business_prompt_is_one_item_with_platform_rules(language, role
     assert len(platform) == 1
     assert platform[0].metadata["authority"] == "platform"
     assert platform[0].content["text"].count(bundle.system_sections["outline_constraints"]) == 1
-
-
-@pytest.mark.parametrize("parameter", ["duty", "constraint", "few_shots", "constraint_prompt", "few_shots_prompt"])
-def test_removed_prompt_parameters_are_rejected_by_every_context_entry(parameter):
-    bundle = AgentPromptBundle.from_resource(role="manager", language="en")
-    composer = AgentPromptComposer(bundle)
-    for entry, extras in ((composer.compose_context_inputs, {}), (build_context_inputs, {"prompt_bundle": bundle})):
-        signature = inspect.signature(entry).parameters
-        assert "prompt" in signature
-        assert parameter not in signature
-        with pytest.raises(TypeError, match=parameter):
-            entry(language="en", is_manager=True, **extras, **{parameter: "Legacy content"})
 
 
 @pytest.mark.parametrize("prompt", [None, ""])

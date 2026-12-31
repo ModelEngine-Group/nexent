@@ -40,7 +40,6 @@ def render_logging(directory, compose_filename, profiles, **compose_environment)
     compose_dir.mkdir(parents=True)
     compose_file = compose_dir / compose_filename
     shutil.copyfile(deploy / "docker/compose" / compose_filename, compose_file)
-    shutil.copyfile(deploy / "docker/compose/docker-compose-ops.yml", compose_dir / "docker-compose-ops.yml")
     env_dir = directory / "deploy/env"
     env_dir.mkdir()
     for filename in (".env", "monitoring.env"):
@@ -103,7 +102,7 @@ def test_main_stack_log_rotation(tmp_path, compose_filename):
         logging = render_logging(directory, compose_filename, ("terminal", "https"))
 
     assert not directory.exists()
-    assert {"nexent-redis", "nexent-nginx", "nexent-openssh-server"} <= logging.keys()
+    assert {"nexent-redis", "nexent-web", "nexent-openssh-server", "nexent-gateway", "nexent-ops"} <= logging.keys()
     assert logging["nexent-redis"] == ROTATION_POLICY
     for name, policy in logging.items():
         assert policy is not None, name

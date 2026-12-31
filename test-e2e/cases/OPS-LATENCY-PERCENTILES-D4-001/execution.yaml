@@ -1,0 +1,12 @@
+schema_version: '1.0'
+case_id: OPS-LATENCY-PERCENTILES-D4-001
+preparation:
+  families: []
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: OPS-LATENCY-PERCENTILES-D4-001
+acceptance_bindings:
+  AC-01: [OPS-LATENCY-PERCENTILES-D4-001]
+  AC-02: [OPS-LATENCY-PERCENTILES-D4-001]
+  AC-03: [OPS-LATENCY-PERCENTILES-D4-001]

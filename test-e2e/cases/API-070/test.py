@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """D2 agent version and repository state-machine contracts."""
 
 from __future__ import annotations
@@ -56,10 +57,10 @@ async def _delete_agent(identity, agent_id: int) -> None:
 @STAGE
 @pytest.mark.case_id("API-070")
 @pytest.mark.asyncio
-async def test_agent_version_mutations_reject_invalid_status_compare_and_version_zero(tenant_a_user) -> None:
-    agent_id = await _draft(tenant_a_user)
+async def test_agent_version_mutations_reject_invalid_status_compare_and_version_zero(tenant_a_dev) -> None:
+    agent_id = await _draft(tenant_a_dev)
     try:
-        async with client("config", token=tenant_a_user.access_token) as api:
+        async with client("config", token=tenant_a_dev.access_token) as api:
             status = await api.patch(f"/agent/{agent_id}/versions/0/status", json={"status": "RELEASED"})
             compare = await api.post(f"/agent/{agent_id}/versions/compare", json={
                 "version_no_a": 0, "version_no_b": 999999,
@@ -69,7 +70,7 @@ async def test_agent_version_mutations_reject_invalid_status_compare_and_version
         assert_status(compare, 400)
         assert_status(rollback, 400)
     finally:
-        await _delete_agent(tenant_a_user, agent_id)
+        await _delete_agent(tenant_a_dev, agent_id)
 
 
 

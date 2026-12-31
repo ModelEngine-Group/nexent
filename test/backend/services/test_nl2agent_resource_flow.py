@@ -5,26 +5,79 @@
 from unittest.mock import AsyncMock
 
 import pytest
+
+from tools.nl2agent.binding_facts import _flatten_resource_text
 from nexent.core import concurrency
 from nexent.core.tools.send_email_tool import SendEmailTool
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     RequirementEdit, ResourceCardAction, ResourceInstallationRequest, ResourceLinkRequest, VerificationCheck,
 )
 from backend.mcp.thread_management import mcp_thread_manager
 from management.db.mcp import remote
 from management.db.tool import outer_api
 from management.services.mcp import service as mcp_service
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_resource_flow import apply_requirement_edits, validate_checks
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from tools.nl2agent.resources.flow import apply_requirement_edits, validate_checks
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("confirmed", "extra_fields"), [
+    (True, {}),
+    (False, {}),
+    (True, {"selected_resource_refs": []}),
+    (True, {"requirements": [{"requirement_id": "weather", "query": "Find weather"}]}),
+])
+async def test_user_confirmed_refresh_accepts_only_the_card_identity(monkeypatch, confirmed, extra_fields):
+    scope = ResourceScope("tenant", "user", 1, "4", "next")
+    requirement = {
+        "query": "Find weather", "accepted": ["skill:9"],
+        "installed": [{"candidate_ref": "skill:9", "user_confirmed": confirmed}],
+    }
+    state = {
+        "conversation_id": "4", "run_id": "previous", "version": 2, "purpose": "generate",
+        "card": {"id": "card", "subtype": "requirement_resources"}, "requirements": {"weather": requirement},
+    }
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
+
+    async def update(_scope, change):
+        updated = change(state)
+        state.update(updated)
+        return state
+
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
+    next_card = {"card": {"subtype": "requirement_resources"}}
+    continuation = AsyncMock(return_value=next_card)
+    recheck = AsyncMock()
+    action = "refresh_user_confirmed_coverage"
+    payload = ResourceCardAction(card_id="card", state_version=2, **extra_fields)
+
+    async def refresh():
+        return await shared_flow.apply_card_action(
+            scope, "requirement_resources", action, payload, authorized_batch=AsyncMock(),
+            repository_rechecks=recheck, bound_refs=AsyncMock(), continue_requirements=continuation,
+        )
+
+    if confirmed and not extra_fields:
+        assert await refresh() == next_card
+        assert state["version"] == 3 and state["previous_card_id"] == "card"
+        assert state["requirements"] == {"weather": requirement}
+        continuation.assert_awaited_once_with(scope, state, action)
+    else:
+        with pytest.raises(ResourceStateError, match="invalid_resource_action"):
+            await refresh()
+        assert state["version"] == 2
+        continuation.assert_not_awaited()
+    recheck.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_coverage_card_distinguishes_existing_and_uninstalled_repository_mcps(monkeypatch):
     # This fixture isolates installation-status rendering; source authorization
     # is covered with complete resource declarations in its dedicated suite.
-    monkeypatch.setattr(flow, "_authorized_batch_result", AsyncMock())
+    monkeypatch.setattr(shared_flow, "_authorized_batch_result", AsyncMock())
     scope = ResourceScope("tenant", "user", 1, "4", "run")
     candidates = [
         {"candidate_ref": f"tenant_mcp_repository:{market_id}", "source": "TENANT_MCP_REPOSITORY"}
@@ -38,20 +91,23 @@ async def test_coverage_card_distinguishes_existing_and_uninstalled_repository_m
             "accepted": [candidate["candidate_ref"] for candidate in candidates],
         }},
     }
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
 
     async def update(_scope, change):
         state.update(change(state))
         return state
 
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     monkeypatch.setattr(mcp_service, "get_mcp_records_by_tenant", lambda **_: [
-        {"market_id": 1, "enabled": False, "group_ids": "", "created_by": "user"},
-        {"market_id": 2, "enabled": True, "group_ids": None},
-        {"market_id": 2, "enabled": False, "group_ids": None},
-        {"market_id": 3, "enabled": False, "group_ids": "", "created_by": "another-user"},
+        {"mcp_id": 10, "market_id": 1, "enabled": False, "created_by": "user"},
+        {"mcp_id": 20, "market_id": 2, "enabled": True},
+        {"mcp_id": 21, "market_id": 2, "enabled": False},
+        {"mcp_id": 30, "market_id": 3, "enabled": False, "created_by": "another-user"},
     ])
-    monkeypatch.setattr(mcp_service, "query_group_ids_by_user", lambda _: [])
+    monkeypatch.setattr(mcp_service, "get_user_role_by_tenant", lambda **_: ("DEV",))
+    monkeypatch.setattr(mcp_service, "resolve_mcp_grants", lambda records, **_: {
+        10: mcp_service.GrantAction.EDIT, 20: mcp_service.GrantAction.VIEW, 21: mcp_service.GrantAction.VIEW,
+    })
 
     manager = concurrency.ThreadManager("nl2agent-mcp-fixture", mcp_thread_manager._policies)
     manager.start()
@@ -106,14 +162,14 @@ async def test_confirmation_rechecks_only_new_tools_from_enabled_repository_mcp(
     catalog = [tool] if available else [{**tool, "mcp_service_name": "Unrelated MCP"}]
     monkeypatch.setattr(flow.legacy, "_load_installed_resource_catalog", AsyncMock(return_value=catalog))
     monkeypatch.setattr(flow.legacy, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
     monkeypatch.setattr(flow, "show_card", AsyncMock(return_value={"subtype": "requirement_resources"}))
 
     async def update(_scope, change):
         state.update(change(state))
         return state
 
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     result = await flow.apply_card_action(scope, "requirement_resources", "confirm_requirements", ResourceCardAction(
         card_id="card", state_version=2, requirements=[
             RequirementEdit(requirement_id=key, query=row["query"]) for key, row in state["requirements"].items()
@@ -145,13 +201,13 @@ async def test_coverage_retry_resumes_saved_edits_only_for_current_failed_confir
         "card": None, "requirements": {"r2": {"query": "weather", "required": True}},
         "next_requirement_id": 3,
     }
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
 
     async def update(_scope, change):
         state.update(change(state))
         return state
 
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     payload = ResourceCardAction(card_id="old-card", state_version=2, requirements=[
         RequirementEdit(client_key="new", query="weather"),
     ])
@@ -181,20 +237,25 @@ async def test_coverage_retry_resumes_saved_edits_only_for_current_failed_confir
     ],
 )
 def test_send_email_is_recalled_for_send_requests(query, search_query, expected):
+    description_en = (
+        "Send email to specified recipients. Supports only HTML formatted email content, "
+        "and can add multiple recipients, CC, and BCC."
+    )
+    description_zh = "发送邮件：向指定收件人发送 HTML 格式邮件，支持添加多个收件人、抄送和密送。"
     catalog = [{
         "candidate_ref": "tool:8",
         "resource_type": "tool",
         "source": "LOCAL_TOOL",
         "name": SendEmailTool.name,
-        "description": SendEmailTool.description,
+        "description": description_zh,
         "names": [SendEmailTool.name],
         "labels": ["email"],
-        "descriptions": [SendEmailTool.description, SendEmailTool.description_zh],
-        "interfaces": flow.legacy._flatten_resource_text(SendEmailTool.inputs),
+        "descriptions": [description_zh, description_en],
+        "interfaces": _flatten_resource_text(SendEmailTool.inputs),
         "installed": True,
         "quality": 1.0,
     }]
-    assert [row["name"] for row in flow._rank("email", query, catalog, search_query=search_query)] == expected
+    assert [row["name"] for row in shared_flow._rank("email", query, catalog, search_query=search_query)] == expected
 
 
 def test_unchanged_requirements_reuse_evidence_and_new_rows_get_ids():
@@ -249,13 +310,13 @@ async def test_deleting_all_requirements_explicitly_resumes_generation_without_r
         "card": {"id": "card", "subtype": "requirement_resources"},
         "requirements": {"weather": {"query": "weather", "required": True}},
     }
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
 
     async def update(_scope, change):
         state.update(change(state))
         return state
 
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     result = await flow.apply_card_action(
         scope, "requirement_resources", "confirm_requirements",
         ResourceCardAction(card_id="card", state_version=2, requirements=[]),
@@ -298,7 +359,7 @@ async def test_retry_accepts_the_same_selection_without_echoing_legacy_checked_r
         "conversation_id": "4", "run_id": "run", "batch": None, "requirements": {},
         "submitted_batches": {"batch": [["r1", ["tool:8", "tool:9"], ["tool:8"]]]},
     }
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
     result = await flow.verify(scope, "batch", [VerificationCheck(requirement_id="r1", accepted=["tool:8"])])
     assert result["verification_batch_id"] is None
     with pytest.raises(ResourceStateError, match="verification_batch_conflict"):
@@ -308,11 +369,11 @@ async def test_retry_accepts_the_same_selection_without_echoing_legacy_checked_r
 @pytest.mark.asyncio
 async def test_stale_batch_cannot_receive_current_candidates_or_advance_verification(mocker):
     scope = ResourceScope("tenant", "user", 1, "4", "run")
-    mocker.patch.object(flow, "read_resource_state", return_value={
+    mocker.patch.object(shared_flow, "read_resource_state", return_value={
         "conversation_id": "4", "run_id": "run", "batch": {"id": "current"}, "requirements": {},
     })
-    read_current_candidates = mocker.patch.object(flow, "_authorized_batch_result")
-    persist = mocker.patch.object(flow, "update_resource_state")
+    read_current_candidates = mocker.patch.object(shared_flow, "_authorized_batch_result")
+    persist = mocker.patch.object(shared_flow, "update_resource_state")
 
     with pytest.raises(ResourceStateError, match="verification_batch_stale") as outcome:
         await flow.verify(scope, "previous", [])
@@ -343,7 +404,7 @@ async def test_manual_mcp_link_resolves_all_tools_from_the_owned_service(monkeyp
         for index in range(1, 6)
     ] + [{"source": "MCP_TOOL", "candidate_ref": "tool:99",
           "mcp_service_name": "outer-apis" if openapi else "other-service", "names": ["new-service_other_read"]}]
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(return_value=state))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(return_value=state))
     monkeypatch.setattr(flow.legacy, "_load_installed_resource_catalog", AsyncMock(return_value=catalog))
     monkeypatch.setattr(remote, "get_mcp_record_by_id_and_tenant",
                         lambda mcp_id, tenant_id: {"mcp_name": "new-service", "created_by": owner,
@@ -360,7 +421,7 @@ async def test_manual_mcp_link_resolves_all_tools_from_the_owned_service(monkeyp
         state.update(change(state))
 
     monkeypatch.setattr(concurrency, "run_blocking", execute)
-    monkeypatch.setattr(flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
     request = ResourceLinkRequest(agent_id=1, conversation_id=4, card_id="card", state_version=2,
                                   client_key="manual", resource_type="mcp_server", resource_id=17)
     if owner != scope.user_id:

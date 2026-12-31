@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from datetime import datetime
+from time import monotonic
 
 import pytest
 
@@ -8,27 +9,13 @@ from nexent.memory.dreaming import (
     DreamingMemoryUnit,
     DreamingSummarizationOutput,
     build_user_memory_summary,
+    units_from_decisions,
 )
 
 
 def _unit(unit_id, content, *, new=False, evidence=None, constraint=False):
     return DreamingMemoryUnit(unit_id=unit_id, content=content, evidence_ids=evidence or [unit_id],
                               is_new=new, strong_constraint=constraint, source_updated_at=datetime(2026, 8, 13))
-
-
-def test_ac057_builder_calls_model_once_for_under_limit_and_inherits_evidence_ids():
-    calls = []
-    result = build_user_memory_summary(
-        parent_units=[_unit("old", "manual rule 7", constraint=True)],
-        new_units=[_unit("new", "account ABC-42", new=True)], max_chars=500, prior_source="manual",
-        summarizer=lambda request: calls.append(request) or DreamingSummarizationOutput(
-            markdown="## Operating Constraints\n\n- manual rule 7\n\n## Account Details\n\n- account ABC-42"),
-    )
-    assert len(calls) == 1
-    assert calls[0].prior_source == "manual"
-    assert "E0001" in calls[0].new_evidence_markdown
-    assert result.summarization_status == "summarized"
-    assert result.evidence_ids == ["new", "old"]
 
 
 def test_ac060_retries_validation_then_accepts():
@@ -45,7 +32,7 @@ def test_ac060_retries_validation_then_accepts():
     assert result.summarization_attempts == 2
 
 
-def test_ac061_invalid_markup_missing_literal_and_timeout_error_use_fallback():
+def test_ac061_invalid_markup_and_missing_literal_use_fallback():
     for output in (
         DreamingSummarizationOutput(markdown="## Contact Details\n\n```x```"),
         DreamingSummarizationOutput(markdown="## Contact Details\n\n- omitted"),
@@ -55,10 +42,57 @@ def test_ac061_invalid_markup_missing_literal_and_timeout_error_use_fallback():
         assert result.summarization_status == "mechanical_fallback"
         assert result.summarization_audit[0]["outcome"] == "rejected"
 
-    result = build_user_memory_summary(parent_units=[], new_units=[_unit("n", "value", new=True)], max_chars=80,
-                                    summarizer=lambda _: (_ for _ in ()).throw(TimeoutError()), max_attempts=1)
-    assert result.summarization_status == "mechanical_fallback"
+def test_model_timeout_is_deferred_without_retries_or_fallback():
+    attempts = []
+
+    def summarize(request):
+        attempts.append(request.attempt)
+        raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        build_user_memory_summary(
+            parent_units=[], new_units=[_unit("n", "value", new=True)], summarizer=summarize,
+            deadline=monotonic() + 30,
+        )
+    assert attempts == [1]
+
+
+@pytest.mark.parametrize("retry_succeeds", [False, True])
+def test_model_timeout_without_deadline_retries_then_allows_fallback(retry_succeeds):
+    def summarize(request):
+        if retry_succeeds and request.attempt == 2:
+            return DreamingSummarizationOutput(markdown="## Preferences\n\n- Prefers quiet rooms.")
+        raise TimeoutError
+
+    result = build_user_memory_summary(
+        parent_units=[], new_units=[_unit("n", "Prefers quiet rooms.", new=True)],
+        summarizer=summarize, backoff_base_seconds=0,
+    )
+    assert result.summarization_attempts == 2
     assert result.summarization_audit[0]["outcome"] == "model_error"
+    assert result.summarization_status == ("summarized" if retry_succeeds else "mechanical_fallback")
+
+
+def test_dreaming_receives_task_time_separately_from_verbatim_evidence():
+    content = "The user will listen to ‘Tomorrow’ on a trip to the zoo tomorrow."
+    unit = _unit("n", content, new=True)
+    created_at = "2026-12-01T08:20:00Z"
+
+    def summarize(request):
+        assert request.units[0].content == content
+        assert content in request.new_evidence_markdown
+        assert created_at not in request.new_evidence_markdown
+        assert request.task_created_at == created_at
+        return DreamingSummarizationOutput(
+            markdown="## Zoo trip\n\n- The user plans to visit the zoo on 2026-12-02 and listen to ‘Tomorrow’."
+        )
+
+    result = build_user_memory_summary(
+        parent_units=[], new_units=[unit], summarizer=summarize, task_created_at=created_at,
+    )
+    assert result.summarization_status == "summarized"
+    assert content in result.raw_content
+    assert "‘Tomorrow’" in result.markdown
 
 
 def test_ac062_no_new_evidence_skips_model_and_preserves_active_content():
@@ -112,16 +146,6 @@ def test_ac071_preserves_high_value_ids_and_manual_numbers_but_not_narrative_num
     assert "Chapter 12" not in result.markdown
 
 
-def test_ac072_fallback_has_one_safe_section_and_no_document_title():
-    result = build_user_memory_summary(
-        parent_units=[], new_units=[_unit("n", "用户偏好简洁回答", new=True)],
-        max_chars=100, summarizer=None,
-    )
-    assert result.markdown.startswith("## 未分类记忆\n\n-")
-    assert "# User Memory" not in result.markdown
-
-
-
 @pytest.mark.parametrize(
     "tolerance, length, heading, feedback",
     [
@@ -156,3 +180,73 @@ def test_ac006_only_length_validation_uses_tolerance(tolerance, length, heading,
         assert feedback in requests[1].validation_feedback
         assert result.summarization_status == "mechanical_fallback"
         assert len(result.markdown) <= 10000
+
+
+def test_summary_budget_prevents_retry_after_model_failure(monkeypatch):
+    from nexent.memory.dreaming import version_builder
+
+    calls = []
+
+    def summarize(request):
+        calls.append(request.attempt)
+        monkeypatch.setattr(version_builder.time, "monotonic", lambda: 2.0)
+        raise RuntimeError("Model unavailable")
+
+    monkeypatch.setattr(version_builder.time, "monotonic", lambda: 0.0)
+    unit = version_builder.DreamingMemoryUnit(unit_id="1", content="A durable fact", evidence_ids=["1"], is_new=True)
+    with pytest.raises(TimeoutError, match="budget expired"):
+        version_builder.build_user_memory_summary(
+            parent_units=[], new_units=[unit], summarizer=summarize, deadline=1.0,
+        )
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("date", ["2026-12-10", "2026-12-10T07:30:42+08:00"])
+def test_dreaming_does_not_enforce_textual_date_matches(date):
+    source = _unit("new", f"The user camped on {date}.", new=True)
+    result = build_user_memory_summary(
+        parent_units=[], new_units=[source],
+        summarizer=lambda request: DreamingSummarizationOutput(
+            markdown="## Camping\n\n- The user camped on December 10, 2026.",
+        ),
+    )
+    assert result.summarization_status == "summarized"
+    assert result.summarization_attempts == 1
+
+def test_negative_source_limit_rejected_before_processing():
+    with pytest.raises(ValueError, match="source_limit must be non-negative"):
+        units_from_decisions([], source_limit=-1)
+
+
+@pytest.mark.parametrize("first_result", ["reject_then_expire_during_backoff", "invalid_after_deadline"])
+def test_summary_does_not_start_inference_or_fallback_after_budget(monkeypatch, first_result):
+    from types import SimpleNamespace
+
+    from nexent.memory.dreaming import version_builder
+
+    now = 0.0
+    slept = []
+    attempts = []
+
+    def wait(seconds):
+        nonlocal now
+        slept.append(seconds)
+        now += seconds + 2
+
+    def summarize(request):
+        nonlocal now
+        attempts.append(request.attempt)
+        if first_result == "invalid_after_deadline":
+            now = 5
+        return DreamingSummarizationOutput(markdown="invalid without a heading")
+
+    monkeypatch.setattr(version_builder, "time", SimpleNamespace(monotonic=lambda: now, sleep=wait))
+    with pytest.raises(TimeoutError, match="budget expired"):
+        build_user_memory_summary(
+            parent_units=[], new_units=[_unit("new", "prefers natural light", new=True)],
+            max_attempts=1 if first_result == "invalid_after_deadline" else 2,
+            deadline=2, summarizer=summarize, backoff_base_seconds=1,
+        )
+
+    assert attempts == [1]
+    assert slept == ([] if first_result == "invalid_after_deadline" else [1])

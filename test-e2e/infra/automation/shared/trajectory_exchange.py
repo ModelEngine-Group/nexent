@@ -11,14 +11,14 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 BODY = (
     '归档正文😀\\\n"<img src="https://invalid.example/never" onerror="window.archiveExecuted=true">'
@@ -62,7 +62,7 @@ class Catalog:
         return 0
 
 
-def seed(root, count=3, name_prefix="Archive"):
+def seed(root, count=3, name_prefix="Archive", *, model_inputs=None, extra_spans=()):
     catalog = Catalog()
     store = TrajectoryFileStore(
         root,
@@ -108,11 +108,17 @@ def seed(root, count=3, name_prefix="Archive"):
                         "nexent.raw.value": '{"original":null}',
                     }
                 )
+                if model_inputs is not None:
+                    body = model_inputs[index]
+                    attrs["input.value"] = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                    attrs["nexent.raw.value"] = '{"request":' + attrs["input.value"] + '}'
             spans.append(
                 {
                     "traceId": "a" * 32,
                     "spanId": f"{number:016x}",
-                    "name": f"{name_prefix} {index}" if number == 1 else kind,
+                    "name": f"{name_prefix} {index}" if number == 1 else (
+                        "model.attempt" if number == 2 and model_inputs is not None else kind
+                    ),
                     "startTimeUnixNano": "1000000000",
                     "endTimeUnixNano": "2000000000",
                     "attributes": [
@@ -126,6 +132,18 @@ def seed(root, count=3, name_prefix="Archive"):
                     ],
                 }
             )
+        owner_keys = {
+            "tenant.id", "nexent.owner_user_id", "conversation.id", "session.id", "nexent.trace_id", "nexent.trajectory_id",
+        }
+        owner_attrs = [item for item in spans[0]["attributes"] if item["key"] in owner_keys]
+        for number, (name, values) in enumerate(extra_spans, 4):
+            attrs = {"nexent.record_id": f"node-{number}", "nexent.parent_record_id": "node-1", **values}
+            spans.append({
+                **spans[0], "spanId": f"{number:016x}", "name": name,
+                "attributes": [*owner_attrs, *[
+                    {"key": key, "value": {"stringValue": value}} for key, value in attrs.items()
+                ]],
+            })
         with store.start(owner, run_id, str(uuid4()), core_type="smolagents") as writer:
             writer.append(
                 [{"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}],

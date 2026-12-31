@@ -11,6 +11,7 @@ from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, 
 from sqlalchemy.orm import Session, registry
 
 from contracts.errors.exceptions import AgentRelationConflict, AgentRelationValidationError
+from infrastructure.rdb import agent_snapshot_records
 from management.db.agent import repository, version
 
 
@@ -69,7 +70,7 @@ def bindings(monkeypatch):
         with Session(engine) as session, session.begin():
             yield session
 
-    for module in (repository, version):
+    for module in (repository, version, agent_snapshot_records):
         monkeypatch.setattr(module, "AgentInfo", Agent)
         monkeypatch.setattr(module, "AgentRelation", Relation)
     monkeypatch.setattr(repository, "get_db_session", transaction)

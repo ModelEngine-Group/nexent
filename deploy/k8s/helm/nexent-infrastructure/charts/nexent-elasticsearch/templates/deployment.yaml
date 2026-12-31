@@ -9,6 +9,8 @@ metadata:
     "helm.sh/hook-weight": "-1"
 spec:
   replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: nexent-elasticsearch

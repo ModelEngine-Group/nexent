@@ -5,15 +5,12 @@
 import logging
 from typing import List
 
-from infrastructure.a2a_execution import (
-    _build_auth_header_for_scheme as _build_auth_header_for_scheme,
+from tools.snapshot.a2a import (
     build_external_agent_config as _build_external_agent_config,
-    _build_security_headers as _build_security_headers,
-    _collect_auth_headers as _collect_auth_headers,
     extract_url_from_card as _extract_url_from_card,
-    _resolve_scheme_field as _resolve_scheme_field,
 )
-from management.services.knowledge_base.service import ElasticSearchService
+from management.services.knowledge_base.summary.metadata import SummaryMetadata
+from nexent.storage.errors import DeadlineExceeded, OperationCancelled
 from nexent.core.agents.contracts.config import ExternalA2AAgentConfig, ToolConfig
 
 logger = logging.getLogger("create_agent_info")
@@ -22,6 +19,9 @@ logger.setLevel(logging.INFO)
 
 def _build_effective_knowledge_base_summary(
     tool_list: List[ToolConfig],
+    actor,
+    *,
+    context,
     include_empty_message: bool = True,
 ) -> tuple[list[dict[str, str]], bool]:
     """Collect selected summaries without formatting prompt prose."""
@@ -38,7 +38,7 @@ def _build_effective_knowledge_base_summary(
             for index_name in index_names:
                 try:
                     display_name = display_map.get(index_name, index_name)
-                    message = ElasticSearchService().get_summary(index_name=index_name)
+                    message = SummaryMetadata().read(index_name, actor, context=context)
                     summary = message.get("summary", "")
                     summaries.append(
                         {
@@ -47,11 +47,15 @@ def _build_effective_knowledge_base_summary(
                             "summary": str(summary),
                         }
                     )
+                except (DeadlineExceeded, OperationCancelled):
+                    raise
                 except Exception as exc:
                     logger.warning(
                         f"Failed to get summary for knowledge base {index_name}: {exc}"
                     )
             break
+    except (DeadlineExceeded, OperationCancelled):
+        raise
     except Exception as exc:
         logger.error(f"Failed to build knowledge base summary: {exc}")
     return summaries, False

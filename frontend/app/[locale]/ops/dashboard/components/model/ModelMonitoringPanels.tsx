@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Segmented } from "antd";
 import { Activity, Box, ChartNoAxesColumnIncreasing } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getModelMonitoringSummary,
@@ -16,12 +16,14 @@ import type { ModelTrendMetric } from "./modelMonitoringValues";
 import styles from "../../agentMonitoring.module.css";
 
 export function ModelMonitoringPanels({
+  additionalMetrics,
   queryKey,
   inventory,
   singleModel,
   scopeLoading,
   hasRange,
 }: {
+  additionalMetrics?: ReactNode;
   queryKey: readonly [string, string, string, ModelMonitoringSelection | null];
   inventory: { count: number | null; loading: boolean; failed: boolean };
   singleModel: boolean;
@@ -126,6 +128,7 @@ export function ModelMonitoringPanels({
       <h2 id={titleId} className={styles.metricsTitle}>
         {t("ops.monitoring.agent.metrics")}
       </h2>
+      {additionalMetrics}
       <div className={styles.charts}>
         <ModelMetricChart
           {...trendProps}

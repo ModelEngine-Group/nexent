@@ -8,7 +8,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Form,
   App,
-  Button,
   Input,
   Row,
   Col,
@@ -38,9 +37,7 @@ import {
   getAgentUploadedIconRevision,
 } from "@/lib/chat/agentIconUtils";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
-import ResourceTagChips from "@/components/tag/ResourceTagChips";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import HighFidelityTextArea from "./HighFidelityTextArea";
 import { AgentFieldError } from "./agent-field-error";
@@ -95,15 +92,12 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
     key: DefaultAgentIconKey;
   } | null>(null);
   const [iconLoadError, setIconLoadError] = useState(false);
-  const [assignTagsOpen, setAssignTagsOpen] = useState(false);
-  const [tagManagementOpen, setTagManagementOpen] = useState(false);
-  const [tagPreviewRefreshKey, setTagPreviewRefreshKey] = useState(0);
   const { data: tagLibraries } = useTagLibraries();
   const defaultTagLibrary =
     tagLibraries?.find(
       (library) => library.bucket_key === "default_resource"
     ) ?? null;
-  const { data: tagDefinitions, refresh: refreshTagDefinitions } =
+  const { data: tagDefinitions } =
     useTagDefinitions(defaultTagLibrary?.bucket_id ?? null);
   const defaultIcon = createElement(
     getAgentIcon({
@@ -389,30 +383,20 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
       label={t("tagManagement.title.assignTags")}
       className="mb-0 mt-3"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap [&>span]:gap-2 [&_.ant-tag]:!m-0 [&_.ant-tag]:!h-[26px] [&_.ant-tag]:!rounded-full [&_.ant-tag]:!border-0 [&_.ant-tag]:!bg-[#E6F2FD] [&_.ant-tag]:!px-2.5 [&_.ant-tag]:!text-[12px] [&_.ant-tag]:!leading-[26px] [&_.ant-tag]:!text-[#0067D1]">
-          {agentId !== null ? (
-            <ResourceTagChips
-              resourceType="agent"
-              resourceId={String(agentId)}
-              max={4}
-              refreshKey={tagPreviewRefreshKey}
-              singleLine
-              emptyText={<span className="text-sm text-slate-400">—</span>}
-            />
-          ) : (
-            <span className="text-sm text-slate-400">—</span>
-          )}
-        </div>
-        <Button
-          type="link"
-          size="small"
-          disabled={agentId === null || isReadOnly}
-          onClick={() => setAssignTagsOpen(true)}
-        >
-          {t("tagManagement.action.editTags")}
-        </Button>
-      </div>
+      {agentId !== null ? (
+        <ResourceTagPicker
+          open
+          resourceType="agent"
+          resourceId={String(agentId ?? "")}
+          definitions={tagDefinitions ?? []}
+          canEdit={agentId !== null && !isReadOnly}
+          onSaved={() => {
+            void queryClient.invalidateQueries({ queryKey: ["agents"] });
+          }}
+        />
+      ) : (
+        <span>—</span>
+      )}
     </Form.Item>
   );
 
@@ -510,31 +494,6 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
         </Row>
       )}
       {tagFields}
-      <ResourceTagAssignmentModal
-        open={assignTagsOpen}
-        onClose={() => {
-          setAssignTagsOpen(false);
-          setTagPreviewRefreshKey((current) => current + 1);
-        }}
-        resourceType="agent"
-        resourceId={String(agentId ?? "")}
-        definitions={tagDefinitions ?? []}
-        canEdit={agentId !== null && !isReadOnly}
-        onSaved={() => {
-          void queryClient.invalidateQueries({ queryKey: ["agents"] });
-        }}
-        onManageDefinitions={() => setTagManagementOpen(true)}
-      />
-      <TagDefinitionManagementModal
-        open={tagManagementOpen}
-        onClose={() => {
-          setTagManagementOpen(false);
-          void refreshTagDefinitions();
-        }}
-        bucketId={defaultTagLibrary?.bucket_id ?? 0}
-        bucketName={defaultTagLibrary?.bucket_name ?? ""}
-        canManage={!isReadOnly}
-      />
     </div>
   );
 }

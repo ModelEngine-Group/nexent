@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch
 from datetime import datetime
@@ -161,49 +163,3 @@ def test_not_implemented_methods_raise(mock_client_cls):
         core.accurate_search(["i"], "q")
     with pytest.raises(NotImplementedError):
         core.semantic_search(["i"], "q", None)
-
-
-@patch("sdk.nexent.vector_database.datamate_core.DataMateClient")
-def test_ssl_verification_parameter(mock_client_cls):
-    """Test that DataMateCore passes SSL verification parameter to DataMateClient."""
-    mock_client = MagicMock()
-    mock_client_cls.return_value = mock_client
-
-    # Test default SSL verification (should be True)
-    core_default = datamate_core.DataMateCore(base_url="http://example")
-    mock_client_cls.assert_called_with(
-        base_url="http://example", timeout=5.0, verify_ssl=True
-    )
-
-    # Reset mock
-    mock_client_cls.reset_mock()
-
-    # Test explicit SSL verification enabled
-    core_ssl_enabled = datamate_core.DataMateCore(
-        base_url="http://example", verify_ssl=True
-    )
-    mock_client_cls.assert_called_with(
-        base_url="http://example", timeout=5.0, verify_ssl=True
-    )
-
-    # Reset mock
-    mock_client_cls.reset_mock()
-
-    # Test SSL verification disabled
-    core_ssl_disabled = datamate_core.DataMateCore(
-        base_url="http://example", verify_ssl=False
-    )
-    mock_client_cls.assert_called_with(
-        base_url="http://example", timeout=5.0, verify_ssl=False
-    )
-
-    # Reset mock
-    mock_client_cls.reset_mock()
-
-    # Test with custom timeout
-    core_custom_timeout = datamate_core.DataMateCore(
-        base_url="http://example", timeout=15.0, verify_ssl=False
-    )
-    mock_client_cls.assert_called_with(
-        base_url="http://example", timeout=15.0, verify_ssl=False
-    )

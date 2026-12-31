@@ -21,6 +21,7 @@ import type {
   AidpDocumentItem,
   AidpKbDetail,
 } from "@/ext_components/aidp/shared/types/management";
+import { UploadCenterProvider } from "@/components/upload-center/UploadCenterProvider";
 
 const context = vi.hoisted(() => ({
   user: { id: "owner-a", tenantId: "tenant-a", role: "USER" } as {
@@ -29,6 +30,7 @@ const context = vi.hoisted(() => ({
     role: string;
   } | null,
   enabled: true,
+  aidpPocMode: true,
   push: vi.fn(),
   replace: vi.fn(),
   groups: {
@@ -46,6 +48,7 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({
     enableAidpKnowledge: context.enabled,
+    aidpPocMode: context.aidpPocMode,
     isDeploymentReady: true,
   }),
 }));
@@ -70,25 +73,50 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/auth", () => ({
   getAuthHeaders: () => ({}),
-  fetchWithAuth: vi.fn(),
+  // The grant field and the group tree read through fetchWithAuth; keep them
+  // on the recorded HTTP boundary instead of replacing that service call.
+  fetchWithAuth: (input: string, options: RequestInit = {}) =>
+    fetch(input, options),
 }));
 vi.mock("@/lib/session", () => ({ handleSessionExpired: vi.fn() }));
 vi.mock("@/lib/logger", () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
+// The product resolves flat keys and nested keys alike and serves them in the
+// "common" namespace; keep both so that shared components such as the grant
+// field are translated next to the AIDP pages.
 const i18n = createInstance();
 void i18n.init({
   lng: "zh",
   fallbackLng: "zh",
-  keySeparator: false,
+  defaultNS: "common",
   initImmediate: false,
-  resources: { zh: { translation: translations } },
+  resources: { zh: { common: translations, translation: translations } },
   interpolation: { escapeValue: false },
 });
 export const t = (key: string, options?: Record<string, unknown>) =>
   String(i18n.t(key, options));
 export const base = "/api/aidp-mgmt/knowledge-bases";
+export const detailPath = base + "/kb-a";
+export const grantConfigPath = "/api/grant/config";
+export const grantListPath = "/api/grant/list";
+export const groupTreePath = "/api/groups/tree";
+/** Options of the grant dialog, as the grant config endpoint returns them. */
+export const grantConfig = {
+  scopes: [{ code: "groups", name_zh: "指定的用户组", name_en: "Selected groups" }],
+  actions: [
+    { code: "view", name_zh: "可查看", name_en: "View", description_zh: "" },
+    { code: "edit", name_zh: "可编辑", name_en: "Edit", description_zh: "" },
+  ],
+  default_scope: "groups",
+  default_action: "view",
+};
+/** The tenant groups offered by the grant dialog, as the group tree returns them. */
+export const groupTree = [
+  { group_id: 1, group_name: "Group A" },
+  { group_id: 2, group_name: "Group B" },
+];
 export const kb: AidpKnowledgeBaseItem & Pick<AidpKbDetail, "document_count"> =
   {
     kds_id: "kb-a",
@@ -157,6 +185,7 @@ export const file: AidpDocumentItem = {
   file_name: "guide.txt",
   file_type: "txt",
   file_size: 1024,
+  status: 1,
   created_at: "2026-10-01T10:00:00Z",
   updated_at: "2026-10-01T10:00:00Z",
 };
@@ -171,6 +200,20 @@ export const filesResponse = (items = [file], total = items.length) => ({
   total_count: total,
   total_reliable: true,
   has_more: false,
+});
+export const folderTreeResponse = (
+  folders: Array<{
+    folder_name: string;
+    folder_id?: number;
+    has_child_folders?: boolean;
+  }> = [],
+  items = [file],
+  total = items.length,
+  pageSize = 10,
+) => ({
+  folder_path: "/",
+  folders,
+  files: { page: 1, page_size: pageSize, total, value: items },
 });
 export const uploadTasksResponse = () => ({
   value: [],
@@ -227,7 +270,9 @@ export function mount(
         theme={{ token: { motion: false } }}
       >
         <App>
-          <QueryClientProvider client={client}>{child}</QueryClientProvider>
+          <QueryClientProvider client={client}>
+            <UploadCenterProvider>{child}</UploadCenterProvider>
+          </QueryClientProvider>
         </App>
       </ConfigProvider>
     </I18nextProvider>
@@ -329,6 +374,7 @@ export class UploadTransport {
 beforeEach(() => {
   identity.user = { id: "owner-a", tenantId: "tenant-a", role: "USER" };
   identity.enabled = true;
+  identity.aidpPocMode = true;
   identity.push.mockClear();
   requests.length = 0;
   UploadTransport.sent = [];
@@ -337,9 +383,10 @@ beforeEach(() => {
   vi.stubGlobal("XMLHttpRequest", UploadTransport);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string, options: RequestInit = {}) => {
+    vi.fn(async (input: string | URL | Request, options: RequestInit = {}) => {
+      // Product services pass absolute and origin-relative addresses alike.
       const request = {
-        url: new URL(input),
+        url: new URL(String(input), window.location.origin),
         method: options.method || "GET",
         body: options.body ? JSON.parse(String(options.body)) : {},
       };
@@ -355,15 +402,30 @@ beforeEach(() => {
       return reply(listResponse());
     if (request.url.pathname === base + "/kb-a") return reply(kb);
     if (
-      request.url.pathname === base + "/kb-a/files" &&
+      request.url.pathname === base + "/kb-a/folders/tree" &&
       request.method === "GET"
     )
-      return reply(filesResponse());
+      return reply(folderTreeResponse());
     if (
       request.url.pathname === base + "/kb-a/upload-tasks" &&
       request.method === "GET"
     )
       return reply(uploadTasksResponse());
+    if (request.url.pathname === grantConfigPath)
+      return reply({ data: grantConfig });
+    if (request.url.pathname === groupTreePath)
+      return reply({ data: groupTree });
+    // The fixture knowledge base has no grants.
+    if (request.url.pathname === grantListPath)
+      return reply({
+        data: {
+          scope: "groups",
+          total: 0,
+          total_edit: 0,
+          total_view: 0,
+          items: [],
+        },
+      });
     throw new Error(
       `Unhandled component HTTP request: ${request.method} ${request.url.pathname}`,
     );

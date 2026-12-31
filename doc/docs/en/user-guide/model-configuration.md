@@ -12,7 +12,8 @@ In the Nexent sidebar, select **Agent Development → Model Configuration**. On 
 2. Select a **Provider** and **Model Type**. Nexent fills in the service address for preset providers. You can edit it to match your deployment. For a custom service, enter its **Base URL**.
 3. Enter the provider's **Model ID** or **Model Name**, such as `Qwen/Qwen3-8B`. The optional **Display Name** identifies the model in Nexent and defaults to the model name. Enter the **API Key** or other credentials shown in the form as required by your provider.
 4. For a large language model, Nexent tries to match a **Model profile**. Review the match and select a profile manually if needed. A profile can prefill model settings. Review the values against what your service supports before saving. For other model types, use **Advanced Settings** where available, such as to configure chunking for an embedding model.
-5. Select **Verify Connectivity** to test the connection. Review your settings, then select **Add Model**. The new model appears in Model Library.
+5. Review the [grant scope](#model-access) near the bottom of the form. The default is **Everyone in this tenant**. If access should be limited, select the groups before adding the model.
+6. Select **Verify Connectivity** to test the connection. Review your settings, then select **Add Model**. The new model appears in Model Library.
 
 ![Single model setup showing the matched LLM profile and a successful connectivity check](./assets/model-management/add-single-model.png)
 
@@ -21,11 +22,28 @@ In the Nexent sidebar, select **Agent Development → Model Configuration**. On 
 1. In **Model Library**, select **Add Model → Batch**.
 2. Select a **Provider**, confirm or enter the **Base URL**, and enter the **API Key** if the provider requires one. Select **Fetch model list**. The endpoint must support model listing.
 3. Search for and select the models to import. Use the controls on individual rows to change the model type or configure a model.
-4. Verify models individually or select **Batch verify** to check the selected models. When ready, select **Add N models**.
+4. Once the list contains models, scroll below it to **Grant scope**. All models selected in this batch share the same settings. Use separate batches if different teams need different models.
+5. Verify models individually or select **Batch verify** to check the selected models. When ready, select **Add N models**.
 
 When the ModelEngine integration is enabled, **Sync ModelEngine Models** opens the **Batch** tab directly.
 
 ![Batch model import with two models selected from the fetched list](./assets/model-management/batch-add-models.png)
+
+### Set model access {#model-access}
+
+For both single and batch additions, **Grant scope** defaults to **Everyone in this tenant**. To limit access, choose **Selected groups** and check the groups that need the model. **Can use** lets members select the model without giving them permission to change its configuration. Select parent groups and subgroups separately.
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/model-management/model-access.png" alt="Grant scope in the Single tab defaults to Everyone in this tenant, with a read-only preview of group access" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="247" y="324" width="201" height="20" rx="3" />
+    <rect x="248" y="345" width="465" height="129" rx="3" />
+  </svg>
+</figure>
+
+Models have no **Private** option. If you choose **Selected groups** and clear every checkbox, only the creator and users who manage all models can use the model.
+
+For an existing model, select **Edit** on its row in **Model Library**, change **Grant scope**, and save. You can also [set access in Resource Management](./users-and-permissions#grant-groups). Ask a member of the group to reopen the dropdown for that model type and check that the model appears.
 
 ### Set default models
 

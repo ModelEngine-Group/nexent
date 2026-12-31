@@ -12,7 +12,11 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
-import { I18nextProvider, initReactI18next } from "react-i18next";
+import {
+  I18nextProvider,
+  initReactI18next,
+  useTranslation,
+} from "react-i18next";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildModelSlots } from "../../app/[locale]/models/components/model/ModelSlotSelect";
@@ -164,6 +168,7 @@ describe("resource picker localization", () => {
     const instance = await locale("zh");
     const onClose = vi.fn();
     const onConfirm = vi.fn();
+    const onReset = vi.fn();
     render(
       <I18nextProvider i18n={instance}>
         <ParamDialog
@@ -171,18 +176,22 @@ describe("resource picker localization", () => {
           title="Parameters"
           onClose={onClose}
           onConfirm={onConfirm}
+          onReset={onReset}
         >
           Content
         </ParamDialog>
       </I18nextProvider>
     );
     expect(screen.getByRole("button", { name: "确定" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重置" })).toBeInTheDocument();
     await act(() => instance.changeLanguage("en"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onReset).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByRole("button", { name: "确定" })
     ).not.toBeInTheDocument();
@@ -214,11 +223,15 @@ describe("resource picker localization", () => {
   it("updates the drawer tag placeholder without changing search input", async () => {
     const instance = await locale("zh");
     const onSearch = vi.fn();
+    function FilterLabel() {
+      const { t } = useTranslation("common");
+      return <button>{t("resourcePicker.tags")}</button>;
+    }
     render(
       <I18nextProvider i18n={instance}>
         <SearchRow
           placeholder="Search resources"
-          tagOptions={[]}
+          tagFilter={<FilterLabel />}
           onSearch={onSearch}
         />
       </I18nextProvider>

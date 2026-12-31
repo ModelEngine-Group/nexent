@@ -23,6 +23,8 @@ feature:
       diagnostics with request credentials redacted; display text never controls retries.
       Known errors retain specific reason codes and bilingual messages shared by probes
       and Agent Runtime; unrecognized provider text is explicitly source-labeled.
+  - rule_id: SDK-MODEL-TRANSPORT-RULE-04
+    description: Runtime deadline-bound OpenAI memory embeddings reuse available HTTP connections within one tenant, origin and TLS policy. Credentials and deadlines remain request-scoped, and shutdown releases owned connections.
   required_test_stages:
   - D3
   source:

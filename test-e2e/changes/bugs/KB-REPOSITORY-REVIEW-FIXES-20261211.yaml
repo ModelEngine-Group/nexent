@@ -1,0 +1,46 @@
+schema_version: '1.0'
+change:
+  change_id: KB-REPOSITORY-REVIEW-FIXES-20261211
+  change_type: bugfix
+  bug_id: KB-REPOSITORY-REVIEW-FIXES-20261211
+  title: Correct knowledge base state and resource repository review regressions
+  description: Address reproducible state, upload, search, routing and error handling defects identified in PR 4582.
+  observed_behavior: Creation could expose default access settings, a failed delete could replace the catalog, and search, generation and repository navigation could show misleading results or errors.
+  expected_behavior: Detail state reflects persisted creation settings, local operation errors retain the surrounding view, and review submissions and repository navigation preserve their established boundaries.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing coverage exercised the successful journeys but did not check rejected catalog deletion, prefixed filter navigation, or MCP name conflicts.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-KB-LOCAL-01, RESOURCE-CENTER-ACCESS, RESOURCE-CENTER-REVIEW]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [PW-KB-LOCAL-01, RESOURCE-CENTER-ACCESS-D4-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/knowledgeCatalogContext.test.tsx
+    - frontend/tests/component/knowledgeChunks.test.tsx
+    - frontend/tests/component/knowledgeCreateDrawer.test.tsx
+    - frontend/tests/component/knowledgeDetail.test.tsx
+    - frontend/tests/component/knowledgeDetailUrlRestore.test.tsx
+    - frontend/tests/component/resourceRepositoryOverlay.test.tsx
+    - test/backend/app/test_vectordatabase_app.py
+    - test/backend/management/test_resource_review_api.py
+    - test/backend/services/test_vectordatabase_service.py
+    - test/backend/test_cluster_summarization.py
+    behaviors:
+    - Preserve saved access and retention settings independently of upload success.
+    - Opening a catalog card completes document loading without a polling event and a failed request can be retried.
+    - Selecting a knowledge base keeps its identity across stale router snapshots and late saves for a previously open knowledge base.
+    - Keep the catalog usable on a rejected deletion and report failed writes without persisting model errors as content.
+    - Preserve the deployment prefix, return precise failure statuses and expose the true scope of chunk searches.
+    - Resource repository filters, search and view switches update React Router and the visible results together under a deployment prefix.
+    reason: Existing component and backend boundaries can exercise the reproducible regressions without relying on live tenants or providers.
+  notes: The linked D4 cases retain their original journey scope. They do not prove every review finding. The companion SPEC checkout was unavailable locally.

@@ -272,7 +272,7 @@ it("retains filtering and draft selection without a tag management entry", () =>
     screen.queryByRole("button", { name: /管理标签|标签管理/ })
   ).toBeNull();
   expect(
-    screen.getByRole("button", { name: "repository.tagFilter.button" })
+    screen.getByRole("button", { name: "repository.groupedTagFilter.button" })
   ).toBeInTheDocument();
   const option = screen.getByRole("option", { name: "Handbook" });
   fireEvent.click(option);

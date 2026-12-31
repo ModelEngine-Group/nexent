@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: ACCOUNT-USERNAME-20261214
+  requirement_id: ACCOUNT-USERNAME-20261214
+  change_type: requirement
+  title: Globally unique account usernames
+  description: Users can set their own login name. Registration, password sign-in, and Excel import use the same account namespace.
+  affected_features:
+    existing: [AUTH-USER-ADMIN]
+    added: []
+    modified: [AUTH-LOCAL, USER-IMPORT]
+    retired: []
+  affected_cases:
+    existing: [AUTH-LOCAL-D2-001, USER-IMPORT-D2-010, USER-IMPORT-D3-004]
+    added: [AUTH-LOCAL-D3-001]
+    modified: [USER-IMPORT-D2-002]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Login name validation, database lookup, and conflict checks for new or renamed accounts.
+    - Username credential lookup uses the existing password and membership checks.
+    reason: Isolated unit coverage complements the Gateway and workbook integration cases.
+    test_selectors:
+    - test/backend/database/test_local_account_persistence.py
+    - test/backend/services/test_native_authentication.py
+  notes: Email login and old registration clients remain compatible. Legacy ambiguous names stay unset until users choose them individually. The browser verifies registration, login, profile editing, and user-list column order.

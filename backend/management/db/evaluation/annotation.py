@@ -171,6 +171,9 @@ def batch_upsert_annotations(
 
     Existing annotations with the same (case_id, schema_id) are updated;
     new ones are inserted. Annotations not in the list are NOT deleted.
+    A blank value (None / empty / whitespace-only string) clears the
+    annotation: the stored row is deleted instead of persisting an empty
+    string, which the stats endpoint used to count as annotated.
 
     Uses 3 queries total: resolve case_id -> agent_evaluation_id, batch-check
     existing annotations, then one final commit after Python-loop decisions.
@@ -207,10 +210,18 @@ def batch_upsert_annotations(
         )
         existing_map = {(row.case_id, row.schema_id): row for row in existing_rows}
 
-        # 3. Decide update vs insert in Python, one commit at the end
+        # 3. Decide update vs insert vs clear in Python, one commit at the end
         for ann in annotations:
             key = (ann["case_id"], ann["schema_id"])
             existing = existing_map.get(key)
+            value = ann.get("value")
+            if value is None or (isinstance(value, str) and not value.strip()):
+                # Blank value = clear: drop the stored row instead of
+                # persisting an empty string. Non-string values (e.g. the
+                # number 0 sent by an API client) still upsert normally.
+                if existing:
+                    session.delete(existing)
+                continue
             if existing:
                 existing.value = ann["value"]
                 existing.updated_by = user_id

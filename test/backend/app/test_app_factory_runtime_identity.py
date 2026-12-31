@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.http.server import app_factory
-from gateway.identity import downstream, internal_tokens, middleware
+from web.server import app_factory
+from permission.identity import downstream, internal_tokens, middleware
 
 
 @pytest.mark.parametrize("monitoring_enabled", [False, True])
@@ -31,7 +31,7 @@ def test_real_runtime_factory_call_preserves_identity_and_lifespan(monkeypatch, 
     key = "runtime-factory-isolated-gateway-signature"
     monkeypatch.setattr("contracts.constants.environment.OPS_MONITORING_ENABLED", monitoring_enabled)
     monkeypatch.setattr(app_factory, "monitoring_manager", None)
-    monkeypatch.setattr("infrastructure.monitoring.runtime.producer_lifespan", producer)
+    monkeypatch.setattr("web.server.monitoring.producer.producer_lifespan", producer)
     monkeypatch.setattr(middleware, "enabled", lambda: True)
     monkeypatch.setattr(middleware, "signing_key", lambda: key)
     monkeypatch.setattr(downstream, "signing_key", lambda: key)

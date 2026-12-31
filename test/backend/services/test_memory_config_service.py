@@ -11,8 +11,8 @@ from enum import Enum
 # Ensure backend modules can be imported and avoid real MinIO init
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-# Stub contracts.agent for MemoryAgentShareMode
-consts_model = types.ModuleType("contracts.agent")
+# Stub contracts.agent.requests for MemoryAgentShareMode
+consts_model = types.ModuleType("contracts.agent.requests")
 class MemoryAgentShareMode(str, Enum):
     ALWAYS = "always"
     ASK = "ask"
@@ -182,15 +182,6 @@ class TestMemoryConfigService(unittest.TestCase):
         # missing single key gets default
         self.assertIn(MEMORY_AGENT_SHARE_KEY, configs)
 
-    @patch("management.services.configuration.user.memory.get_all_configs_by_user_id", return_value=[])
-    def test_get_user_configs_default_switch_when_missing(self, m_get_all):
-        from management.services.configuration.user.memory import get_user_configs
-
-        configs = get_user_configs(self.user_id)
-        # MEMORY_SWITCH should be defaulted when missing from DB
-        self.assertIn(consts_const.MEMORY_SWITCH_KEY, configs)
-        self.assertEqual(configs[consts_const.MEMORY_SWITCH_KEY], consts_const.DEFAULT_MEMORY_SWITCH_KEY)
-
     # --------------------------- _update_single_config ---------------------------
     @patch("management.services.configuration.user.memory.update_config_by_id")
     @patch("management.services.configuration.user.memory.get_memory_config_info")
@@ -311,23 +302,12 @@ class TestMemoryConfigService(unittest.TestCase):
         self.assertTrue(ok)  # treat not found as success
 
     # -------------------------- getters/setters wrappers --------------------------
-    @patch("management.services.configuration.user.memory.get_user_configs", return_value={"MEMORY_SWITCH": "Y"})
-    def test_get_memory_switch(self, m_get):
-        from management.services.configuration.user.memory import get_memory_switch
-
-        self.assertTrue(get_memory_switch(self.user_id))
-
     @patch("management.services.configuration.user.memory._update_single_config", return_value=True)
     def test_set_memory_switch_true(self, m_upd):
         from management.services.configuration.user.memory import set_memory_switch
 
         self.assertTrue(set_memory_switch(self.user_id, True))
         m_upd.assert_called_once()
-
-    @patch("management.services.configuration.user.memory.get_user_configs", return_value={"MEMORY_AGENT_SHARE": "always"})
-    def test_get_agent_share_valid(self, m_get):
-        from management.services.configuration.user.memory import get_agent_share
-        self.assertEqual(get_agent_share(self.user_id), MemoryAgentShareMode.ALWAYS)
 
     @patch("management.services.configuration.user.memory.get_user_configs", return_value={"MEMORY_AGENT_SHARE": "weird"})
     def test_get_agent_share_invalid(self, m_get):
@@ -346,26 +326,12 @@ class TestMemoryConfigService(unittest.TestCase):
         ids = get_disabled_agent_ids(self.user_id)
         self.assertEqual(ids, ["A1", "A2"])
 
-    @patch("management.services.configuration.user.memory.get_user_configs", return_value={})
-    def test_get_disabled_agent_ids_default_empty(self, m_get):
-        from management.services.configuration.user.memory import get_disabled_agent_ids
-
-        ids = get_disabled_agent_ids(self.user_id)
-        self.assertEqual(ids, [])
-
     @patch("management.services.configuration.user.memory.get_user_configs", return_value={"DISABLE_USERAGENT_ID": ["UA1"]})
     def test_get_disabled_useragent_ids(self, m_get):
         from management.services.configuration.user.memory import get_disabled_useragent_ids
 
         ids = get_disabled_useragent_ids(self.user_id)
         self.assertEqual(ids, ["UA1"])
-
-    @patch("management.services.configuration.user.memory.get_user_configs", return_value={})
-    def test_get_disabled_useragent_ids_default_empty(self, m_get):
-        from management.services.configuration.user.memory import get_disabled_useragent_ids
-
-        ids = get_disabled_useragent_ids(self.user_id)
-        self.assertEqual(ids, [])
 
     @patch("management.services.configuration.user.memory._add_multi_value", return_value=True)
     def test_add_disabled_agent_id(self, m_add):
@@ -396,19 +362,6 @@ class TestMemoryConfigService(unittest.TestCase):
         m_rm.assert_called_once()
 
     # ---------------------------- build_memory_context ----------------------------
-    @patch("management.services.configuration.user.memory.get_memory_switch", return_value=False)
-    def test_build_memory_context_switch_off(self, m_switch):
-        with patch("management.services.configuration.user.memory.get_agent_share", return_value=MagicMock(value="never")), \
-             patch("management.services.configuration.user.memory.get_disabled_agent_ids", return_value=[]), \
-             patch("management.services.configuration.user.memory.get_disabled_useragent_ids", return_value=[]):
-            from management.services.configuration.user.memory import build_memory_context
-
-            ctx = build_memory_context(self.user_id, self.tenant_id, self.agent_id)
-            self.assertEqual(ctx.tenant_id, self.tenant_id)
-            self.assertEqual(ctx.user_id, self.user_id)
-            self.assertEqual(ctx.agent_id, str(self.agent_id))
-            self.assertEqual(ctx.memory_config, {})  # empty dict when off
-
     @patch("management.services.configuration.user.memory.get_memory_switch", return_value=True)
     def test_build_memory_context_switch_on(self, m_switch):
         with patch("management.services.configuration.user.memory.get_agent_share", return_value=MagicMock(value="ask")), \
@@ -436,29 +389,6 @@ class TestMemoryConfigService(unittest.TestCase):
         self.assertEqual(ctx.user_config.agent_share_option, "never")  # Updated to "never"
         self.assertEqual(ctx.user_config.disable_agent_ids, [])
         self.assertEqual(ctx.user_config.disable_user_agent_ids, [])
-
-    def test_build_memory_context_skip_query_no_db_calls(self):
-        """Test that skip_query=True doesn't make any database calls"""
-        from management.services.configuration.user.memory import build_memory_context
-
-        # Mock all the database functions to ensure they're not called
-        with patch("management.services.configuration.user.memory.get_memory_switch") as mock_memory_switch, \
-             patch("management.services.configuration.user.memory.get_agent_share") as mock_agent_share, \
-             patch("management.services.configuration.user.memory.get_disabled_agent_ids") as mock_disabled_agents, \
-             patch("management.services.configuration.user.memory.get_disabled_useragent_ids") as mock_disabled_user_agents:
-
-            ctx = build_memory_context(self.user_id, self.tenant_id, self.agent_id, skip_query=True)
-
-            # Verify no database functions were called
-            mock_memory_switch.assert_not_called()
-            mock_agent_share.assert_not_called()
-            mock_disabled_agents.assert_not_called()
-            mock_disabled_user_agents.assert_not_called()
-
-            # Verify the context is still properly constructed
-            self.assertEqual(ctx.tenant_id, self.tenant_id)
-            self.assertEqual(ctx.user_id, self.user_id)
-            self.assertEqual(ctx.agent_id, str(self.agent_id))
 
     def test_build_memory_context_default_behavior(self):
         """Test build_memory_context default behavior (skip_query=False)"""

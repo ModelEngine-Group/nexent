@@ -4,9 +4,12 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-EA69132B4642BB43
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Uses an in-process HTTP client and controlled storage boundaries without persistent assets.
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01: [test_owned_submission]
+  AC-02: [test_invalid_input_never_submitted, test_unconfirmed_admission_never_returns_task, test_partial_failure_does_not_replay]

@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-DOCKER-FILE-LOCK-20261222
+  change_type: refactor
+  title: Share a host file lock between Docker upgrade and rollback
+  description: Serialize operations on the same Docker data root across checkouts and backup paths without creating a container. Preserve cluster locking for Kubernetes.
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Reject competing operations before backup or restore with a real file lock, and allow retries after the holder exits.
+    - Exercise cross-directory upgrades, failure cleanup and explicit recovery points without a Docker lock container.
+    - Remove the idle lock file during full data removal and preserve unrelated files.
+    reason: Existing Docker fixtures simulate a named container. test/deploy/test_docker_online_upgrade.py also checks the public wrapper. File descriptors need real subprocess contention and release checks. The manual D5 case retains the full deployment boundary.
+    test_selectors:
+    - test/backend/deploy/test_online_upgrade.py
+    - test/backend/deploy/test_rollback.py
+    - test/backend/deploy/test_docker_workspace.py

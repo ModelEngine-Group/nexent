@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """System-managed tool for creating a scheduled-task proposal.
 
 The SDK owns only the tool contract and event emission. Persistence, identity,
@@ -28,14 +30,13 @@ class CreateScheduledTaskProposalTool(Tool):
         "Create a pending scheduled-task proposal when the user explicitly asks "
         "for a task to run later or repeatedly. Pass the user's scheduling request "
         "verbatim. This tool only extracts and saves a proposal for user confirmation; "
-        "it never executes the business task. Make it the only business-tool call in "
-        "the code block, then return its result in a <final_answer>...</final_answer> envelope."
+        "it never executes the business task. Returns a user-facing confirmation question or status."
     )
     description_zh = (
         "当用户明确要求未来、延迟或周期性执行任务时，创建一个待确认的"
         "定时任务提案。request_text 必须原样传入用户的定时执行请求。"
         "此工具只提取并保存待用户确认的提案，不会立即执行业务任务。"
-        "它必须是代码块中唯一的业务工具调用，随后在 <final_answer>...</final_answer> 中返回结果。"
+        "返回面向用户的确认提问或处理状态。"
     )
     inputs = {
         "request_text": {

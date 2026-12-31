@@ -1,35 +1,15 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 skill and skill-marketplace API contracts."""
 
 from __future__ import annotations
-from shared.factories.skill import _skill_payload, _create_skill, _delete_skill
-from shared.resource_ids import absent_numeric_id
-
-import uuid
 
 import pytest
 
-from shared.asset_registry import register_asset
-from shared.factories.ownership import register_owned_http
 from shared.http import assert_status, client
 
 
 STAGE = pytest.mark.stage("D2")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @STAGE
@@ -40,10 +20,12 @@ async def test_skill_repository_list_search_mine_counts_and_detail_contract(tena
         listing = await api.get("/repository/skill", params={"page": 1, "page_size": 10, "search": ""})
         mine = await api.get("/repository/skill/mine")
         counts = await api.get("/repository/skill/mine/counts")
-    for response in (listing, mine, counts):
+        empty = await api.get("/repository/skill", params={"tag_predicates": "[]"})
+        for raw, message in (("not-json", "must be valid JSON"), ("{}", "must be a list")):
+            invalid = await api.get("/repository/skill", params={"tag_predicates": raw})
+            assert_status(invalid, 400)
+            assert invalid.json()["detail"] == f"tag_predicates {message}"
+    for response in (listing, mine, counts, empty):
         assert_status(response, 200)
-    assert isinstance(listing.json(), dict)
-
-
-
-
+    assert isinstance(listing.json()["items"], list)
+    assert isinstance(empty.json()["items"], list)

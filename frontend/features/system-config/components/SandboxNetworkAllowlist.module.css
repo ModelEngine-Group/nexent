@@ -1,0 +1,169 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+.setting {
+  display: grid;
+  grid-template-columns: minmax(144px, 1fr) auto minmax(144px, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+.setting button {
+  justify-self: end;
+}
+.tools,
+.editing,
+.buttons,
+.pagination,
+.actions {
+  display: flex;
+  align-items: center;
+}
+.tools {
+  margin: 16px 0 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.editing {
+  gap: 6px;
+  color: var(--color-brand);
+}
+.buttons {
+  margin-left: auto;
+  gap: 8px;
+}
+.actions {
+  gap: 24px;
+  white-space: nowrap;
+}
+.actions :global(.ant-btn) {
+  padding: 0;
+  border: 0;
+  height: 30px;
+}
+.pane {
+  --available: max(120px, min(670px, calc(100dvh - 294px)));
+  min-height: min(260px, var(--available));
+  max-height: var(--available);
+  overflow: auto;
+  /* Leave room for the sticky header and a full control when focusing a row. */
+  scroll-padding-top: 80px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.pane[data-paged="true"] {
+  --available: max(120px, min(670px, calc(100dvh - 336px)));
+}
+.pane thead th:global(.ant-table-cell) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.pane:is(:hover, :focus-within) {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.pane :global(.ant-input) {
+  height: 32px;
+}
+.pane :global(.ant-table-cell) {
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.pane :global(.ant-table-row):has(input) td {
+  vertical-align: top;
+  height: 76px;
+}
+.error {
+  color: var(--color-error);
+  font-size: 13px;
+  line-height: 18px;
+  padding-top: 2px;
+}
+.pagination {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  color: var(--color-text-secondary);
+}
+@media (max-width: 900px) {
+  .setting {
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+  }
+  .setting span:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .setting button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+@media (max-width: 870px) {
+  .pane {
+    scroll-padding-top: 0;
+  }
+  .pane table,
+  .pane tbody,
+  .pane :global(.ant-table-placeholder),
+  .pane :global(.ant-table-placeholder) td {
+    display: block;
+  }
+  .pane colgroup,
+  .pane thead {
+    display: none;
+  }
+  .pane tr:global(.ant-table-row) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    padding: 12px 4px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .pane tr:global(.ant-table-row) > td {
+    display: block;
+    height: auto;
+    min-width: 0;
+    border: 0 !important;
+    padding: 0 !important;
+  }
+  .field::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--color-text-secondary);
+    font-size: 13px;
+  }
+  .pane td:nth-child(3) {
+    grid-area: 1/2;
+  }
+  .pane td:is(:nth-child(2), :nth-child(4), :nth-child(5)) {
+    grid-column: 1/-1;
+  }
+  .actions {
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 600px) {
+  .pane {
+    --available: max(132px, calc(100dvh - 325px));
+  }
+  .pane[data-paged="true"] {
+    --available: max(132px, calc(100dvh - 396px));
+  }
+  .buttons :global(.ant-btn) {
+    padding-inline: 8px;
+  }
+  .pagination {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .pagination :global(.ant-pagination) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}
+@media (pointer: coarse), (forced-colors: active) {
+  .pane {
+    scrollbar-color: auto;
+  }
+}

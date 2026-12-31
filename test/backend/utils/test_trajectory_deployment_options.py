@@ -7,6 +7,17 @@ from unittest.mock import Mock
 import pytest
 
 
+@pytest.mark.parametrize(("setting", "expected"), [(None, False), ("TrUe", True), ("false", False)])
+def test_full_trajectory_export_requires_explicit_environment_opt_in(monkeypatch, setting, expected):
+    monkeypatch.setattr("dotenv.load_dotenv", lambda **kwargs: False)
+    if setting is None:
+        monkeypatch.delenv("OTEL_EXPORT_TRAJECTORY_CONTENT", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_EXPORT_TRAJECTORY_CONTENT", setting)
+    config = runpy.run_module("contracts.constants.environment", run_name="trajectory_deployment_test")
+    assert config["OTEL_EXPORT_TRAJECTORY_CONTENT"] is expected
+
+
 @pytest.mark.parametrize(
     ('variables', 'provider', 'enabled', 'local', 'reads'),
     [
@@ -69,7 +80,7 @@ def test_trajectory_default_directory_and_removed_configuration(monkeypatch):
 def test_store_initializes_directory_without_root_id_and_preserves_manifest(tmp_path):
     from uuid import uuid4
 
-    from infrastructure.trace.trajectory_store import (
+    from nexent.monitor.trajectory.store import (
         CaptureIdentity,
         TrajectoryFileStore,
     )
@@ -87,7 +98,7 @@ def test_store_initializes_directory_without_root_id_and_preserves_manifest(tmp_
 
 def test_trajectory_budget_defaults_to_thirty_seconds():
     from ops.services.trajectory.primitives import Budget
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     assert Budget().seconds == 30
     assert TrajectoryService(Mock(), Mock(), Mock()).budget().seconds == 30

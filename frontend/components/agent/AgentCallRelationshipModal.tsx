@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
@@ -269,13 +271,13 @@ export default function AgentCallRelationshipModal({
       if (result.success) {
         setRelationshipData(result.data);
       } else {
-        message.error(result.message || "Failed to fetch call relationship");
+        message.error(
+          t(result.message || "agentConfig.agents.callRelationshipFetchFailed")
+        );
       }
     } catch (error) {
       log.error("Failed to fetch Agent call relationship:", error);
-      message.error(
-        "Failed to fetch Agent call relationship, please try again later"
-      );
+      message.error(t("agentConfig.agents.callRelationshipFetchFailed"));
     } finally {
       setLoading(false);
     }
@@ -474,7 +476,7 @@ export default function AgentCallRelationshipModal({
         )}
       </Modal>
 
-      <style jsx>{`
+      <style>{`
         .connection {
           stroke: #64748b;
           stroke-width: 2;

@@ -4,13 +4,13 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: V5-REL-AUTO-D78B50240E78970B
-  name: KnowledgeFileLifecycle 中断上传的服务重启恢复（fail_interrupted_uploads/schedule_interrupted_upload_cleanup）
+  name: 中断上传的启动清理和宽限期
   status: active
-  description: 进程重启后，中断上传会残留 UPLOADING 生命周期记录与部分 MinIO 对象，若不收敛将导致用户重新上传时状态冲突、存储泄漏或跨服务误删。本专项验证 startup_recovery_service 按 upload_owner_service=CONFIG_SERVICE_NAME
-    与 create_time 宽限期，将旧 UPLOADING 记录精确收敛为 FAILED(CONTAINER_RESTARTED)并删除部分对象，同时避免波及宽限期内记录与其它服务记录。
+  description: 服务重启时对中断上传执行立即清理、宽限期清理与异常恢复
   business_rules:
   - rule_id: V5-REL-AUTO-D78B50240E78970B-RULE-01
-    description: KnowledgeFileLifecycle 中断上传的服务重启恢复（fail_interrupted_uploads/schedule_interrupted_upload_cleanup）
+    description: 宽限期为 30 分钟，仅当前服务过期文件进入 FAILED，错误为 CONTAINER_RESTARTED，版本增加一次并写入失败时间，真实部分对象被删除。 仅处理之前处于宽限期内的本服务文件，另一服务的文件保持
+      UPLOADING。 文件进入 FAILED 和 UPLOAD_RECOVERY，记录 UPLOAD_RECOVERY_FAILED，对象仍在以供收尾回收，拒绝空服务标识。
   required_test_stages:
   - D5
   source:

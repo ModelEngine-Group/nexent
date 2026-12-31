@@ -5,7 +5,7 @@ import { Alert, Card, Empty, Select, Space, Spin, Typography } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { hasRole } from "@/lib/roles";
+import { isSuperAdmin } from "@/lib/roles";
 import { checkOperationsScope } from "@/services/operationsService";
 import { listTenants } from "@/services/tenantService";
 
@@ -21,7 +21,7 @@ export function OperationsPage({
   const tenants = useQuery({
     queryKey: ["opsTenantChoices", user?.id],
     queryFn: () => listTenants({ page: 1, page_size: 100 }),
-    enabled: allowed && hasRole(user, "SU"),
+    enabled: allowed && isSuperAdmin(user),
   });
   const scope = useQuery({
     queryKey: ["opsScope", module, tenantId, user?.id],
@@ -33,7 +33,7 @@ export function OperationsPage({
     <div className="p-6">
       <Space orientation="vertical" className="w-full" size="large">
         <Typography.Title level={3}>{t(`ops.${module}`)}</Typography.Title>
-        {hasRole(user, "SU") ? (
+        {isSuperAdmin(user) ? (
           <Select
             aria-label={t("ops.tenant")}
             className="min-w-60"

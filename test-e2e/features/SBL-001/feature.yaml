@@ -1,0 +1,24 @@
+schema_version: '1.0'
+module:
+  id: RUNTIME-SANDBOX
+  name: Runtime sandbox
+feature:
+  feature_id: SBL-001
+  name: Acquire Agent sandbox resources on demand
+  status: active
+  description: Agent execution obtains isolation at the first protected operation and releases only its own resources.
+  business_rules:
+    - rule_id: SBL-R01
+      description: Planning, trusted Runtime calls and authorized remote calls do not acquire sandbox resources.
+    - rule_id: SBL-R02
+      description: The first protected Python action obtains a kernel, later actions retain its state, and children share only their top-level sandbox owner.
+    - rule_id: SBL-R03
+      description: Protected operations require a usable isolated backend. An unavailable or cancelled execution cannot fall back to Runtime.
+    - rule_id: SBL-R04
+      description: The official Skill tool obtains an environment for an authorized script without creating a kernel.
+    - rule_id: SBL-R05
+      description: When trusted Runtime policy requires isolation, remote dispatch is refused before any request unless isolation can be verified.
+  required_test_stages: [D3, D5]
+  source:
+    requirement_ids: [LAZY-R01, LAZY-R02, LAZY-R03]
+    spec_path: docs/Developing/runtime-sandbox-on-demand-loading/specs/runtime-sandbox-on-demand-loading/spec.md

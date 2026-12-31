@@ -31,7 +31,7 @@ def test_helm_gateway_uses_existing_database_config_and_secret(tmp_path, standal
         chart = CHART.parent
     def render(password):
         values = tmp_path / "values.yaml"
-        values.write_text(yaml.safe_dump({"global": {"namespace": "nexent"}, "nexent-common": {
+        values.write_text(yaml.safe_dump({"global": {"namespace": "nexent", "sandboxNetworkPolicyVerified": True}, "nexent-common": {
             "config": {"postgres": dict(host="existing-db", port="5544", db="existing", user="existing-user")},
             "secrets": dict(jwtSecret="fixture-jwt", postgresPassword=password)}}), encoding="utf-8")
         result = subprocess.run(["helm", "template", "fixture", str(chart), "-f", str(values)], capture_output=True, text=True, check=True)
@@ -51,7 +51,7 @@ def test_helm_gateway_uses_existing_database_config_and_secret(tmp_path, standal
     assert base64.b64decode(render("rotated-secret")[1]["NEXENT_POSTGRES_PASSWORD"]).decode() == "rotated-secret"
 
 
-@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml", "docker-compose.gateway.yml"])
+@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_compose_passes_only_shared_postgresql_settings(filename):
     service = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]["nexent-gateway"]
     expected = dict(POSTGRES_HOST="${POSTGRES_HOST:-nexent-postgresql}", POSTGRES_PORT="${POSTGRES_PORT:-5432}",
@@ -68,7 +68,7 @@ def test_k8s_password_rotation_uses_shared_postgres_checksum():
     def function(text, name):
         return re.search(r"^" + name + r"\(\) \{.*?^\}", text, re.M | re.S).group()
     script = "\n".join([function(source, "env_or_default"), function(source, "yaml_quote"),
-                          function(common, "deployment_sha256_string"), function(source, "effective_northbound_api_server"),
+                          function(common, "deployment_sha256_string"),
                           function(source, "render_runtime_secret_values")])
     script += """
 k8s_env_file_data() { printf '      {}'; }
@@ -94,7 +94,7 @@ render_runtime_secret_values
     legacy = render("existing-secret", "http://nexent-northbound:5013/api")
     custom = render("existing-secret", "https://gateway.example.test/api")
     assert first["global"]["rolloutChecksums"]["env"] == legacy["global"]["rolloutChecksums"]["env"]
-    assert first["global"]["rolloutChecksums"]["env"] != custom["global"]["rolloutChecksums"]["env"]
+    assert first["global"]["rolloutChecksums"]["env"] == custom["global"]["rolloutChecksums"]["env"]
 
 
 
@@ -102,7 +102,7 @@ def test_k8s_runtime_renderer_passes_existing_postgres_values(tmp_path):
     source = (ROOT / "deploy/k8s/deploy.sh").read_text(encoding="utf-8")
     def function(name):
         return re.search(r"^" + name + r"\(\) \{.*?^\}", source, re.M | re.S).group()
-    script = "\n".join(function(name) for name in ("yaml_quote", "env_or_default", "effective_northbound_api_server", "render_k8s_runtime_config_values"))
+    script = "\n".join(function(name) for name in ("yaml_quote", "env_or_default", "render_k8s_runtime_config_values"))
     script += '\nrender_k8s_runtime_config_values "$FIXTURE_OUTPUT"'
     (tmp_path / "sql/migrations").mkdir(parents=True)
     init_file = tmp_path / "sql/init.sql"
@@ -116,7 +116,7 @@ def test_k8s_runtime_renderer_passes_existing_postgres_values(tmp_path):
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load(output.read_text(encoding="utf-8"))["nexent-common"]["config"]
     assert config["postgres"] == dict(host="existing-db", port="5544", db="existing", user="existing-user")
-    assert set(config) == {"timezone", "postgres", "services", "redis", "dataProcess"}
+    assert set(config) == {"timezone", "postgres", "redis"}
 
 
 @pytest.mark.parametrize(("file_key", "chart_key", "expected"), [
@@ -132,7 +132,7 @@ def test_helm_gateway_and_downstream_share_signing_key(tmp_path, file_key, chart
     if file_key:
         common["envFiles"] = {"rootData": {key: base64.b64encode(file_key.encode()).decode()}}
     values = tmp_path / "values.yaml"
-    values.write_text(yaml.safe_dump({"nexent-common": common}), encoding="utf-8")
+    values.write_text(yaml.safe_dump({"global": {"sandboxNetworkPolicyVerified": True}, "nexent-common": common}), encoding="utf-8")
     result = subprocess.run(
         ["helm", "template", "fixture", str(CHART.parent), "-f", str(values)],
         capture_output=True, text=True, check=True,

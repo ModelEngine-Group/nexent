@@ -31,9 +31,18 @@ def uninstall(tmp_path, monkeypatch):
     sentinels = (
         data / "agent-workspace/run/output.txt",
         data / "postgresql/data.txt",
+        data / "logs/config/service.log",
+        data / "memory-provider-plugins/provider.py",
+        data / "nginx/ssl/cert.pem",
+        data / "nginx/routes.d/route.conf",
+        data / "trajectory/run/events.jsonl",
+    )
+    protected = (
+        data / "backups/restore.json",
+        data / "unrelated/notes.txt",
         user_home / "nexent/workspace.txt",
     )
-    for path in sentinels:
+    for path in (*sentinels, *protected):
         path.parent.mkdir(parents=True)
         path.write_text(path.name, encoding="utf-8")
 
@@ -97,6 +106,8 @@ esac
             check=False,
             timeout=20,
         )
+        for path in protected:
+            assert path.read_text(encoding="utf-8") == path.name
         return result, sentinels, calls_path.read_text(encoding="utf-8")
 
     return run
@@ -122,7 +133,10 @@ def test_uninstall_failure_preserves_host_data(uninstall, failure):
     assert all(path.read_text(encoding="utf-8") == path.name for path in sentinels)
 
 
-@pytest.mark.parametrize("arguments,deleted", [((), False), (("--keep-volumes",), False), (("--delete-volumes", "true"), True)])
+@pytest.mark.parametrize("arguments,deleted", [
+    ((), False), (("--keep-volumes",), False), (("--delete-volumes", "false"), False),
+    (("--delete-volumes", "true"), True), (("--remove-volumes",), True), (("delete-all",), True),
+])
 def test_successful_uninstall_respects_delete_volumes(uninstall, arguments, deleted):
     result, sentinels, calls = uninstall(*arguments)
 
@@ -137,7 +151,8 @@ def test_successful_uninstall_respects_delete_volumes(uninstall, arguments, dele
 
 
 def test_missing_docker_resources_allow_host_data_cleanup(uninstall):
-    result, sentinels, _ = uninstall("--delete-volumes", "true", resources=False)
+    for _ in range(2):
+        result, sentinels, _calls = uninstall("--delete-volumes", "true", resources=False)
 
-    assert result.returncode == 0, result.stderr
-    assert all(not path.exists() for path in sentinels)
+        assert result.returncode == 0, result.stderr
+        assert all(not path.exists() for path in sentinels)

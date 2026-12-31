@@ -8,7 +8,7 @@ import zipfile
 from dataclasses import replace
 
 import pytest
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.exchange import ExchangeLimits
 from trajectory_exchange import change_meta, exported, http_app, imported, rewrite, seed
 

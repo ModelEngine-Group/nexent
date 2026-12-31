@@ -14,7 +14,7 @@ async def embed_memory_text(
     if type(model.model_id) is not int or model.model_id <= 0:
         return None
 
-    from management.clients.model import embed_query
+    from management.services.model.runtime_api import embed_query
 
     try:
         vector = await embed_query(

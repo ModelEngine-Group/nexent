@@ -1,12 +1,40 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Tenant-scoped identity reads shared by service authorization."""
 
-from typing import List
+from typing import Dict, Iterable, List
 
-from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserTenant
+from sqlalchemy import select
+
+from contracts.access.roles import roles_from_record
+from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserOAuthAccount, UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
-from contracts.roles import roles_from_record
+
+
+def get_cas_identities(user_ids: Iterable[str]) -> Dict[str, Dict[str, str]]:
+    """Return active CAS names and canonical emails in one bounded query."""
+    ids = sorted({value for value in user_ids if isinstance(value, str) and value})
+    if not ids:
+        return {}
+    statement = (
+        select(UserOAuthAccount.user_id, UserOAuthAccount.provider_username, UserTenant.user_email)
+        .join(UserTenant, UserTenant.user_id == UserOAuthAccount.user_id)
+        .where(
+            UserOAuthAccount.user_id.in_(ids),
+            UserOAuthAccount.provider == "cas",
+            UserOAuthAccount.delete_flag == "N",
+            UserTenant.delete_flag == "N",
+        )
+        .order_by(UserOAuthAccount.oauth_account_id.asc())
+    )
+    with get_db_session() as session:
+        rows = session.execute(statement).all()
+        identities = {}
+        for user_id, username, email in rows:
+            name = (username or "").strip()
+            if name and user_id not in identities:
+                identities[user_id] = {"cas_username": name, "email": (email or "").strip()}
+        return identities
 
 
 def query_group_ids_by_user_in_tenant(user_id: str, tenant_id: str, *, session_factory=get_db_session) -> List[int]:
@@ -80,3 +108,16 @@ def get_user_role_by_tenant(user_id: str, tenant_id: str, *, session_factory=get
         # closes on context-manager exit and lazy-loaded attributes are not
         # reachable after that (would raise DetachedInstanceError).
         return roles_from_record(as_dict(result)) if result is not None else ()
+
+
+def query_group_ids_by_user(user_id: str) -> List[int]:
+    """Return every group ID the user belongs to, across tenants."""
+    if not user_id:
+        return []
+    with get_db_session() as session:
+        result = (
+            session.query(TenantGroupUser.group_id)
+            .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
+            .all()
+        )
+        return [record[0] for record in result]

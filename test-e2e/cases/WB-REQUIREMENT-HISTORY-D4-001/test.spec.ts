@@ -129,7 +129,7 @@ journey("WB-REQUIREMENT-HISTORY-D4-001", async ({ page, contract }) => {
     },
     workbench_config_version: 1,
   };
-  await page.route("**/api/conversation/91", (route) =>
+  await page.route(/\/api\/conversation\/91(?:\?|$)/, (route) =>
     route.fulfill(json({ code: 0, data: [detail] })),
   );
   await page.route("**/api/conversation/creator_histories?*", (route) =>

@@ -7,11 +7,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.agent import SystemAgentRef
+from contracts.agent.requests import SystemAgentRef
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchAgentError
-from management.services.agent import system_initialize as initialize
-from management.services.agent import system_release as release
+from management.services.agent.system import initialize as initialize
+from management.services.agent.system import release as release
 
 
 @pytest.fixture
@@ -144,7 +144,9 @@ def test_initialization_prepares_shared_local_catalog_and_official_files(mocker,
     scan.assert_called_once_with()
     save.assert_called_once_with(ASSET_OWNER_TENANT_ID, "system", local_tools)
     load.assert_called_once_with()
-    install.assert_called_once_with(skill_names=["pdf"], tenant_id=ASSET_OWNER_TENANT_ID, user_id="system")
+    install.assert_called_once_with(
+        skill_names=["pdf"], tenant_id=ASSET_OWNER_TENANT_ID, user_id="system",
+    )
     assert events == ["load_config", "install"]
 
 
@@ -164,3 +166,12 @@ def test_missing_migrated_skill_files_abort_initialization(mocker, tmp_path):
     provider.release_manifest.official_skill_names = ("pdf",)
     with pytest.raises(ValueError, match="files are unavailable"):
         initialize.prepare_shared_resources(provider)
+
+
+def test_command_loads_configuration_before_initialization(mocker, capsys):
+    events = []
+    mocker.patch.object(initialize, "load_system_configuration", side_effect=lambda: events.append("config"))
+    mocker.patch.object(initialize, "initialize_system_agents", return_value={"workbench_main": 11})
+    initialize.main()
+    assert events == ["config"]
+    assert capsys.readouterr().out.strip() == '{"workbench_main": 11}'

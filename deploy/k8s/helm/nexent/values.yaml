@@ -1,11 +1,18 @@
 # Default values for nexent helm chart.
 global:
+  webHttpsMode: disabled
+  webBasePath: ""
+  webPublicOrigin: ""
   # Kubernetes SYSTEM execution is opt-in.
   sandboxProvider: "kubernetes"
+  # Refuse MCP and A2A dispatch when Runtime cannot verify remote isolation.
+  sandboxRequireRemoteIsolation: false
+  # Optional published-agent grants on an existing offline Kubernetes sandbox.
+  sandboxShellGrants: []
   # Only for local verification; sandbox Pods stay on the Runtime node.
   sandboxSingleNodeDevelopment: false
   # Confirm only after the target cluster passes the network-policy negative probe.
-  sandboxNetworkPolicyVerified: true
+  sandboxNetworkPolicyVerified: false
   # Deployment scripts keep business Pods stopped until bootstrap succeeds.
   businessPaused: false
   bootstrapRunId: ""
@@ -50,7 +57,6 @@ global:
   deploymentComponents:
     infrastructure: false
     application: true
-    data-process: true
     terminal: false
     monitoring: false
   portPolicy: "development"
@@ -59,6 +65,7 @@ global:
     enabled: false
     provider: otlp
     localFileEnabled: true
+    exportTrajectoryContent: false
     trajectoryRootDir: "/mnt/nexent-data/trajectory"
     trajectoryReadEnabled: false
     projectName: "nexent"
@@ -94,7 +101,7 @@ nexent-common:
       enabled: "false"
       serverUrl: ""
       validatePath: "/p3/serviceValidate"
-      callbackBaseUrl: "http://localhost:30000"
+      callbackBaseUrl: ""
       # Supported values:
       # - disabled: disable CAS login entry and automatic CAS redirects.
       # - button: show CAS as an optional login entry.
@@ -122,6 +129,8 @@ nexent-common:
 nexent-config:
   enabled: true
   replicaCount: 1
+  config:
+    fileUploadSizeLimit: "10"
 nexent-ops:
   enabled: true
 nexent-runtime:
@@ -132,31 +141,12 @@ nexent-mcp:
 nexent-gateway:
   enabled: true
   replicaCount: 1
+  # The application chart supplies the Web cookie setting to the Gateway Deployment.
+  deploymentRenderedByParent: true
 nexent-web:
   enabled: true
   replicaCount: 1
-  config:
-    fileUploadSizeLimit: "10"
-nexent-data-process:
-  enabled: true
 nexent-openssh:
   enabled: false
 nexent-monitoring:
   enabled: false
-
-# Ingress configuration
-ingress:
-  enabled: false
-  className: ""
-  annotations: {}
-    # kubernetes.io/ingress.class: nginx
-    # kubernetes.io/tls-acme: "true"
-  hosts:
-    - host: nexent.local
-      paths:
-        - path: /
-          pathType: Prefix
-  tls: []
-  #  - secretName: nexent-tls
-  #    hosts:
-  #      - nexent.local

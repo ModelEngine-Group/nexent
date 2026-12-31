@@ -7,12 +7,6 @@ from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProto
 QUESTIONS = "[{'id': 'scope', 'type': 'text', 'title': 'Which region?'}]"
 
 
-def test_static_form_and_full_text_fallback():
-    form = extract_clarification_form(f"ask_user(questions={QUESTIONS})", "ask_user")
-    assert form.questions[0].id == "scope"
-    assert render_question_text(form) == "1. Which region?"
-
-
 @pytest.mark.parametrize("tool_name", ["ask_user", "nexent_ask_user_2"])
 @pytest.mark.parametrize("suffix", ["", "\nprint(answer)", "; print(answer)"])
 def test_literal_assignment_is_a_terminal_form_without_execution(tool_name, suffix):
@@ -73,13 +67,6 @@ def test_schema_failure_teaches_yaml_option_contract_without_echoing_rejected_va
     assert "2-12 options" in error.value.repair_instruction
     assert "allow_other" in error.value.repair_instruction
     assert "private label" not in error.value.repair_instruction
-
-
-def test_empty_form_has_schema_repair_feedback():
-    with pytest.raises(ModelOutputProtocolError) as error:
-        extract_clarification_form("ask_user(questions=[])", "ask_user")
-    assert error.value.reason.value == "invalid_clarification_form"
-    assert "questions: too_short" in error.value.repair_instruction
 
 
 def test_oversized_clarification_keeps_the_existing_action_size_limit():

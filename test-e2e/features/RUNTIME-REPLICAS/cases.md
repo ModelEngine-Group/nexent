@@ -4,6 +4,8 @@
 
 - D2 [RUNTIME-ADMISSION-D2-001](../../cases/RUNTIME-ADMISSION-D2-001/case.yaml) · blocked
 - D3 [RUNTIME-ADMISSION-D3-001](../../cases/RUNTIME-ADMISSION-D3-001/case.yaml) · blocked
+- D3 [RUNTIME-CAPACITY-D3-001](../../cases/RUNTIME-CAPACITY-D3-001/case.yaml) · active
+- D3 [RUNTIME-LEASE-RECOVERY-D3-001](../../cases/RUNTIME-LEASE-RECOVERY-D3-001/case.yaml) · active
 - D3 [RUNTIME-SCHEDULER-D3-001](../../cases/RUNTIME-SCHEDULER-D3-001/case.yaml) · blocked
 - D3 [RUNTIME-SHARED-STORAGE-D3-001](../../cases/RUNTIME-SHARED-STORAGE-D3-001/case.yaml) · blocked
 - D3 [RUNTIME-STREAM-CONTROL-D3-001](../../cases/RUNTIME-STREAM-CONTROL-D3-001/case.yaml) · blocked

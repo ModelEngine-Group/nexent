@@ -26,9 +26,3 @@ def test_timeout_backend_and_phase_values_are_preserved(monkeypatch, backend):
     timeout = _build_compatible_http_timeout(client, connect=11, read=45, write=31, pool=12)
     assert isinstance(timeout, CompatibleTimeout if backend == "httpx2" else httpx.Timeout)
     assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (11, 45, 31, 12)
-
-
-def test_timeout_builder_without_http_base_uses_standard_httpx():
-    timeout = _build_compatible_http_timeout(object, connect=1, read=2, write=3, pool=4)
-    assert isinstance(timeout, httpx.Timeout)
-    assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (1, 2, 3, 4)

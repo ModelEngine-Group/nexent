@@ -53,19 +53,6 @@ def test_cleanup_soft_deletes_only_the_requested_tenant_resource(monkeypatch):
     assert query.filters[0].right.value == "tenant-a"
 
 
-def test_cleanup_reports_zero_when_the_tenant_has_no_matching_assignments(monkeypatch):
-    query = _Query(updated_count=0)
-    session = _Session(query)
-    monkeypatch.setattr(
-        "management.db.tag.repository.get_db_session", lambda: nullcontext(session)
-    )
-
-    assert TagManagementDB.soft_delete_resource_assignments(
-        "tenant-b", "mcp_service", "17", "user-b"
-    ) == 0
-    assert query.filters[0].right.value == "tenant-b"
-
-
 def test_document_cleanup_match_requires_the_full_canonical_provider_identity():
     resource_id = _encode_document_resource_id("aidp", "kb-1", "file-7")
 

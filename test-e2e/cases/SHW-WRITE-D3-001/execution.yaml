@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: SHW-WRITE-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_SHW_WRITE_D3_001
+    profiles: [mock]
+timeout_seconds: 420
+notes: SDK entry point with controlled allocation, verified workspace mapping and real offline runc exec. Each test cleans its own container and volume.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_SHW_WRITE_D3_001]
+  AC-02: [test_SHW_WRITE_D3_001]

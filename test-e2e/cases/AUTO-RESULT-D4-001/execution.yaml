@@ -8,6 +8,7 @@ timeout_seconds: 120
 acceptance_bindings:
   AC-01: [AUTO-RESULT-D4-001]
   AC-02: [AUTO-RESULT-D4-001]
+  AC-03: [AUTO-RESULT-D4-001]
 preparation:
   families: []
   anchors: false

@@ -48,6 +48,15 @@ run_migration() {
       )
     fi
     platform inspect "$source_name" >/dev/null 2>&1 || fail "Cannot inspect the original Supabase source container"
+    if [ "$apply" = true ]; then
+      local storage
+      storage=$(platform inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}{{end}}{{end}}' "$source_name") ||
+        fail "Cannot verify original Supabase storage"
+      case "$storage" in
+        bind|volume) ;;
+        *) fail "Original Supabase requires a persistent PostgreSQL mount before source cleanup" ;;
+      esac
+    fi
     if [ "$(platform inspect --format '{{.State.Running}}' "$source_name")" != true ]; then
       [ "$allow_start" = true ] || fail "Original Supabase source is stopped"
       platform start "$source_name" >/dev/null || fail "Cannot start original Supabase"
@@ -71,27 +80,28 @@ run_migration() {
     [ "${DEPLOYMENT_IMAGE_SOURCE:-}" != local-latest ] || fail "Migration backend image is unavailable locally"
     platform pull "$NEXENT_IMAGE" >/dev/null || fail "Cannot pull migration backend image"
   fi
+  local sql_dir sql_mount=()
+  if [ "$deploy" = true ]; then
+    sql_dir="$(cd "$SCRIPT_DIR/../.." && pwd)"
+    if command -v cygpath >/dev/null 2>&1; then sql_dir="$(cygpath -m "$sql_dir")"; fi
+    sql_mount=(--mount "type=bind,src=$sql_dir,dst=/opt/nexent/sql,readonly")
+  fi
   container_name="$migration_token"
   platform create --name "$container_name" --label "nexent.account-migration=$migration_token" \
-    --network "$target_network" --entrypoint python \
+    --network "$target_network" "${sql_mount[@]}" --entrypoint "${worker_command[0]}" \
     -e POSTGRES_HOST -e POSTGRES_PORT -e POSTGRES_USER -e POSTGRES_DB -e NEXENT_POSTGRES_PASSWORD \
     -e SUPABASE_POSTGRES_HOST -e SUPABASE_POSTGRES_PORT -e SUPABASE_POSTGRES_USER -e SUPABASE_POSTGRES_DB -e SUPABASE_POSTGRES_PASSWORD \
     "$NEXENT_IMAGE" "${worker_command[@]:1}" >/dev/null || fail "Cannot create migration worker"
   if [ -n "${source_network:-}" ] && [ "$source_network" != "$target_network" ]; then
     platform network connect "$source_network" "$container_name" || fail "Cannot connect migration worker to the source network"
   fi
-  # Running an image entrypoint directly cannot execute application startup SQL.
+  # The explicit worker command bypasses normal application startup.
   log_stage worker "Starting isolated database worker (apply=$apply); source snapshot, import and coverage validation run before commit."
   output="$(platform start -a "$container_name")" || fail "Container account migration failed; original source was retained"
   code="$(platform inspect --format '{{.State.ExitCode}}' "$container_name")"
   [ "$code" = 0 ] || fail "Container account migration failed; original source was retained"
-  printf '%s\n' "$output"
-  log_stage result "Worker result: $output"
-  if worker_flag skipped "$output"; then log_stage skipped "Concurrent inspection found complete data; source cleanup was not attempted."; return; fi
-  if [ "$apply" = true ]; then
-    worker_flag committed "$output" || fail "Worker did not confirm a committed migration; original source was retained"
-    log_stage committed "Account schema, business profiles and credential coverage committed."
-  fi
+  check_worker_result "$output"
+  if [ "$apply" = true ] && [ "$cleanup_source" = false ]; then return 0; fi
   if [ "$apply" = true ] && [ -n "$source_name" ]; then
     log_stage cleanup "Committed migration; stopping and removing selected source DB/Auth/Kong containers, retaining data volumes."
     for name in "$kong_name" "$auth_name" "$source_name"; do

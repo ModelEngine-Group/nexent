@@ -40,6 +40,9 @@ case:
   - order: 7
     action: Create a custom Other outlet with native tools enabled, reopen it through an independent read, turn native tools off, submit a stale edit and reopen again.
     expected: The dedicated capability column stores true and then false, the resolved profile follows it, and the stale update cannot overwrite the committed value.
+  - order: 8
+    action: Claim a migrated gateway in two sessions, commit an automatic review, and repeat with a stale revision and a concurrent manual confirmation.
+    expected: Only one worker claims each pending revision. A completed review preserves the snapshot and cannot replace an edit or human confirmation.
   expected_results:
   - Full profile survives actual PostgreSQL commit/load with single-location values and safe credential references.
   - Tenant, active-row and revision constraints prevent unauthorized or stale writes, preserving the winner configuration.
@@ -48,6 +51,7 @@ case:
   - Draft check results survive actual create/update commits and request changes reset the saved status without additional provider calls.
   - Explicit profile changes preserve identity and credentials with identical create/edit wire configuration.
   - Operator-declared native tool use survives create and edit commits for custom Other outlets, and a stale writer cannot override it.
+  - Automatic review changes only migration metadata and respects tenant, revision and previous review state.
   forbidden_side_effects:
   - No production connections, provider calls, source-file updates or real credentials in artifacts.
   - No commits or session closure by CRUD when the caller owns the transaction.
@@ -90,4 +94,9 @@ case:
     description: Actual custom Other create and edit commits reconstruct the native tools tri-state from the dedicated column and preserve the winner against a stale write.
     steps: [7]
     expected_results: [7]
+    forbidden_side_effects: [1, 2]
+  - id: AC-08
+    description: Automatic migration review is conditional and preserves configuration and competing decisions.
+    steps: [8]
+    expected_results: [8]
     forbidden_side_effects: [1, 2]

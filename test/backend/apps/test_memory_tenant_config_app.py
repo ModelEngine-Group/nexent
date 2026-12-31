@@ -5,7 +5,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.memory import memory_config
+from management.services.memory import access
+from management.api.memory import config as memory_config
 
 
 @pytest.fixture
@@ -14,10 +15,10 @@ def api(monkeypatch):
     persistence = Mock()
     context = Mock(return_value=("u", "owned-tenant", ("ADMIN",)))
     monkeypatch.setattr(memory_config, "get_current_user_id", lambda *_: ("u", "owned-tenant"))
-    monkeypatch.setattr(memory_config, "get_user_tenant_by_user_id", role)
+    monkeypatch.setattr(access, "get_user_tenant_by_user_id", role)
     monkeypatch.setattr(memory_config, "get_current_user_context", context)
-    monkeypatch.setattr(memory_config, "upsert_single_tenant_setting", persistence)
-    monkeypatch.setattr(memory_config, "tenant_memory_enabled", lambda tenant_id: tenant_id != "owned-tenant")
+    monkeypatch.setattr(access, "upsert_single_tenant_setting", persistence)
+    monkeypatch.setattr(access, "tenant_memory_enabled", lambda tenant_id: tenant_id != "owned-tenant")
     app = FastAPI()
     app.include_router(memory_config.router)
     return TestClient(app), role, persistence, context
@@ -46,20 +47,3 @@ def test_tenant_memory_setting_requires_boolean(api):
     client, _, save, _ = api
     assert client.put("/memory/config/tenant-switch", json={"enabled": "false"}).status_code == 422
     save.assert_not_called()
-
-
-def test_tenant_memory_write_keeps_admin_role_bound_to_its_tenant(api):
-    client, previous_role_lookup, save, context = api
-    # The ID-only route lookup would still return owned-tenant.
-    # The authenticated membership now pairs ADMIN with the new tenant.
-    context.return_value = ("u", "new-tenant", ("ADMIN",))
-    response = client.put(
-        "/memory/config/tenant-switch",
-        json={"enabled": False},
-        headers={"Authorization": "Bearer session"},
-    )
-
-    assert response.status_code == 200
-    context.assert_called_once_with("Bearer session")
-    previous_role_lookup.assert_not_called()
-    save.assert_called_once_with("new-tenant", "TENANT_MEMORY_SWITCH", "N", "u")

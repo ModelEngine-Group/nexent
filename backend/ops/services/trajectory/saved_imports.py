@@ -12,22 +12,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from infrastructure.trace.trajectory_io import (
+from nexent.monitor.trajectory.io import (
     Directory,
     TrajectoryConflict,
     TrajectoryCorrupt,
     write_all,
 )
-from infrastructure.trace.trajectory_store import component
+from nexent.monitor.trajectory.store import component
 
 from .archive import storage_error
 from .exchange import CHUNK, ExchangeLimits, import_archive
+from permission.authorization.roles import is_operations_or_super_admin
 from .primitives import Budget, QueryError
 
 
 def configured_store():
     from contracts.constants import environment as config
-
     from .exchange import configured_limits
 
     return SavedImports(
@@ -70,7 +70,7 @@ class SavedImports:
 
     @contextmanager
     def _owner(self, actor, budget):
-        if actor.role not in {"OPS", "SU"}:
+        if not is_operations_or_super_admin(actor.role):
             raise QueryError("administrator_required", 403)
         if not actor.user_id or not actor.tenant_id:
             raise QueryError("unauthenticated", 401)

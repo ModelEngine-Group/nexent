@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """D2 agent version and repository state-machine contracts."""
 
 from __future__ import annotations
@@ -50,12 +51,12 @@ async def _delete_agent(identity, agent_id: int) -> None:
 @STAGE
 @pytest.mark.case_id("API-067")
 @pytest.mark.asyncio
-async def test_agent_publish_snapshot_current_list_and_detail(tenant_a_user) -> None:
-    agent_id = await _draft(tenant_a_user)
+async def test_agent_publish_snapshot_current_list_and_detail(tenant_a_dev) -> None:
+    agent_id = await _draft(tenant_a_dev)
     try:
         version_name = f"d2-{uuid.uuid4().hex[:6]}"
-        version_no = await _publish(tenant_a_user, agent_id, version_name)
-        async with client("config", token=tenant_a_user.access_token) as api:
+        version_no = await _publish(tenant_a_dev, agent_id, version_name)
+        async with client("config", token=tenant_a_dev.access_token) as api:
             current = await api.get(f"/agent/{agent_id}/current_version")
             listed = await api.get(f"/agent/{agent_id}/versions")
             detail = await api.get(f"/agent/{agent_id}/versions/{version_no}/detail")
@@ -73,7 +74,7 @@ async def test_agent_publish_snapshot_current_list_and_detail(tenant_a_user) -> 
             for row in rows
         )
     finally:
-        await _delete_agent(tenant_a_user, agent_id)
+        await _delete_agent(tenant_a_dev, agent_id)
 
 
 

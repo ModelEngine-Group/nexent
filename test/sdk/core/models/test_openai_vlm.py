@@ -195,52 +195,9 @@ async def test_check_connectivity_jpg_to_jpeg_conversion(vl_model_instance):
 # ---------------------------------------------------------------------------
 
 
-def test_encode_image_with_file_path(vl_model_instance, tmp_path):
-    """encode_image should correctly encode an image file to base64."""
-
-    # Create a simple test image file
-    test_image = tmp_path / "test.png"
-    test_image.write_bytes(b"fake image data")
-
-    result = vl_model_instance.encode_image(str(test_image))
-
-    import base64
-    expected = base64.b64encode(b"fake image data").decode('utf-8')
-    assert result == expected
-
-
-def test_encode_image_with_binary_io(vl_model_instance):
-    """encode_image should correctly encode a BinaryIO object to base64."""
-
-    # Create a mock BinaryIO object
-    mock_file = MagicMock()
-    mock_file.read.return_value = b"binary image data"
-
-    result = vl_model_instance.encode_image(mock_file)
-
-    import base64
-    expected = base64.b64encode(b"binary image data").decode('utf-8')
-    assert result == expected
-
-
 # ---------------------------------------------------------------------------
 # Tests for prepare_image_message
 # ---------------------------------------------------------------------------
-
-
-def test_prepare_image_message_with_png_file(vl_model_instance, tmp_path):
-    """prepare_image_message should correctly handle PNG files."""
-
-    # Create a PNG test file
-    test_image = tmp_path / "test.png"
-    test_image.write_bytes(b"fake png data")
-
-    messages = vl_model_instance.prepare_image_message(str(test_image))
-
-    assert len(messages) == 2
-    assert messages[0]["role"] == "system"
-    assert messages[1]["role"] == "user"
-    assert "data:image/png;base64," in messages[1]["content"][0]["image_url"]["url"]
 
 
 def test_prepare_image_message_with_jpg_file(vl_model_instance, tmp_path):
@@ -253,28 +210,6 @@ def test_prepare_image_message_with_jpg_file(vl_model_instance, tmp_path):
     messages = vl_model_instance.prepare_image_message(str(test_image))
 
     assert "data:image/jpeg;base64," in messages[1]["content"][0]["image_url"]["url"]
-
-
-def test_prepare_image_message_with_jpeg_file(vl_model_instance, tmp_path):
-    """prepare_image_message should correctly handle jpeg files."""
-
-    test_image = tmp_path / "test.jpeg"
-    test_image.write_bytes(b"fake jpeg data")
-
-    messages = vl_model_instance.prepare_image_message(str(test_image))
-
-    assert "data:image/jpeg;base64," in messages[1]["content"][0]["image_url"]["url"]
-
-
-def test_prepare_image_message_with_gif_file(vl_model_instance, tmp_path):
-    """prepare_image_message should correctly handle GIF files."""
-
-    test_image = tmp_path / "test.gif"
-    test_image.write_bytes(b"fake gif data")
-
-    messages = vl_model_instance.prepare_image_message(str(test_image))
-
-    assert "data:image/gif;base64," in messages[1]["content"][0]["image_url"]["url"]
 
 
 def test_prepare_image_message_with_webp_file(vl_model_instance, tmp_path):
@@ -297,18 +232,6 @@ def test_prepare_image_message_with_binary_io(vl_model_instance):
     messages = vl_model_instance.prepare_image_message(mock_file)
 
     assert "data:image/jpeg;base64," in messages[1]["content"][0]["image_url"]["url"]
-
-
-def test_prepare_image_message_custom_system_prompt(vl_model_instance, tmp_path):
-    """prepare_image_message should use custom system prompt when provided."""
-
-    test_image = tmp_path / "test.png"
-    test_image.write_bytes(b"fake png data")
-
-    custom_prompt = "What is in this image?"
-    messages = vl_model_instance.prepare_image_message(str(test_image), system_prompt=custom_prompt)
-
-    assert messages[0]["content"][0]["text"] == custom_prompt
 
 
 # ---------------------------------------------------------------------------

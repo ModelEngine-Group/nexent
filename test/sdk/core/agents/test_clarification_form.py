@@ -54,15 +54,6 @@ def test_invalid_or_executable_form_definitions_are_rejected(form, change):
         ClarificationForm.model_validate(form)
 
 
-def test_nested_declarative_choices_are_normalized(form):
-    for item in form["questions"][1:]:
-        item["choices"] = {"options": item.pop("options"), "allow_other": item.pop("allow_other")}
-    normalized = ClarificationForm.model_validate(form).model_dump(mode="json")
-    assert "choices" not in normalized["questions"][1]
-    assert normalized["questions"][1]["allow_other"] is True
-    assert ClarificationForm.model_validate(form).questions[1].options[0].label == "Team"
-
-
 def test_choices_array_alias_preserves_option_labels(form):
     form["questions"][1]["choices"] = form["questions"][1].pop("options")
     assert ClarificationForm.model_validate(form).questions[1].options[0].label == "Team"

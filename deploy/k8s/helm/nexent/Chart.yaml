@@ -34,10 +34,6 @@ dependencies:
     version: 0.1.0
     repository: "file://./charts/nexent-runtime"
     condition: nexent-runtime.enabled
-  - name: nexent-data-process
-    version: 0.1.0
-    repository: "file://./charts/nexent-data-process"
-    condition: nexent-data-process.enabled
   - name: nexent-gateway
     version: 0.1.0
     repository: "file://./charts/nexent-gateway"
@@ -50,12 +46,6 @@ dependencies:
     version: 0.1.0
     repository: "file://./charts/nexent-openssh"
     condition: nexent-openssh.enabled
-
-  # Optional Nginx HTTPS reverse proxy (terminates TLS on the web NodePort)
-  - name: nexent-nginx
-    version: 0.1.0
-    repository: "file://./charts/nexent-nginx"
-    condition: nexent-nginx.enabled
 
   # Optional OpenTelemetry monitoring stack
   - name: nexent-monitoring

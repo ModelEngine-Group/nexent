@@ -6,18 +6,14 @@ from typing import Optional
 
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
-from backend.http.client import create_httpx_client
-from contracts.agentos import ChatInvocation, ChatMessage
+from web.client import create_httpx_client
+from agentos.protocol import ChatInvocation, ChatMessage
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.environment import RUNTIME_SERVICE_URL
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import (
-    AppException,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-)
-from management.clients.agentos import AgentOSClient
+from contracts.errors.exceptions import AppException
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from web.agentos_client import AgentOSClient
 
 logger = logging.getLogger("prompt_service")
 

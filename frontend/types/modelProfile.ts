@@ -109,6 +109,7 @@ export interface ModelProfileDraftResponse {
 }
 
 export interface ModelOutletCreateRequest extends ModelProfileDraftRequest {
+  grant?: import("./resourceGrant").GrantPayload;
   connect_status?: "available" | "unavailable" | null;
   api_key?: string | null;
 }
@@ -174,6 +175,7 @@ export interface ModelOutletResponse {
 
 /** Omission preserves a value; delete_parameters explicitly removes it. */
 export interface ModelOutletPatchRequest {
+  grant?: import("./resourceGrant").GrantPayload;
   native_tool_call_supported?: boolean;
   reset_parameters?: boolean;
   profile_selection?: {

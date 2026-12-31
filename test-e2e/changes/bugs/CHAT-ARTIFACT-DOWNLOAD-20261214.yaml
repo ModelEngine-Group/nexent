@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-ARTIFACT-DOWNLOAD-20261214
+  change_type: bugfix
+  bug_id: CHAT-ARTIFACT-DOWNLOAD-20261214
+  title: Resolve chat output links against the message's file metadata
+  description: A generated Markdown link used an incorrect encoded filename in a real procurement conversation.
+  observed_behavior: The generated file card downloaded the CSV while the answer link returned 404.
+  expected_behavior: Prefer the exact uploaded key, or a unique label match in the same message and output directory.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Chat attachment coverage did not compare a mistyped inline link with the generated file card.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-FILE-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [PW-FILE-01]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - A corrupt encoded name can be corrected from unique message metadata in the same directory.
+    - Keep exact matches and avoid guesses for missing, ambiguous, malformed or unrelated links.
+    reason: Exercise link and object identity in the frontend independent of model sampling.
+    test_selectors:
+    - frontend/tests/component/artifactDownload.test.tsx
+  notes: Supplement the existing attachment lifecycle case with browser checks of the restored answer and card against the authenticated CSV bytes.

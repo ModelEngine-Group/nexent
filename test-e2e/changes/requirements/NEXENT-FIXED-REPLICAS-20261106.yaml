@@ -42,6 +42,8 @@ change:
     - test/backend/services/test_creator_worker_ownership.py
     - test/backend/app/test_runtime_application_lifespan.py
     - test/backend/agents/test_sandbox_coordination.py
-    - test/backend/data_process/test_worker.py
+    - test/backend/services/test_knowledge_dispatch.py
+    - test/backend/services/test_knowledge_ingestion_dispatch.py
+    - test/backend/services/test_knowledge_worker.py
   notes: 本次仅计划合同：Feature planned、七个 Case blocked，无脚本或 execution.yaml。无新增 D1，保留全部历史 D1。默认 deployment；Config jobs/state/Web
     Case system，Northbound runtime，MCP mcp，Data Process knowledge，部署 D5 继承 deployment。缺少准备工厂不是 UT 或运行验收豁免。

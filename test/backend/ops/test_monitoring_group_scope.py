@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from ops.api import monitoring
+from ops.api.monitoring import routes as monitoring
 from test.backend.ops.test_monitoring_api import monitoring_client
 
 
@@ -24,7 +24,7 @@ def _fake_db_session(rows):
 @pytest.fixture
 def scope_rows(monkeypatch):
     """Patch group_scope_ids' DB read to return (id, group_ids) pairs."""
-    from ops.monitoring import query
+    from ops.services.monitoring import query
 
     def patch(rows):
         monkeypatch.setattr(query, "get_db_session", lambda: _fake_db_session(rows))
@@ -33,7 +33,7 @@ def scope_rows(monkeypatch):
 
 
 def test_no_group_scope_short_circuits_to_none(scope_rows):
-    from ops.monitoring.query import group_scope_ids
+    from ops.services.monitoring.query import group_scope_ids
 
     scope_rows([])
     assert group_scope_ids("tenant", "agent", None) is None
@@ -41,7 +41,7 @@ def test_no_group_scope_short_circuits_to_none(scope_rows):
 
 
 def test_model_kind_always_returns_none(scope_rows):
-    from ops.monitoring.query import group_scope_ids
+    from ops.services.monitoring.query import group_scope_ids
 
     scope_rows([])
     assert group_scope_ids("tenant", "model", 1) is None
@@ -49,7 +49,7 @@ def test_model_kind_always_returns_none(scope_rows):
 
 
 def test_specific_group_keeps_resources_owned_by_group(scope_rows):
-    from ops.monitoring.query import group_scope_ids
+    from ops.services.monitoring.query import group_scope_ids
 
     scope_rows([(1, "1,2"), (2, "2"), (3, None), (4, "")])
     assert group_scope_ids("tenant", "agent", 1) == {1}
@@ -57,14 +57,14 @@ def test_specific_group_keeps_resources_owned_by_group(scope_rows):
 
 
 def test_ungrouped_keeps_resources_without_groups(scope_rows):
-    from ops.monitoring.query import group_scope_ids
+    from ops.services.monitoring.query import group_scope_ids
 
     scope_rows([(1, "1,2"), (2, "2"), (3, None), (4, "")])
     assert group_scope_ids("tenant", "agent", "ungrouped") == {3, 4}
 
 
 def test_skill_ids_are_stringified_to_match_facts(scope_rows):
-    from ops.monitoring.query import group_scope_ids
+    from ops.services.monitoring.query import group_scope_ids
 
     scope_rows([(10, "1"), (20, "2")])
     assert group_scope_ids("tenant", "skill", 1) == {"10"}
@@ -72,7 +72,7 @@ def test_skill_ids_are_stringified_to_match_facts(scope_rows):
 
 
 def test_mcp_resource_group_filters_registered_integer_ids(monkeypatch):
-    from ops.monitoring import query
+    from ops.services.monitoring import query
 
     day = date(2026, 11, 23)
     records = [
@@ -106,7 +106,7 @@ def test_mcp_resource_group_filters_registered_integer_ids(monkeypatch):
 
 
 def test_mcp_tool_details_isolate_same_name_and_exclude_retired_tools():
-    from ops.monitoring.query import mcp_tool_rows
+    from ops.services.monitoring.query import mcp_tool_rows
 
     def server(tenant, identifier, names):
         return {"tenant_id": tenant, "mcp_server_id": identifier, "mcp_server_name": "docs",
@@ -143,7 +143,9 @@ def test_mcp_idle_directory_is_visible_independent_of_coverage(monitoring_client
                         Mock(return_value=([], inventory, available, {"data_as_of": None, "coverage_state": coverage, "is_stale": False})))
 
     summary = client.get("/ops/v1/monitoring/mcp-tools/summary", params=params).json()["data"]
-    assert summary == {"service_count": 1, "active_services": 0, "tool_count": 1, "active_tools": 0,
+    assert summary == {"service_count": 1, "active_services": 0,
+                       "current_service_count": 1, "current_active_services": 0,
+                       "tool_count": 1, "active_tools": 0,
                        "request_count": calls, "error_count": calls, "error_eligible_count": calls,
                        "error_rate": None, "avg_duration_ms": None}
     listing = client.get("/ops/v1/monitoring/mcp-tools", params={**params, "dimension": "tools"})
@@ -154,7 +156,7 @@ def test_mcp_idle_directory_is_visible_independent_of_coverage(monitoring_client
 
 
 def test_published_query_pushes_resource_ids_into_es_and_skips_empty_scope():
-    from ops.monitoring.query import _read_published_rows
+    from ops.services.monitoring.query import _read_published_rows
 
     day = date(2026, 11, 23)
     states = [{"tenant_id": "tenant", "statistic_date": day, "publish_id": "ready"}]
@@ -179,7 +181,7 @@ def test_published_query_pushes_resource_ids_into_es_and_skips_empty_scope():
 
 @pytest.mark.parametrize("covered, expected", [(False, None), (True, 0)])
 def test_mcp_service_list_keeps_registered_services_without_calls(covered, expected):
-    from ops.monitoring.query import mcp_server_rows
+    from ops.services.monitoring.query import mcp_server_rows
 
     items = mcp_server_rows([], [
         {"tenant_id": "tenant", "mcp_server_id": 8, "mcp_server_name": "No calls", "mcp_server_type": "remote"},
@@ -192,7 +194,7 @@ def test_mcp_service_list_keeps_registered_services_without_calls(covered, expec
 
 def test_resource_group_checks_the_tenant_without_reading_operator_membership(monkeypatch):
     from fastapi import HTTPException
-    from ops.api import monitoring
+    from ops.api.monitoring import routes as monitoring
 
     def tenant_groups(ids, tenant):
         assert ids == [12]

@@ -2,6 +2,16 @@
 
 import i18n, { type TFunction } from "i18next";
 
+export function isCoverageRefreshAction(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const action = value as Record<string, unknown>;
+  return (
+    action.type === "nl2agent_card_action" &&
+    action.subtype === "requirement_resources" &&
+    action.action === "refresh_user_confirmed_coverage"
+  );
+}
+
 /** Resolve display-only action summaries in the current page language. */
 export function formatNl2AgentActionSummary(
   subtype: string,

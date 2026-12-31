@@ -214,13 +214,13 @@ Docker 模式下，脚本的内部流程如下：
     ├─ 从 Hub 获取资源，或读取本地目录/压缩包
     ├─ 只筛选用户选择的 Profile
     ├─ 复制到 nexent-config:/mnt/nexent/official-agents/
-    └─ docker exec nexent-config
+    └─ docker exec nexent-management
          curl -fsS -X POST --get \
            --data-urlencode "profiles=<selected-profiles>" \
            http://127.0.0.1:5010/repository/agent/internal/official/sync
 ```
 
-官方资源最终存放在 `nexent-config` 容器的：
+官方资源最终存放在 `nexent-management` 容器的：
 
 ```text
 /mnt/nexent/official-agents/{profile}/{bundle}/
@@ -241,9 +241,6 @@ Kubernetes 环境使用相同的资源来源和 Profile 选择方式，并增加
 
 ```bash
 bash deploy/deploy-official-agents.sh \
-  --source local \
-  --path /opt/agentshub/official-agents \
-  --profiles general \
   --kubernetes \
   --namespace nexent
 ```
@@ -252,7 +249,8 @@ bash deploy/deploy-official-agents.sh \
 
 - 当前 `kubectl` context 指向目标集群；
 - `nexent-config` 对应的部署已就绪；
-- 官方资源目录能够写入 Nexent 使用的工作目录或 PVC；
+- 本机和 Config Pod 均可执行 `tar`，当前账号有 `kubectl exec` 权限；
+- Config Pod 能写入工作区 PVC 的 `/mnt/nexent/official-agents/` 目录；
 - `--namespace` 与 Nexent 实际命名空间一致。
 
 ## 十、部署完成后的用户安装
@@ -274,14 +272,14 @@ bash deploy/deploy-official-agents.sh \
 ### 11.1 检查 Docker 容器中的资源
 
 ```bash
-docker exec nexent-config \
+docker exec nexent-management \
   find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 检查同步脚本输出：
 
 ```bash
-docker logs nexent-config --tail 200
+docker logs nexent-management --tail 200
 ```
 
 ### 11.2 检查页面
@@ -332,7 +330,7 @@ docker logs nexent-config --tail 200
 3. 对 Docker 部署检查官方 Bundle 文件是否已清理：
 
    ```bash
-   docker exec nexent-config \
+   docker exec nexent-management \
      find /mnt/nexent/official-agents -iname '*<bundle-name>*' -print
    ```
 

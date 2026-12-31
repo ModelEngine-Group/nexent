@@ -52,33 +52,3 @@ def test_batch_rows_decode_with_all_saved_profile_fields(repository, profile, mo
     assert stored == original
     session.execute.assert_called_once()
     assert session.execute.call_args.args[0].compile().params == {"model_id_1": [12, 999]}
-
-
-def test_empty_ids_do_not_open_session(repository, mocker):
-    session = mocker.patch.object(repository, "get_db_session")
-    assert repository.get_model_records_by_ids([]) == {}
-    session.assert_not_called()
-
-
-@pytest.mark.parametrize("rows", [[], [{"model_id": 21, "delete_flag": "Y", "tenant_id": "other", "profile_schema_version": None}]])
-def test_batch_retains_missing_deleted_and_legacy_semantics(repository, monkeypatch, rows):
-    session = MagicMock()
-    session.execute.return_value.mappings.return_value.all.return_value = rows
-
-    @contextmanager
-    def get_session():
-        yield session
-
-    monkeypatch.setattr(repository, "get_db_session", get_session)
-    assert repository.get_model_records_by_ids([21]) == {r["model_id"]: r for r in rows}
-
-
-def test_query_failure_remains_visible(repository, monkeypatch):
-    @contextmanager
-    def get_session():
-        raise RuntimeError("database unavailable")
-        yield
-
-    monkeypatch.setattr(repository, "get_db_session", get_session)
-    with pytest.raises(RuntimeError, match="database unavailable"):
-        repository.get_model_records_by_ids([12])

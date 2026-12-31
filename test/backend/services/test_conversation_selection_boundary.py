@@ -19,7 +19,7 @@ def boundaries(monkeypatch, persistence):
     conversation.get_conversation_service = Mock(return_value={"agent_id": 7})
     agents = ModuleType("management.db.agent.repository")
     agents.search_agent_info_by_agent_id = Mock()
-    controls = ModuleType("management.services.model.run_controls")
+    controls = ModuleType("management.services.model.run.controls")
     controls.validate_agent_model_selection = Mock()
     controls.validate_selected_model = Mock()
     for module in [conversation, agents, controls]:

@@ -1,0 +1,51 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: AUTH-LOCAL-D3-001
+  feature_id: AUTH-LOCAL
+  business_rule_ids: [AUTH-LOCAL-RULE-03]
+  title: Account usernames through Gateway
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove registration, self-service renaming, and username login use the same globally unique account identity.
+  preconditions:
+  - Disposable PostgreSQL and a Gateway connected to the Management HTTP app.
+  test_data:
+    profile: Synthetic invitations and ordinary users.
+  steps:
+  - order: 1
+    action: Register named users and try concurrent registrations with equivalent names in different tenants.
+    expected: One registration gets the name. Duplicate names are rejected regardless of casing and tenant.
+  - order: 2
+    action: Sign in, change the authenticated account name, and sign in again using email, old name, and new name.
+    expected: The new name and email authenticate. The old name and invalid passwords fail. An unauthenticated request cannot rename anyone.
+  expected_results: &results
+  - One active account owns any given case-insensitive username.
+  - The authenticated member can edit their username and no other account changes.
+  forbidden_side_effects:
+  - Passwords, roles, and unrelated user accounts stay unchanged.
+  acceptance:
+  - id: AC-01
+    description: Global conflict checks apply to concurrent registration and reject invalid names.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The Gateway permits only session-owned changes and the new name works with the existing credentials.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - Register by email with a username, sign in by username, and rename the current user.
+    response_expectations: *results
+  integration_boundary:
+  - Gateway session validation, Management account services, and PostgreSQL.
+  observations:
+  - Responses and persisted account identity after competing writes and profile updates.
+  cleanup:
+  - Drop the disposable PostgreSQL database.

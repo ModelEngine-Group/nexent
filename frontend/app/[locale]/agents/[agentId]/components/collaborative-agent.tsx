@@ -19,11 +19,11 @@ import {
 } from "./AgentConfigurationDrawer";
 import A2AAgentDiscoveryModal from "./a2a/A2AAgentDiscoveryModal";
 import { useExternalAgents } from "@/hooks/agent/useExternalAgents";
-import { usePublishedAgentList } from "@/hooks/agent/usePublishedAgentList";
+import { useCollaboratorCandidates } from "@/hooks/agent/useCollaboratorCandidates";
 import { a2aClientService, A2AExternalAgent } from "@/services/a2aService";
 import { useAgentStore } from "@/stores/agentStore";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
-import { Agent } from "@/types/agentConfig";
+import type { CollaboratorCandidate } from "@/types/agentConfig";
 import { ResourceAddButton } from "@/components/common/ResourceAddButton";
 import {
   SelectedResourceRow,
@@ -40,7 +40,7 @@ type CollaborativeAgentListItem = {
   versionStatus?: string;
 };
 
-type RelatedInternalAgent = Agent & {
+type RelatedInternalAgent = CollaboratorCandidate & {
   version_no?: number;
   versionStatus?: string;
 };
@@ -226,7 +226,7 @@ export default function CollaborativeAgent({
   );
   const isReadOnly = useAgentReadOnly();
 
-  const { availableAgents: internalAgents } = usePublishedAgentList();
+  const { data: internalAgents } = useCollaboratorCandidates(false);
   const { availableAgents: externalAgents } = useExternalAgents();
 
   // Local state for edit mode (when currentAgentId exists)
@@ -265,7 +265,7 @@ export default function CollaborativeAgent({
   // For agents found in internalAgents, use full info (name, version)
   // For legacy agents not found, still display with fallback info
   const publishedAgentMap = new Map(
-    (Array.isArray(internalAgents) ? internalAgents : []).map((a: Agent) => [
+    (internalAgents ?? []).map((a) => [
       Number(a.id),
       a,
     ])
@@ -283,8 +283,8 @@ export default function CollaborativeAgent({
           ? savedVersion?.version_name
           : undefined);
       const current =
-        publishedAgent?.current_version_no ??
-        savedVersion?.current_published_version_no;
+        savedVersion?.current_published_version_no ??
+        publishedAgent?.current_version_no;
       const versionStatus =
         version_no == null
           ? t("agent.collaborative.version.unbound")
@@ -304,15 +304,10 @@ export default function CollaborativeAgent({
         name: savedVersion?.agent_name || `Agent #${agentId}`,
         display_name: savedVersion?.agent_name || `Agent #${agentId}`,
         description: "",
-        model: "",
-        max_step: 0,
-        provide_run_summary: false,
-        tools: [],
-        skills: [],
         version_name,
         version_no,
         versionStatus,
-      } as RelatedInternalAgent;
+      };
     }
   );
 

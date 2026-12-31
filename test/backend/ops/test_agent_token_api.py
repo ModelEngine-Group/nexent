@@ -8,11 +8,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from management.services.permission.identity.session import authenticate
-from ops.api import monitoring
-from ops.monitoring.agent_tokens import AgentTokenUsage
-from permissions import rbac
-from permissions.models import CurrentUser
+from permission.authentication.session import authenticate
+from ops.api.monitoring import routes as monitoring
+from ops.services.monitoring.agent_tokens import AgentTokenUsage
+from permission.authorization import rbac
+from permission.authorization.models import CurrentUser
 
 
 DAY = date(2026, 11, 19)
@@ -24,8 +24,10 @@ def app(monkeypatch):
     app.include_router(monitoring.ops_router)
     app.state.monitoring = object()
     app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", "a", "OPS")
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permitted = frozenset({"ops.dashboard:read"})
+    monkeypatch.setattr(
+        rbac, "_points_for", lambda roles_arg, tenant_id=None: permitted
+    )
     status = {"data_as_of": None, "coverage_state": "partial", "is_stale": False}
     metrics = {"execution_count": 1, "avg_duration_ms": 25}
     monkeypatch.setattr(monitoring, "read_agents", Mock(return_value=(metrics, status)))

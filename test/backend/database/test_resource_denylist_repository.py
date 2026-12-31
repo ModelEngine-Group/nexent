@@ -6,7 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from management.db.configuration import resource_denylist as repository
+from infrastructure.rdb import denylist_editor as repository
+from infrastructure.rdb.resource_denylist import blocked_mcp_tool_ids, policy_values
 
 
 @pytest.mark.parametrize("tenant", [None, "tenant-a"])
@@ -29,7 +30,7 @@ def test_policy_reads_global_and_tenant_values_in_one_statement():
     session = MagicMock()
     values = ({"tool_names": ["search"]}, '{"resource_refs":["tool:7"]}')
     session.execute.return_value.one.return_value = values
-    assert repository.policy_values(session, "tenant-a") == values
+    assert policy_values(session, "tenant-a") == values
     session.execute.assert_called_once()
     statement = session.execute.call_args.args[0]
     assert "tenant-a" in statement.compile().params.values()
@@ -67,6 +68,15 @@ def test_resource_catalog_separates_types_and_preserves_tenant_identifiers(tenan
     assert ("tenant_id IS NULL" in skill_statement) == (tenant is not None)
 
 
+def test_global_tool_catalog_selects_localized_description_fallback():
+    session = MagicMock()
+    repository.tool_catalog(session, None)
+    sql = str(session.execute.call_args.args[0])
+    assert "coalesce" in sql.lower()
+    assert "description_en" in sql
+    assert "description_zh" in sql
+
+
 @pytest.mark.parametrize("global_names,mcp_ids,expected", [
     (set(), set(), set()), ({"global-service"}, set(), {7, 9}),
     (set(), {12}, {7, 9}), ({"global-service"}, {12}, {7, 9}),
@@ -77,7 +87,7 @@ def test_service_policy_resolves_only_current_tenant_tools(global_names, mcp_ids
         SimpleNamespace(all=lambda: ["tenant-service"]),
         SimpleNamespace(all=lambda: [7, 9, 7]),
     ] if mcp_ids else [SimpleNamespace(all=lambda: [7, 9, 7])]
-    assert repository.blocked_mcp_tool_ids(session, "tenant-a", global_names, mcp_ids) == expected
+    assert blocked_mcp_tool_ids(session, "tenant-a", global_names, mcp_ids) == expected
     if not global_names and not mcp_ids:
         session.scalars.assert_not_called()
     for call in session.scalars.call_args_list:

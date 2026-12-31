@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-PROXY-001
+  change_type: requirement
+  requirement_id: NET-R03
+  title: Fence restricted proxy connections by Runtime ownership and current policy
+  description: Reconcile the authoritative allowlist, revoke existing connections on revision changes, close egress when policy cannot be refreshed and log sanitized access outcomes per Runtime.
+  affected_features:
+    existing: [SBE-001, KSM-SYSTEM]
+    added: []
+    modified: [NSC-NETWORK]
+    retired: []
+  affected_cases:
+    existing: [KSM-EXECUTION-D3-001, SBE-ACQUIRE-D3-001]
+    added: [NSC-PROXY-D5-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors: [test/backend/agents/test_sandbox_proxy_lease.py, test/backend/agents/test_sandbox_proxy_dns.py]
+    behaviors:
+      - Apply current policy only after confirming the new proxy generation.
+      - Exclude ineligible literal addresses without losing valid streams or certifying an incomplete policy.
+      - Reject stale revisions and expire policy based on request start rather than response arrival.
+      - Revoke the older generation on policy change, owner loss or authority failure.
+      - Distinguish origin errors from proxy denial, attribute verified sources and exclude secrets from access events.
+    reason: Unit tests cover state transitions and clock boundaries. Only a live proxy and real transports prove that open connections have closed.
+  notes: >-
+    Sandbox owns the case. Existing UT proves the isolated renewal, expiry and revocation
+    branches. Existing environment D3 proves real leases and kernels. NSC-PROXY-D5-001
+    adds the previously missing formal proof of both owner directions, CONNECT withdrawal
+    and authority loss/recovery with two production-owned Docker sandboxes. Its local
+    database, relay, targets, Runtime processes, sandboxes and networks are case-owned.

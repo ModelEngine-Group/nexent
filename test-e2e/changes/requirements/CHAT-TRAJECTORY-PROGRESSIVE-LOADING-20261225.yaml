@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-PROGRESSIVE-LOADING-20261225
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-PROGRESSIVE-LOADING-20261225
+  title: 按页和进度读取大体积会话轨迹
+  description: 保留单次读取和响应上限。列表按需拆页，会话摘要和消息按实际返回位置续读，大执行可分段准备快照后浏览节点，跨服务实例读取正文时支持分段校验。
+  affected_features:
+    existing: []
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 单条大型 OTLP 记录跨缓冲区时可暂停和恢复，保留转义值和多字节字符的原始偏移。
+    - 分段准备保留执行范围和授权，区分续读游标与节点分页游标，验证小执行兼容和无效游标。
+    - 正文读取可续传文件校验，保留原引用、偏移和长度，验证完成前不返回正文。
+    - 会话响应按序列化字节缩页，执行和消息仅对已返回项目推进游标，单项超限明确失败。
+    - 列表拆分保持原位置、排序和总数，异常或切换目标停止续读，准备完成才展示完整节点。
+    test_selectors:
+    - test/backend/ops/test_trajectory_progressive.py
+    - test/backend/services/trajectory/test_coverage.py
+    - test/sdk/monitor/test_trajectory_reader.py
+    - frontend/tests/component/trajectoryHooks.test.tsx
+    - frontend/tests/component/trajectoryConversation.test.tsx
+    - frontend/tests/component/trajectoryService.test.tsx
+    reason: 单元和组件测试覆盖预算、状态和取消边界。D2 通过真实 HTTP 路由与临时 OTLP 归档核对进度、授权、连续分页和结果完整性。
+  notes: >-
+    责任域继承 CHAT-TRAJECTORY 的可观测性。复用 D2 私有 HTTP 客户端、受管线程和独占临时存储，
+    只控制身份及 PG 目录边界，无需共享测试数据。大规模部署下的吞吐和资源上限仍由独立 D5 评估。

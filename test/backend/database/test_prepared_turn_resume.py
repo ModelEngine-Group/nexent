@@ -2,21 +2,24 @@
 
 """Read the current resumable turn without reviving an older assistant message."""
 
+from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
+from infrastructure.rdb import conversation_admission_state
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import JSON, MetaData, delete
+from sqlalchemy import JSON, MetaData, delete, select
 from sqlalchemy.dialects.postgresql import JSONB
 
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
+from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException
+from contracts.errors.exceptions import AppException, RuntimeMetadataVersionConflict, WorkbenchConfigVersionConflict
+from infrastructure.rdb import conversation_admission_state as runtime_admission
 from infrastructure.rdb.agent_admission import AdmissionScopeError, ConversationRunAdmission
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from management.db.automation.models import AgentAutomationProposal
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from management.db.conversation import prepared_turn as store
-from management.db.conversation.projection_receipt import ConversationProjectionReceipt
-from test.backend.database.test_prepared_saved_user import database, saved, stage
+from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
+from test.backend.database.test_prepared_saved_user import database as database, saved, stage
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 
@@ -55,6 +58,49 @@ def test_cursorless_resume_prefers_open_turn_then_managed_terminal(database):
     assert store.read_cursorless_resume(42, "actor", "tenant") == "failed"
 
 
+def test_runtime_confirms_exact_staged_turn_and_reuses_existing_assistant(database, mocker):
+    mocker.patch.object(runtime_admission, "get_db_session", database.sessions)
+    mocker.patch.object(runtime_admission, "tenant_membership_matches", store.tenant_membership_matches)
+    lock = mocker.patch.object(runtime_admission, "lock_conversation_limit_scope")
+    stage(saved())
+
+    with pytest.raises(AdmissionScopeError):
+        runtime_admission.confirm_admitted_turn(REFERENCE, "actor", "other")
+    foreign = REFERENCE.model_copy(update={"run_id": "b" * 32})
+    assert runtime_admission.confirm_admitted_turn(foreign, "actor", "tenant") is None
+    confirmed = runtime_admission.confirm_admitted_turn(REFERENCE, "actor", "tenant")
+    retried = runtime_admission.confirm_admitted_turn(REFERENCE, "actor", "tenant")
+
+    assert confirmed.reference == REFERENCE
+    assert confirmed.assistant_message_id == retried.assistant_message_id == 61
+    assert len(database.creates) == 1
+    assert lock.call_args.args[1] == "conversation-turn-limit:42"
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_runtime_rejection_is_scoped_and_never_erases_a_confirmed_turn(database, mocker, confirmed):
+    mocker.patch.object(runtime_admission, "get_db_session", database.sessions)
+    mocker.patch.object(runtime_admission, "tenant_membership_matches", store.tenant_membership_matches)
+    turn = stage(saved())
+    if confirmed:
+        store.confirm_turn(turn)
+
+    with pytest.raises(AdmissionScopeError):
+        runtime_admission.reject_unconfirmed_turn(REFERENCE, "actor", "other")
+    assert store.read_prepared_turn(REFERENCE, "actor", "tenant") is not None
+
+    runtime_admission.reject_unconfirmed_turn(REFERENCE, "actor", "tenant")
+    runtime_admission.reject_unconfirmed_turn(REFERENCE, "actor", "tenant")
+
+    remaining = store.read_prepared_turn(REFERENCE, "actor", "tenant")
+    if confirmed:
+        assert remaining.assistant_message_id == 61
+    else:
+        assert remaining is None
+        with database.sessions() as session:
+            assert session.get(ConversationMessage, 23).delete_flag == "N"
+
+
 @pytest.mark.parametrize("receipts,expected", [
     ([], store.LegacyTerminalMessage(61, "completed")),
     ([("a", "tenant", "N")], store.LegacyResumeReceipt("a" * 32, 61, "completed")),
@@ -70,7 +116,7 @@ def test_cursorless_resume_requires_a_unique_owned_legacy_receipt(database, rece
 
 
 def test_cursorless_resume_does_not_return_an_assistant_behind_the_head(database, receipt_table):
-    assert store.read_cursorless_resume(42, "actor", "tenant") == store.NO_ASSISTANT_MESSAGE
+    assert store.read_cursorless_resume(42, "actor", "tenant") == NO_ASSISTANT_MESSAGE
     with database.sessions() as session:
         add_assistant(session)
         add_receipt(session, "a" * 32)
@@ -123,9 +169,9 @@ def test_confirmation_resolves_only_the_structurally_linked_adjacent_draft(datab
             created_by="actor", updated_by="actor", delete_flag="N",
         ))
     expected = 7 if defect is None else None
-    assert store.previous_automation_invitation(42, "tenant", "actor", 2) == expected
-    assert store.previous_automation_invitation(42, "tenant", "other", 2) is None
-    assert store.previous_automation_invitation(42, "tenant", "actor", 4) is None
+    assert conversation_admission_state.previous_automation_invitation(42, "tenant", "actor", 2) == expected
+    assert conversation_admission_state.previous_automation_invitation(42, "tenant", "other", 2) is None
+    assert conversation_admission_state.previous_automation_invitation(42, "tenant", "actor", 4) is None
 
 
 def test_cursorless_resume_enforces_ownership_and_workbench_feature(database, monkeypatch):
@@ -159,12 +205,12 @@ def test_confirmation_applies_metadata_at_the_staged_version(database, advance):
         with database.sessions() as session:
             conversation = session.get(ConversationRecord, 42)
             conversation.runtime_metadata_version = 4
-        with pytest.raises(store.RuntimeMetadataVersionConflict):
+        with pytest.raises(RuntimeMetadataVersionConflict):
             store.confirm_turn(turn)
         assert database.creates == []
     else:
         confirmed = store.confirm_turn(turn)
-        assert store.automation_source(confirmed) == {
+        assert conversation_admission_state.automation_source(confirmed) == {
             "task_id": 5, "source_message_id": 23, "user_message": "hello",
         }
     with database.sessions() as session:
@@ -191,9 +237,9 @@ def test_admission_recovery_reads_the_same_staged_turn(database, consumer):
     if consumer == "cursorless":
         pending = store.read_cursorless_resume(42, "actor", "tenant")
     elif consumer == "automation":
-        pending = store.automation_turn(REFERENCE, "actor", "tenant")
-        assert store.automation_turn(REFERENCE, "actor", "other") is None
-        assert store.automation_source(turn) is None
+        pending = conversation_admission_state.automation_turn(REFERENCE, "actor", "tenant")
+        assert conversation_admission_state.automation_turn(REFERENCE, "actor", "other") is None
+        assert conversation_admission_state.automation_source(turn) is None
     elif consumer == "background":
         pending = store.read_background_turn("scope", REFERENCE, "actor", "tenant")
         assert store.read_background_turn("different-scope", REFERENCE, "actor", "tenant") is None
@@ -205,7 +251,7 @@ def test_admission_recovery_reads_the_same_staged_turn(database, consumer):
 
 @pytest.mark.parametrize("version,owner", [(2, "actor"), (3, "actor"), (3, "other")])
 def test_image_mounts_are_visible_only_at_admitted_conversation_revision(database, mocker, version, owner):
-    mocker.patch.object(store, "read_running_workbench_execution", return_value=None)
+    mocker.patch.object(store, "read_automation_workbench_mounts", return_value=None)
     config = {"mode": "generic_chat", "skill_mounts": [{"skill_id": 45, "config_values": {"size": "large"}}]}
     with database.sessions() as session:
         conversation = session.get(ConversationRecord, 42)
@@ -236,7 +282,7 @@ def test_confirm_only_persists_new_messages_if_staged_scope_still_matches(databa
             "knowledge_update": {"expected": None, "value": {"local": {"mode": "disabled"}}},
         },
     )
-    create = mocker.patch.object(store, "create_conversation_message", side_effect=[24, 61])
+    create = mocker.patch.object(runtime_admission, "insert_conversation_message", side_effect=[24, 61])
     if race == "new-head":
         with database.sessions() as session:
             add_assistant(session)
@@ -248,18 +294,18 @@ def test_confirm_only_persists_new_messages_if_staged_scope_still_matches(databa
         with database.sessions() as session:
             session.get(ConversationRecord, 42).workbench_config_version = 3
     if race:
-        conflict = store.WorkbenchConfigVersionConflict if race == "workbench-version" else store.PreparedTurnConflict
+        conflict = WorkbenchConfigVersionConflict if race == "workbench-version" else store.PreparedTurnConflict
         with pytest.raises(conflict):
             store.confirm_turn(turn)
         create.assert_not_called()
     else:
         assert store.confirm_turn(turn).assistant_message_id == 61
         user, assistant = create.call_args_list
-        assert user.args[0] == {
+        assert user.args[1] == {
             "conversation_id": 42, "message_idx": 2, "role": "user", "content": "next",
             "minio_files": [], "annotations": [{"text": "quoted"}],
         }
-        assert assistant.args[0]["message_idx"] == 3
+        assert assistant.args[1]["message_idx"] == 3
         with database.sessions() as session:
             conversation = session.get(ConversationRecord, 42)
             assert conversation.workbench_config_version == 3
@@ -277,7 +323,7 @@ def test_staged_clarification_keeps_the_original_prompt_through_confirmation(dat
         {"query": "next", "minio_files": [], "agent_id": 7, "chat_mode": "execution",
          "clarification_response": clarification},
     )
-    create = mocker.patch.object(store, "create_conversation_message", side_effect=(
+    create = mocker.patch.object(runtime_admission, "insert_conversation_message", side_effect=(
         AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification source changed") if failed else [24, 61]
     ))
     if failed:
@@ -289,7 +335,7 @@ def test_staged_clarification_keeps_the_original_prompt_through_confirmation(dat
         assert store.confirm_turn(turn).assistant_message_id == 61
         assert create.call_count == 2
     call = create.call_args_list[0]
-    assert call.args[0]["clarification_response"] == clarification
+    assert call.args[1]["clarification_response"] == clarification
     assert call.kwargs["expected_clarification_source_id"] == 23
 
 
@@ -337,3 +383,22 @@ def test_legacy_resume_cursor_reads_only_live_units_of_the_latest_owned_assistan
     assert store.next_message_index(42, "actor", "tenant") == 2
     with pytest.raises(AdmissionScopeError):
         store.next_message_index(42, "actor", "other")
+
+
+def test_closed_normal_turn_retains_authorized_memory_time_for_background_work(database):
+    from infrastructure.rdb.conversation_memory_completion import _read_memory_context
+
+    turn_time = "2026-12-17T11:36:00+08:00"
+    turn = stage(saved())
+    with database.sessions() as session:
+        row = session.scalar(select(ConversationRunAdmission))
+        row.prepared_user_turn = {**row.prepared_user_turn, "memory_agent_id": 7, "memory_turn_time": turn_time}
+    confirmed = store.confirm_turn(turn)
+    store.close_turn(confirmed)
+
+    with database.sessions() as session:
+        assert _read_memory_context(session, REFERENCE.run_id, 42, 61, "actor", "tenant", 7, "CHAT") == {
+            "memory_agent_id": 7, "memory_turn_time": turn_time,
+            "source_user_message_id": 23, "source_user_message_source": "CHAT",
+        }
+        assert _read_memory_context(session, REFERENCE.run_id, 42, 61, "actor", "tenant", 8, "CHAT") == {}

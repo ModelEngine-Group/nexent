@@ -9,7 +9,7 @@ from unittest.mock import patch
 from fakeredis import FakeRedis
 from fastapi.testclient import TestClient
 
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from infrastructure.rdb.client import db_client
 from ops.api.application import app
 

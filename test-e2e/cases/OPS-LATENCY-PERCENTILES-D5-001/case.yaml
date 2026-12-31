@@ -1,0 +1,63 @@
+schema_version: '1.0'
+stage: D5
+module: OPS-PLATFORM
+case:
+  case_id: OPS-LATENCY-PERCENTILES-D5-001
+  feature_id: OPS-LATENCY-PERCENTILES
+  requirement_ids:
+  - OPS-LATENCY-PERCENTILES-20261214
+  business_rule_ids:
+  - OPS-LATENCY-PERCENTILES-RULE-LOAD
+  title: Measure percentile reads on retained high-cardinality facts
+  type: PERFORMANCE
+  priority: P1
+  status: blocked
+  automation: manual
+  objective: Measure percentile reads on retained high-cardinality facts
+  preconditions:
+  - Representative isolated Elasticsearch data and agreed release targets are required.
+  test_data:
+    scenario: Uneven day populations, a day with no valid measurement and an independent tenant.
+  steps:
+  - order: 1
+    action: Load representative tenant facts into isolated Elasticsearch and exercise short, 90-day and maximum
+      configured date ranges.
+    expected: Responding queries agree with an exact reference and the test records latency, shard work and resource
+      use.
+  - order: 2
+    action: Repeat under representative concurrent load and verify recovery after an over-budget query.
+    expected: Bounded failures leave Ops able to read a short range and other monitoring metrics.
+  expected_results:
+  - Responding queries agree with an exact reference and the test records latency, shard work and resource use.
+  - Bounded failures leave Ops able to read a short range and other monitoring metrics.
+  forbidden_side_effects:
+  - The read must not expose another tenant's latency or alter monitoring data.
+  acceptance:
+  - id: AC-01
+    description: Responding queries agree with an exact reference and the test records latency, shard work and resource
+      use.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: Bounded failures leave Ops able to read a short range and other monitoring metrics.
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 1
+  risk_type: PERFORMANCE
+  risk: A high-density percentile read saturates Elasticsearch or Ops.
+  condition:
+  - Representative retained facts and concurrency in an isolated environment.
+  metrics:
+  - Percentile error, query latency, Elasticsearch resource use and Ops resource use.
+  thresholds:
+  - Zero difference from the exact reference on successful queries. Release latency and capacity targets require
+    the design's engineering verification.
+  recovery_expectations:
+  - A short request succeeds after an over-budget request.

@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-DOCKER-REUSE-DATA-20261224
+  change_type: requirement
+  requirement_id: DEPLOY-DOCKER-REUSE-DATA-20261224
+  title: Docker 允许复用已有数据目录部署
+  description: 新旧管理容器均不存在且无项目命名卷时，允许保留其他容器并复用非空 ROOT_DIR 部署。沿用原挂载位置和数据文件权限，不自动创建升级备份。
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 默认、已保存、旧配置、命令行和交互指定的非空目录均可复用，跨目录复用时保持原有相对路径含义。
+    - 只有基础设施或其他非管理容器时仍可按安装流程重试，不触发升级备份。
+    - 保留已存在的持久化文件和权限。新目录仍能创建，非法路径、锁冲突、遗留项目命名卷和异常管理容器仍被拦截。
+    reason: 旧入口测试要求非空目录或仅有 Web 容器时中止，目录准备测试未验证已有数据库权限。真实数据可用性沿用手工部署验收。
+    test_selectors:
+    - test/backend/deploy/test_online_upgrade.py
+    - test/backend/deploy/test_docker_workspace.py
+  notes: deploy-unified-upgrade AC-01，仅改变 Docker 复用宿主机目录的行为。Kubernetes 存储检测不变。

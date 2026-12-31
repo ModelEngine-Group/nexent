@@ -2,7 +2,7 @@
 
 """Acceptance-driven tests for Agent stream memory helpers."""
 
-from management.services.agent.stream import finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments
+from web.server.message_stream import finalize_buffered_unit_fragments as _finalize_buffered_unit_fragments
 
 
 def test_ac_003_mergeable_fragments_finalize_once_without_private_fields():

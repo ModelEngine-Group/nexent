@@ -4,12 +4,12 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: V5-UT-FE-015
-  name: Agent选择器URL单一事实来源：搜索/选择/NEW badge、切换顺序守卫与非法agent_id清理
+  name: 智能体编辑器路由切换、草稿加载与 NEW 接口
   status: active
-  description: Agent选择器URL单一事实来源：搜索/选择/NEW badge、切换顺序守卫与非法agent_id清理
+  description: 智能体编辑器路由切换、草稿加载与 NEW 接口
   business_rules:
   - rule_id: V5-UT-FE-015-RULE-01
-    description: Agent选择器URL单一事实来源：搜索/选择/NEW badge、切换顺序守卫与非法agent_id清理
+    description: 智能体编辑器路由切换、草稿加载与 NEW 接口
   required_test_stages:
   - D1
   source:

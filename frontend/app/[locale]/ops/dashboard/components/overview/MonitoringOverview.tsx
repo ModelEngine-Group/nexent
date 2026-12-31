@@ -4,7 +4,10 @@ import { Bot, Box, Puzzle, Sparkles } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { getAgentMonitoringTrends } from "@/services/agentMonitoringService";
-import { getMcpMonitoringOverview } from "@/services/mcpMonitoringService";
+import {
+  getMcpMonitoringSummary,
+  getMcpMonitoringOverview,
+} from "@/services/mcpMonitoringService";
 import { getModelMonitoringTrends } from "@/services/modelMonitoringService";
 import {
   getSkillMonitoringSummary,
@@ -41,7 +44,7 @@ export function MonitoringOverview({
   userTenant: string;
   directories: Pick<
     ReturnType<typeof useMonitoringDirectories>,
-    "tenant" | "scope" | "inventory" | "mcpCatalog" | "mcpServiceCount"
+    "tenant" | "scope" | "inventory"
   >;
   canReadInventory: boolean;
   scopeLabel: string;
@@ -50,7 +53,7 @@ export function MonitoringOverview({
   dateLabel: ReactNode;
 }) {
   const { t, i18n } = useTranslation("common");
-  const { tenant, scope, inventory, mcpCatalog, mcpServiceCount } = directories;
+  const { tenant, scope, inventory } = directories;
   const selection = agentMonitoringSelection(tenant, range, "");
   const queryKey = ["monitoringOverview", userId, userTenant, selection];
   const agent = useQuery({
@@ -97,6 +100,30 @@ export function MonitoringOverview({
       getSkillMonitoringSummary(skillCountScope!, signal),
     enabled: skillCountScope !== null,
   });
+  // MCP inventory counts come from the summary's registered-only scope, mirroring skills.
+  const mcpCountScope =
+    tenant === undefined
+      ? null
+      : {
+          tenantId: tenant,
+          startDate: today,
+          endDate: today,
+          groupIds: [],
+          serviceId: null,
+          serverType: null,
+          toolName: null,
+        };
+  const mcpCount = useQuery({
+    queryKey: [
+      "monitoringOverview",
+      userId,
+      userTenant,
+      "mcpCount",
+      mcpCountScope,
+    ],
+    queryFn: ({ signal }) => getMcpMonitoringSummary(mcpCountScope!, signal),
+    enabled: mcpCountScope !== null,
+  });
   const counts = useMemo(
     () =>
       tenant !== undefined && inventory.data
@@ -106,11 +133,14 @@ export function MonitoringOverview({
   );
   const number = new Intl.NumberFormat(i18n.language);
   const inventoryFailed = scope.isError || inventory.isError;
-  const mcpCountFailed = scope.isError || mcpCatalog.isError;
+  const mcpCountFailed = scope.isError || mcpCount.isError;
   const skillCountFailed = scope.isError || skillSummary.isError;
   const skillCount = skillCountFailed
     ? undefined
     : skillSummary.data?.data.current_skill_count;
+  const mcpServiceCount = mcpCountFailed
+    ? undefined
+    : mcpCount.data?.data.current_service_count;
   const inventoryLoading =
     canReadInventory &&
     !inventoryFailed &&
@@ -132,7 +162,7 @@ export function MonitoringOverview({
           inventoryLoading ||
           inventory.isFetching ||
           skillSummary.isFetching ||
-          mcpCatalog.isFetching
+          mcpCount.isFetching
         }
       >
         {resources.map(({ kind, Icon }) => {

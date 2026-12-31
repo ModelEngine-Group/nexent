@@ -1,0 +1,83 @@
+schema_version: '1.0'
+change:
+  change_id: EVAL-CODE-EVALUATOR-TIMEOUT-20261221
+  change_type: bugfix
+  bug_id: EVAL-CODE-EVALUATOR-TIMEOUT-20261221
+  title: Bound code-evaluator execution with a killed-on-timeout subprocess sandbox
+  description: Run user-submitted evaluator code in an isolated child process with hard
+    timeouts for both authoring-time validation and per-evaluator scoring, and stop
+    blocking the Management event loop during validation.
+  observed_behavior: validate_code_evaluator and _run_code_evaluators exec user code
+    directly in the Management process with no timeout. Validation runs on the FastAPI
+    event loop, so a top-level infinite loop froze the entire management service until
+    restart (verified on the local stack — bounded loops blocked concurrent requests,
+    while True froze all probes); scoring let one slow evaluator inflate case runtime
+    unboundedly (3 cases took 18.5s with a ~6s evaluate()).
+  expected_behavior: Evaluator code executes in a python -I child process that is
+    killed on timeout; validation fails with a clear validation error naming the
+    timeout; a timed-out or crashing evaluator records score 0 with an explicit
+    timeout/error reason while the case and run continue; evaluator create/update/import
+    endpoints offload validation to the control-io lane so the event loop never blocks;
+    timeouts are configurable via EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS (5s) and
+    EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS (60s).
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: No traditional UT exercised non-terminating or slow evaluator code,
+      so the unbounded in-process exec was never detected; existing tests only covered
+      fast valid and erroring snippets.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-EVAL-RUN-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Authoring validation of a non-terminating or slow top-level evaluator returns
+      a COMMON_VALIDATION_ERROR naming the timeout within a bounded wall time instead
+      of hanging.
+    - A timed-out code evaluator during scoring records score 0 with a "Code evaluator
+      timed out" reason and the case continues.
+    - Valid evaluators keep producing the same score and reason through the subprocess
+      round-trip, with runtime_events passed through.
+    - Evaluator exceptions and non-dict results keep mapping to score 0 with a "Code
+      evaluator error" reason; whitelist NameError classification is preserved.
+    - The sandbox whitelist keeps excluding interpreter escape hatches (print, open,
+      eval, exec, input, SystemExit, exit, compile).
+    test_selectors:
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_validation_infinite_loop_times_out
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_validation_slow_finite_loop_times_out
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_scoring_infinite_loop_returns_zero_score
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_scoring_success_roundtrip_preserves_inputs
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_scoring_passes_runtime_events_through
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_scoring_exception_records_zero_and_error_reason
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_scoring_non_dict_result_records_zero_and_error_reason
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_runner_classifies_name_error
+    - test/backend/services/test_evaluation_pure_logic.py::TestCodeEvaluatorSandboxIsolation::test_whitelist_excludes_interpreter_escape_hatches
+    - test/backend/services/test_evaluation_pure_logic.py::TestValidateCodeEvaluator::test_stage4_non_introspectable_callable_allowed
+    reason: The existing suite covered the four validation stages with fast snippets
+      only; no assertion bounded execution time, so the freeze could not be detected.
+  notes: >-
+    Found in the 2026-12-21 full audit of the agent-evaluation page (develop
+    e3b2ade58, reproduced on the local deployed stack; evidence machine-local
+    under D:\nexent-test-home\reports\2026-12-21-eval-audit). The sibling SPEC
+    checkout is absent, so no lightweight design.md was written; this record
+    carries the reproduction, fix scope and UT evidence. Implementation:
+    infrastructure/evaluation_sandbox_runner.py (stdlib-only child, single
+    ALLOWED_BUILTINS source), driver in infrastructure/evaluation_scoring.py
+    (stages 1-2 stay in-process, stages 3-4 and scoring exec move to the child),
+    API offload in backend/management/api/evaluation/evaluator.py, config in
+    backend/contracts/constants/environment.py and deploy/env/.env.example.
+    The child process adds one interpreter startup per evaluator per case
+    (measured well under 1s) versus unbounded blocking before. Per-file test
+    isolation note: running test_evaluator_service.py and
+    test_agent_evaluation_service.py in one process fails on pristine develop
+    due to pre-existing stub pollution; CI runs files separately and all
+    affected files pass individually on both baseline and this branch.

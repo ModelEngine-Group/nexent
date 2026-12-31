@@ -7,9 +7,24 @@ import { spawnSync } from "node:child_process";
 
 function project(events: unknown[], history = false, status = "completed") {
   const script = `import json,sys
-from management.services.conversation.nexent_output import NexentOutputAdapter,normalize_nexent_history
+from nexent.core.agents.output.stream_adapter import NexentOutputAdapter
+from management.services.conversation.history_projection import normalize_nexent_history
+from web.server.message_stream import AssistantMessageProjection, canonicalize_assistant_units
 d=json.load(sys.stdin)
 if d["history"]:
+    if any(event.get("runtime_mode")=="native_agent" for event in d["events"]):
+        projection=AssistantMessageProjection(persist_units=True)
+        originals=[]
+        for event in d["events"]:
+            raw=json.loads(event["content"]) if event.get("runtime_mode")=="native_agent" else event
+            originals.append(raw)
+            projection.project(json.dumps(raw))
+        answer,_=canonicalize_assistant_units(projection.units)
+        terminals=[event for event in originals if event.get("type")=="run_terminal" and not event.get("invocation_id")]
+        if terminals and terminals[-1].get("status")=="completed" and terminals[-1].get("end_reason")!="awaiting_input":
+            assert answer==terminals[-1]["final_content"],"Canonical answer leaked a native envelope"
+        d["events"]=[{"type":unit["type"],"content":unit["unit_content"],"unit_index":unit["unit_index"],
+            "invocation_id":unit.get("invocation_id")} for unit in projection.units]
     output=normalize_nexent_history(d["events"],d["status"])[0]
 else:
     adapter=NexentOutputAdapter()
@@ -19,7 +34,7 @@ print(json.dumps(output,ensure_ascii=False))`;
   const result = spawnSync(process.env.FIXED_TEST_PYTHON!, ["-c", script], {
     input: JSON.stringify({events,history,status}), encoding: "utf8", timeout: 30000,
     env: {...process.env, PYTHONIOENCODING: "utf-8", PYTHONPATH: [
-      join(process.env.NEXENT_REPO!, "backend"), join(process.env.NEXENT_REPO!, "sdk"),
+      process.env.NEXENT_REPO!, join(process.env.NEXENT_REPO!, "backend"), join(process.env.NEXENT_REPO!, "sdk"),
     ].join(delimiter)},
   });
   if (result.status !== 0) throw new Error("Backend fixture projection failed: " + result.stderr);
@@ -39,6 +54,11 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
   const messages:any[]=[{role:"user",message_id:1,message_index:1,status:"completed",message:"Old task"},
     {role:"assistant",message_id:2,message_index:2,status:"completed",message:[{type:"model_output_thinking",content:"LEGACY_PROCESS",unit_index:0},{type:"tool",content:"",tool_name:"legacy_tool",tool_arguments:{value:1},tool_call_id:"legacy-call",unit_index:1},{type:"execution_logs",content:"LEGACY_RESULT",tool_call_id:"legacy-call",unit_index:2},{type:"final_answer",content:"LEGACY_ANSWER",unit_index:3}]}];
   const events:any[]=[];
+  const unknownUsage = (runId: string) => ({
+    schema_version: 1,
+    run_id: runId,
+    usage: { coverage: { total: "unknown", input: "unknown", output: "unknown", cache: "unknown" } },
+  });
   const seq:Record<string,number>={};
   const add=(type:string,content:string,extra:Record<string,unknown>={})=>{
     const turn=String(extra.turn_id || "root");
@@ -60,11 +80,17 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     if(id==="child"){
       add("model_output",result,{turn_id:id,invocation_id:id,block_id:id});
       add("run_terminal","",{turn_id:id,invocation_id:id,status:"completed",end_reason:"runner_answer",final_content:result,final_block_ids:[id]});
-    }else events.push({type:"final_answer",invocation_id:id,content:result});
+    }else {
+      const preview = {turn_id:id,invocation_id:id,step_id:id,answer_phase:"delta",answer_preview:true};
+      add("final_answer","A2A_",preview);
+      add("final_answer","RESULT",preview);
+      add("run_terminal","",{turn_id:id,invocation_id:id,status:"completed",end_reason:"runner_answer",
+        final_content:result,final_block_ids:[]});
+    }
     events.push({type:"subagent_end",invocation_id:id,content:JSON.stringify({invocation_id:id})});
   }
   add("model_output","FINAL_ONCE",{block_id:"final"});
-  events.push({type:"final_answer",content:"FINAL_ONCE"});
+  add("final_answer","FINAL_ONCE",{step_id:"final",answer_phase:"delta",answer_preview:true});
   add("run_terminal","",{status:"completed",end_reason:"runner_answer",final_content:"FINAL_ONCE",final_block_ids:["final"]});
   const addFault=(status:string)=>{
     messages.push({role:"user",message_id:messages.length+1,message_index:messages.length+1,status:"completed",message:"Fault "+status});
@@ -99,6 +125,10 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
       auth_provider:"local",group_ids:[],permissions:["agent:create"],accessiblePages:["/","/agents","/newchat","/workbench"],
     }}});
     if(path==="/memory/config/load")return respond({MEMORY_SWITCH:"N"});
+    if(path==="/agent/42/published")return respond({...fixture.draft,current_version_no:1});
+    if(path==="/conversation/agent_groups")return respond({code:0,data:{items:[],pinned_items:[],included_items:[],next_cursor:null}});
+    if(path==="/conversation/workbench_pins")return respond({code:0,data:{items:[],total:0}});
+    if(path==="/conversation/generate_title")return respond({code:0,data:"Output contract"});
     if(path==="/conversation/list")return respond({code:0,data:{items:[{conversation_id:101,conversation_title:"Output contract",agent_id:42,create_time:Date.now(),update_time:Date.now()}],metadata:{total:1,today:1,last_7_days:0,older:0}}});
     if(path==="/conversation/101")return respond({code:0,data:[{conversation_id:101,conversation_title:"Output contract",agent_id:42,chat_mode:"execution",create_time:Date.now(),runtime_metadata:{},runtime_metadata_version:0,message:messages.map(message=>message.role==="assistant"?{...message,message:project(message.message,true,message.status)}:message)}]});
     if(path==="/agent/run"){
@@ -108,8 +138,13 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
       const status = failure ? "failed" : "completed";
       const index = messages.length + 1;
       messages.push({role:"user",message_id:index,message_index:index,status:"completed",message:failure ? `Test ${failure.reference}` : "Current task"});
-      messages.push({role:"assistant",message_id:index + 1,message_index:index + 1,status,message:frames.map((event,index)=>({...event,unit_index:index,content:event.runtime_mode?JSON.stringify(event):event.content}))});
-      return route.fulfill({status:200,contentType:"text/event-stream",headers:{conversation_id:"101"},body:project(frames).map((event:unknown)=>`data: ${JSON.stringify(event)}\n\n`).join("")});
+      const turnMetrics = failure ? undefined : unknownUsage("main-run");
+      messages.push({role:"assistant",message_id:index + 1,message_index:index + 1,status,turn_metrics:turnMetrics,message:frames.map((event,index)=>({...event,unit_index:index,content:event.runtime_mode?JSON.stringify(event):event.content}))});
+      const output = project(frames);
+      if (turnMetrics) output.push({
+        type: "turn_metrics", content: { assistant_message_id: index + 1, turn_metrics: turnMetrics },
+      });
+      return route.fulfill({status:200,contentType:"text/event-stream",headers:{conversation_id:"101"},body:output.map((event:unknown)=>`data: ${JSON.stringify(event)}\n\n`).join("")});
     }
     return route.fallback();
   });
@@ -134,8 +169,12 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     await expect(runtime.getByText(/EXPLICIT_REASONING/).first()).toBeVisible();
     await expect(runtime.getByText(/INTERMEDIATE_TWO/).first()).toBeVisible();
     await expect(runtime.getByText("CHILD_ANSWER",{exact:true})).toBeVisible();
-    await expect(runtime.getByText("A2A_RESULT",{exact:true})).toBeVisible();
-    await expect(runtime.locator('[data-token-usage="summary"]')).toContainText("输入 未知 / 输出 未知");
+    const remote=runtime.locator("[data-subagent-run-id]").filter({
+      has: page.getByRole("button",{name:/A2A agent/}),
+    });
+    await expect(remote.getByText("A2A_RESULT",{exact:true})).toBeVisible();
+    await expect(runtime.getByText("A2A_RESULT",{exact:true})).toHaveCount(1);
+    await expect(runtime.getByTestId("turn-metrics")).toContainText(label("chat.tokenUsage.unknown"));
     for(const [name,result] of [["local_tool","LOCAL_RESULT"],["mcp_tool","MCP_RESULT"],["run_skill_script","SKILL_RESULT"]]){
       const button=runtime.getByRole("button",{name:`Used tool: ${name}`,exact:true});
       if(await button.getAttribute("data-state")==="closed")await button.click();
@@ -150,7 +189,8 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     const first=await runtime.getByText(/INTERMEDIATE_ONE/).first().boundingBox();
     const last=await runtime.getByText(/INTERMEDIATE_TWO/).first().boundingBox();
     expect(first!.y).toBeLessThan(last!.y);
-    expect(await runtime.locator('.aui-reasoning-root').filter({hasText:"FINAL_ONCE"}).count()).toBe(0);
+    await expect(runtime.locator('.aui-reasoning-root').filter({hasText:"FINAL_ONCE"}),
+      "The confirmed answer must not remain in the execution process").toHaveCount(0);
     const legacy=messageFor("LEGACY_ANSWER");
     await openGroups(legacy);
     await expect(legacy.locator('.aui-reasoning-root')).toHaveCount(1);
@@ -170,7 +210,7 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     addFault("failed");addFault("stopped");
     messages.push({role:"user",message_id:messages.length+1,message_index:messages.length+1,status:"completed",message:"Simple task"});
     const simple={schema_version:1,runtime_mode:"native_agent",agent_core:"jiuwen",turn_id:"simple"};
-    messages.push({role:"assistant",message_id:messages.length+1,message_index:messages.length+1,status:"completed",message:[
+    messages.push({role:"assistant",message_id:messages.length+1,message_index:messages.length+1,status:"completed",turn_metrics:unknownUsage("simple"),message:[
       {type:"model_output",content:JSON.stringify({...simple,type:"model_output",sequence:1,block_id:"simple",content:"SIMPLE_FINAL"})},
       {type:"step_observation",content:JSON.stringify({...simple,type:"step_observation",sequence:2,block_id:"simple",content:"",step_number:1,duration:.1})},
       {type:"run_terminal",content:JSON.stringify({...simple,type:"run_terminal",sequence:3,status:"completed",end_reason:"runner_answer",final_content:"SIMPLE_FINAL",final_block_ids:["simple"],content:""})},
@@ -204,10 +244,10 @@ journey("JIUWEN-OUTPUT-D4-001", async ({page,contract,expect})=>{
     await expect(page.getByText("LEGACY_ANSWER",{exact:true})).toBeVisible();
     const simpleMessage=messageFor("SIMPLE_FINAL");
     await expect(simpleMessage.locator(".aui-reasoning-root")).toHaveCount(0);
-    await expect(simpleMessage.locator('[data-token-usage="summary"]')).toContainText("输入 未知 / 输出 未知");
+    await expect(simpleMessage.getByTestId("turn-metrics")).toContainText(label("chat.tokenUsage.unknown"));
     await expect(simpleMessage.getByText("SIMPLE_FINAL",{exact:true})).toHaveCount(1);
     const noUsageMessage=messageFor("NO_USAGE_FINAL");
-    await expect(noUsageMessage.locator('[data-token-usage="summary"]')).toHaveCount(0);
+    await expect(noUsageMessage.getByTestId("turn-metrics")).toHaveCount(0);
     await expect(noUsageMessage.locator(".aui-reasoning-root")).toHaveCount(0);
     await expect(page.getByText("CODE_PARENT_FINAL",{exact:true})).toBeVisible();
     const mixedTrigger=page.getByRole("button",{name:"1 subagent call",exact:true});

@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-T01-001
+  change_type: requirement
+  requirement_id: NET-R01
+  title: Resolve trusted sandbox network policy and deny unsupported restricted execution
+  description: NET-T01 configuration increment on PR 4605. Covers the configuration part of AC-NET-01 and the execution selection part of AC-NET-05.
+  affected_features:
+    existing: [KSM-CONFIG, SBE-001, V5-SEC-AUTO-223E157CE3543948]
+    added: [NSC-NETWORK]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBE-ACQUIRE-D3-001, SEC-AUTO-223E157CE3543948]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/agents/test_sandbox_config.py
+      - test/backend/agents/test_sandbox_network_environment.py
+      - test/backend/agents/test_kubernetes_sandbox_config.py
+      - test/backend/app/test_agentos_prepared_evaluation.py::test_runtime_rejects_unsupported_resources_before_model_lookup
+    behaviors:
+      - Normalize deployment modes and reject empty or invalid settings.
+      - Accept legacy Booleans and reject conflicting fields or invalid types.
+      - Inherit deployment limits, enforce SYSTEM mode and refuse incompatible protected execution choices.
+      - Reject restricted execution while its verified data plane is unavailable.
+    reason: Traditional UT exercises configuration and admission. Existing formal Cases retain their environment and configuration contracts.
+  no_case_change_reason: This increment changes configuration and execution admission. It does not introduce a deployed proxy or a new API. T2, T7 and real network proof remain pending.
+  notes: Sandbox owns this change. Existing environment and legacy deployment-policy Cases are regressions without contract changes.

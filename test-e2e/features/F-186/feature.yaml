@@ -4,12 +4,12 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: F-186
-  name: 按 Lane 排队的受管线程任务调度、队列超时、取消、排空/关停、稳定标签指标与可选遥测回调；后端协程回退路径改用受管线程执行
+  name: 按 Lane 排队的受管线程任务调度、队列超时、取消、排空/关停、稳定标签指标与可选遥测回调
   status: active
-  description: 'SDK与基础设施 / 并发管理框架: 按 Lane 排队的受管线程任务调度、队列超时、取消、排空/关停、稳定标签指标与可选遥测回调；后端协程回退路径改用受管线程执行'
+  description: 'SDK与基础设施 / 并发管理框架: 按 Lane 排队的受管线程任务调度、队列超时、取消、排空/关停、稳定标签指标与可选遥测回调'
   business_rules:
   - rule_id: F-186-RULE-01
-    description: 按 Lane 排队的受管线程任务调度、队列超时、取消、排空/关停、稳定标签指标与可选遥测回调；后端协程回退路径改用受管线程执行
+    description: 按 Lane 排队的受管线程任务调度、队列超时、取消、排空/关停、稳定标签指标与可选遥测回调
   required_test_stages:
   - D1
   source:

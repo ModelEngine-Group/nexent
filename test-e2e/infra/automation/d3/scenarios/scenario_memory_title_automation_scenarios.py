@@ -269,7 +269,7 @@ async def _dreaming_isolated() -> None:
             assert_status(disabled, 200)
 
 
-async def _memory_agent_context(identity, mode: str) -> None:
+async def _memory_agent_context(identity, manager, mode: str) -> None:
     if mode == "boundary":
         async with client("config", token=identity.access_token) as api:
             invalid = await api.get("/memory/context", params={"top_k": 0, "threshold": 2})
@@ -288,7 +288,7 @@ async def _memory_agent_context(identity, mode: str) -> None:
     await model_id("embedding", identity)
     marker = f"CTXMEM{uuid4().hex[:10]}"
     lookup = f"CTXLOOKUP{uuid4().hex[:10]}"
-    memory_id_value = await _create_agent_memory(identity, f"{lookup} has unique answer {marker}", require_indexed=True)
+    memory_id_value = await _create_agent_memory(identity, f"{lookup} has unique answer {marker}", require_indexed=True, manager=manager)
     operations = []
     try:
         async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
@@ -313,7 +313,7 @@ async def _memory_agent_context(identity, mode: str) -> None:
                     break
                 if attempt < 9:
                     await asyncio.sleep(1)
-        await _assert_memory_marker(identity, found, operations)
+        await _assert_memory_marker(manager, found, operations)
         async with temporary_conversation(identity, "D3 memory context") as conversation_id:
             async with client("runtime", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
                 async with api.stream(
@@ -325,7 +325,7 @@ async def _memory_agent_context(identity, mode: str) -> None:
             assert_terminal_event(events)
             assert marker.lower() in final_answer_text(events).lower(), 'Final answer did not use retrieved memory'
     finally:
-        await cleanup_owned_memory(identity, memory_id_value)
+        await cleanup_owned_memory(manager, memory_id_value)
 
 
 async def _automation(identity, mode: str) -> None:
@@ -414,7 +414,7 @@ async def execute_d3_memory_title_automation(case, tenant_a_admin, tenant_a_user
         else:
             await _memory_config(tenant_a_user, False)
     elif case_id in {"API-120", "API-121"}:
-        await _memory_records(tenant_a_user, case_id == "API-120")
+        await _memory_records(tenant_a_admin if case_id == "API-120" else tenant_a_user, case_id == "API-120")
     elif case_id in {"API-122", "API-123"}:
         if case_id == "API-122":
             await _long_term_memory_isolated()
@@ -426,7 +426,7 @@ async def execute_d3_memory_title_automation(case, tenant_a_admin, tenant_a_user
         else:
             await _dreaming(tenant_a_user, True)
     elif case_id in {"AGT-051", "AGT-052", "AGT-053"}:
-        await _memory_agent_context(tenant_a_user, {"AGT-051": "core", "AGT-052": "boundary", "AGT-053": "dependency"}[case_id])
+        await _memory_agent_context(tenant_a_user, tenant_a_admin, {"AGT-051": "core", "AGT-052": "boundary", "AGT-053": "dependency"}[case_id])
     elif case_id in {"AGT-054", "AGT-055", "AGT-056"}:
         await _automation(tenant_a_user, {"AGT-054": "core", "AGT-055": "boundary", "AGT-056": "dependency"}[case_id])
     else:

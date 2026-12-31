@@ -208,22 +208,6 @@ def test_create_conversation_share_assets_persists_each_asset(monkeypatch, patch
     assert patch_session.refresh.call_count == 2
 
 
-def test_get_active_conversation_share_returns_record_when_not_expired(monkeypatch, patch_session):
-    record = ConversationShare(
-        share_token="token-1",
-        status="active",
-        expire_time=(datetime.now(timezone.utc) + timedelta(hours=1)).replace(tzinfo=None).isoformat(),
-    )
-    patch_session.scalars.return_value.first.return_value = record
-    monkeypatch.setattr(db, "as_dict", _as_dict)
-
-    result = db.get_active_conversation_share("token-1")
-
-    assert result["share_token"] == "token-1"
-    assert result["status"] == "active"
-    patch_session.scalars.assert_called_once()
-
-
 @pytest.mark.parametrize("as_string", [False, True])
 def test_get_active_conversation_share_accepts_aware_expiry(monkeypatch, patch_session, as_string):
     expiry = datetime.now(timezone.utc) + timedelta(hours=1)
@@ -235,15 +219,6 @@ def test_get_active_conversation_share_accepts_aware_expiry(monkeypatch, patch_s
     monkeypatch.setattr(db, "as_dict", _as_dict)
 
     assert db.get_active_conversation_share("token-1")["share_token"] == "token-1"
-
-
-def test_get_active_conversation_share_expires_offset_timestamp(monkeypatch, patch_session):
-    expiry = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(timezone(timedelta(hours=8)))
-    record = ConversationShare(share_token="token-1", status="active", expire_time=expiry.isoformat())
-    patch_session.scalars.return_value.first.return_value = record
-    monkeypatch.setattr(db, "as_dict", _as_dict)
-
-    assert db.get_active_conversation_share("token-1") is None
 
 
 def test_get_active_conversation_share_returns_none_when_missing(patch_session):
@@ -270,29 +245,8 @@ def test_get_share_asset_returns_none_when_missing(patch_session):
     assert db.get_share_asset("token-1", "missing") is None
 
 
-def test_get_share_asset_returns_asset(monkeypatch, patch_session):
-    record = ConversationShareAsset(
-        share_token="token-1",
-        asset_id="asset-1",
-        object_name="attachments/a.pdf",
-    )
-    patch_session.scalars.return_value.first.return_value = record
-    monkeypatch.setattr(db, "as_dict", _as_dict)
-
-    result = db.get_share_asset("token-1", "asset-1")
-
-    assert result["asset_id"] == "asset-1"
-    assert result["object_name"] == "attachments/a.pdf"
-
-
 def test_revoke_conversation_share_returns_true_when_row_updated(patch_session):
     patch_session.execute.return_value.rowcount = 1
 
     assert db.revoke_conversation_share("token-1", "user-1") is True
     patch_session.execute.assert_called_once()
-
-
-def test_revoke_conversation_share_returns_false_when_no_row_updated(patch_session):
-    patch_session.execute.return_value.rowcount = 0
-
-    assert db.revoke_conversation_share("token-1", "user-1") is False

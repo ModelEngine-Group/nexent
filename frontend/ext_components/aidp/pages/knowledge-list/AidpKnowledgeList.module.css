@@ -134,7 +134,7 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
-  height: 148px;
+  min-height: 148px;
   min-width: 0;
   padding: 16px 24px;
   border-radius: 12px;
@@ -200,6 +200,7 @@
 }
 
 .cardDescription {
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -216,8 +217,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  height: 20px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 20px;
   font-size: var(--aidp-caption-size);
   line-height: var(--aidp-caption-line-height);
   color: var(--aidp-muted);
@@ -242,12 +244,9 @@
   white-space: nowrap;
 }
 
-.cardDate {
-  flex: 0 1 auto;
-}
-
+.cardDate,
 .cardStatistic {
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .tableName {

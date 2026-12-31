@@ -61,12 +61,14 @@ describe('unified tag definition and assignment component contract', () => {
       'frontend/components/tag/TagDefinitionManagementModal.tsx',
     ]);
     const assignments = readComponentSource(repoRoot, [
-      'frontend/components/tag/ResourceTagAssignmentModal.tsx',
+      'frontend/components/tag/ResourceTagPicker.tsx',
+      'frontend/components/tag/TagSelectionPanel.tsx',
+      'frontend/hooks/useResourceTagAssignment.ts',
     ]);
     expect(definitions).toContain('createDefinition');
     expect(definitions).toContain('updateDefinitionStatus');
     expect(definitions).toContain('moveDefinitionToTop');
-    expect(assignments).toContain('selection_mode === ("single_select" as TagSelectionMode)');
+    expect(assignments).toContain('selection_mode === "single_select"');
     expect(assignments).toContain('selection_mode === "no_value"');
     expect(assignments).toContain('assignmentCapacity');
     expect(assignments).toContain('replaceAssignments');

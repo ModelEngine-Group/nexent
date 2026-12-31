@@ -3,12 +3,13 @@
 import { expect, it, vi } from "vitest";
 import { ReadableStream } from "node:stream/web";
 import i18next from "i18next";
+import type { ApiConversationDetail } from "@/types/conversation";
 import type { ChatModelRunOptions } from "@assistant-ui/react";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { RemoteConversationHistoryAdapter } from "@/app/newchat/adapter/conversation-thread-list-adapter";
 import zh from "../../public/locales/zh/common.json";
 
-const api = vi.hoisted(() => ({ runAgent: vi.fn(), stop: vi.fn() }));
+const api = vi.hoisted(() => ({ runAgent: vi.fn(), stop: vi.fn(), getById: vi.fn() }));
 vi.mock("@/services/conversationService", () => ({
   CONVERSATION_PAGE_SIZE: 20,
   conversationService: api,
@@ -64,6 +65,41 @@ async function collectResults(
 async function run(events: object[], runOptions = options()) {
   return (await collectResults(events, runOptions)).at(-1)!;
 }
+
+it("keeps each accepted compression result after later attempts", async () => {
+  const summaryEvent = (data: object) => ({
+    type: "history_summary",
+    content: JSON.stringify(data),
+  });
+  const accepted = [
+    {
+      status: "accepted",
+      summary: "First summary",
+      history_tokens_before: 16000,
+      history_tokens_after: 4000,
+    },
+    {
+      status: "accepted",
+      summary: "Second summary",
+      history_tokens_before: 12000,
+      history_tokens_after: 2400,
+    },
+  ];
+
+  const result = await run([
+    summaryEvent({ status: "compacting" }),
+    summaryEvent(accepted[0]),
+    summaryEvent({ status: "compacting" }),
+    summaryEvent({ status: "idle" }),
+    summaryEvent(accepted[1]),
+    { type: "history_summary", content: "null" },
+    { status: "completed" },
+  ]);
+
+  expect(result.content?.filter((part) => part.type === "data")).toEqual(
+    accepted.map((data) => ({ type: "data", name: "history-summary", data }))
+  );
+});
 
 const failedToolEvents = [
   {
@@ -146,6 +182,49 @@ it("acknowledges only admitted sends, never resume or HTTP rejection", async () 
     }
   }
   expect(accepted).not.toHaveBeenCalled();
+});
+
+it("stops a connecting Workbench run by its exact server ID before sending a follow-up", async () => {
+  const controller = new AbortController();
+  const accepted = vi.fn();
+  const custom = { workbenchConfig: { mode: "generic_chat" }, onMessageAccepted: accepted };
+  let finishAdmission!: () => void;
+  let finishStop!: () => void;
+  const requestCount = api.runAgent.mock.calls.length;
+  api.stop.mockClear().mockImplementationOnce(() => new Promise<void>((resolve) => {
+    finishStop = resolve;
+  }));
+  api.runAgent.mockImplementationOnce((_params, _signal, onConversation, _onVersion, onRun) =>
+    new Promise((resolve) => {
+      finishAdmission = () => {
+        onConversation("93");
+        onRun("a".repeat(32));
+        resolve(new ReadableStream().getReader());
+      };
+    })
+  ).mockResolvedValueOnce({ type: "json", data: {} });
+
+  const first = (remoteChatModelAdapter.run({
+    ...options("93", custom),
+    abortSignal: controller.signal,
+  }) as AsyncGenerator).next();
+  await vi.waitFor(() => expect(finishAdmission).toBeDefined());
+  controller.abort();
+  expect(api.runAgent.mock.lastCall?.[1].aborted).toBe(false);
+  expect(api.stop).not.toHaveBeenCalled();
+  const followUp = (remoteChatModelAdapter.run(options("93", custom)) as AsyncGenerator).next();
+
+  finishAdmission();
+  await vi.waitFor(() => expect(api.stop).toHaveBeenCalledExactlyOnceWith("a".repeat(32), undefined, expect.any(AbortSignal)));
+  expect(api.runAgent.mock.calls).toHaveLength(requestCount + 1);
+  expect(api.getById).not.toHaveBeenCalled();
+  api.getById.mockResolvedValueOnce({});
+  finishStop();
+  await first;
+  await followUp;
+  expect(api.getById).toHaveBeenCalledExactlyOnceWith("93", expect.objectContaining({ turnLimit: 1 }));
+  expect(accepted).toHaveBeenCalledExactlyOnceWith("execute");
+  expect(api.runAgent.mock.calls).toHaveLength(requestCount + 2);
 });
 
 it.each(["failed", "stopped"])(
@@ -455,4 +534,59 @@ it("keeps concurrent conversation timing counters independent", async () => {
   const [first, second] = await Promise.all([a, b]);
   expect(first.metadata.timing.totalStreamTime).toBe(5000);
   expect(second.metadata.timing.totalStreamTime).toBe(7000);
+});
+
+it("keeps sandbox receipts on the same call across live, resumed and stored conversations", async () => {
+  const tool = {
+    type: "tool",
+    tool_name: "run_sandbox_command",
+    content: "{}",
+    invocation_id: "root",
+  };
+  const receipt = {
+    phase: "unconfirmed",
+    status: "unknown",
+    instance: "abcdef123456",
+    level: "kubernetes",
+    scope: "system",
+    mutation: "unknown",
+    elapsed_ms: 8,
+    exit_code: null,
+  };
+  const events = [
+    { ...tool, tool_call_id: "a" },
+    { ...tool, tool_call_id: "b" },
+    {
+      type: "sandbox_execution",
+      tool_call_id: "a",
+      invocation_id: "root",
+      content: JSON.stringify(receipt),
+    },
+    {
+      type: "execution_logs",
+      tool_call_id: "b",
+      content: JSON.stringify(receipt),
+    },
+  ];
+  const adapter = new RemoteConversationHistoryAdapter(
+    () => "12",
+    async () => ({ remoteId: "12" }),
+    async () =>
+      ({
+        conversation_id: 12,
+        message: [{ role: "assistant", message_id: 2, message: events }],
+      }) as unknown as ApiConversationDetail
+  );
+  const history = (await adapter.load()).messages.at(-1)?.message;
+  const stream = [...events, { status: "completed" }];
+  for (const result of [
+    history,
+    await run(stream),
+    await run(stream, options("12", { resume: true })),
+  ]) {
+    const calls = result?.content?.filter((part) => part.type === "tool-call");
+    expect(calls).toHaveLength(2);
+    expect(calls?.[0]).toMatchObject({ sandboxExecution: receipt });
+    expect(calls?.[1]).not.toHaveProperty("sandboxExecution");
+  }
 });

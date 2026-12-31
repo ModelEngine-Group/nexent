@@ -18,14 +18,14 @@ case:
     profile: mock
     identities: [owner, other-user]
     agents: 12
-    conversations: 101 under one Agent, one each under 11 other Agents, one Workbench conversation and one deleted Agent-chat conversation
+    conversations: 101 under one Agent (including one legacy JSON null configuration), one each under 11 other Agents, one Workbench conversation and one deleted Agent-chat conversation
   steps:
   - order: 1
     action: Request the first ten Agent groups while one older group and its pinned conversation fall outside the ordinary group page; follow the next group cursor and request the excluded group through the independent active-group include parameter.
     expected: The pinned group is included separately without consuming ordinary page quota, the cursor reaches all remaining groups without duplicates, and the included group does not advance the regular cursor.
   - order: 2
     action: Request the 101-conversation Agent group in pages of ten and follow every conversation cursor; independently query the same Agent's complete ID set and a title search.
-    expected: All 101 owned active Agent-chat IDs appear exactly once in stable activity order; the older pin appears in the pin snapshot outside the ordinary page; search matches before paging; no message body or Workbench/deleted/foreign record is returned.
+    expected: All 101 owned active Agent-chat IDs, including the legacy JSON null record, appear exactly once in stable activity order; the older pin appears in the pin snapshot outside the ordinary page; the legacy record is also reachable by title search before paging; no message body or Workbench/deleted/foreign record is returned.
   - order: 3
     action: Read groups and conversation IDs as another authenticated user and submit invalid group, cursor and limit values.
     expected: Another owner sees no history; malformed scope/cursor values return 400, out-of-range limits return 422, and no query escapes the authenticated owner.

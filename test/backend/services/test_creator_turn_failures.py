@@ -5,8 +5,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from contracts.agent import NL2AgentRunRequest, SystemAgentRef
-from management.services.conversation import creation_history, creator_execution, creator_targets
+from contracts.agent.requests import NL2AgentRunRequest, SystemAgentRef
+from management.services.conversation import creation_history
+from management.services.conversation.creator import execution as creator_execution
+from management.services.conversation.creator import targets as creator_targets
 
 
 @pytest.fixture

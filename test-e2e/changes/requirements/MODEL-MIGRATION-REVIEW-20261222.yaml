@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-MIGRATION-REVIEW-20261222
+  change_type: requirement
+  requirement_id: MODEL-MIGRATION-REVIEW-20261222
+  title: Automatically review complete legacy LLM migrations
+  description: Confirm unique complete matches and verify custom gateways through Runtime while preserving manual review on uncertainty.
+  affected_features:
+    existing: [BE-MODEL-OUTLET-PERSISTENCE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [MODEL-OUTLET-PERSISTENCE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Unique complete matches can pass, ambiguous and incomplete snapshots stay pending.
+    - Custom gateways require a successful current probe and retain pending review on failure.
+    - Preserve credentials, saved configuration, review history and dry runs.
+    reason: Focused decision and orchestration tests complement the real PostgreSQL transaction checks.
+    test_selectors:
+    - test/backend/services/test_model_migration_review.py
+    - test/backend/services/test_model_outlet_migration_service.py
+    - test/backend/services/test_model_outlet_projection.py
+    - test/backend/database/test_model_outlet_migration_db.py
+    - test/backend/app/test_config_app.py::TestConfigAppRouterConfiguration::test_config_app_registers_api_key_routes
+  notes: See model-access-native-agent/changes/management-model-migration-review. The persistence case owns its scratch database and requires no external model calls or shared preparation families.

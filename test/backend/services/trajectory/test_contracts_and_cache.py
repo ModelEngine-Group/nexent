@@ -4,14 +4,15 @@
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from contracts.trajectory import CleanupRequest, RecordsQuery
-from infrastructure.trace.trajectory_io import (
-    TrajectoryConflict,
-    TrajectoryCorrupt,
-)
+from contracts.system.trajectory import CleanupRequest, RecordsQuery
 from ops.services.trajectory.archive import Archive, storage_error
 from ops.services.trajectory.cache import ByteCache
 from pydantic import ValidationError
+
+from nexent.monitor.trajectory.io import (
+    TrajectoryConflict,
+    TrajectoryCorrupt,
+)
 
 
 @pytest.mark.parametrize(
@@ -25,12 +26,24 @@ from pydantic import ValidationError
         {"started_from": "2026-11-02T00:00:00Z", "started_to": "2026-11-01T00:00:00Z"},
         {"sort_by": "secret"},
         {"unknown": "value"},
+        {"view": "conversation", "status": ["invalid", "success"]},
+        {"status": ["expired", "success"]},
+        {"status": ["success", "not_captured"]},
+        {"model": ["x" * 201, "valid"]},
         {"id_query": "x" * 201},
     ],
 )
 def test_invalid_collection_parameters(params):
     with pytest.raises(ValidationError):
         RecordsQuery(**params)
+
+
+def test_multiselect_values_are_validated_individually_and_deduplicated():
+    filters = RecordsQuery(
+        view="conversation", status=["error", "expired", "error"], model=["x,y", "model + /", "x,y"]
+    ).filters
+    assert filters["status"] == ["error", "expired"]
+    assert filters["model"] == ["x,y", "model + /"]
 
 
 def test_utc_normalization_and_semantically_equal_time_boundaries():
@@ -50,13 +63,13 @@ def test_unarchived_filter_is_accepted_without_accepting_unknown_states(view):
         RecordsQuery(view=view, status="unarchive")
 
 
-@pytest.mark.parametrize("value", [0, -1, True, 7.0, "7", 31])
+@pytest.mark.parametrize("value", [0, -1, True, 7.0, "7", 366])
 def test_cleanup_requires_strict_integer_days(value):
     with pytest.raises(ValidationError):
         CleanupRequest(before_days=value)
 
 
-@pytest.mark.parametrize("value", [1, 30])
+@pytest.mark.parametrize("value", [1, 30, 31, 365])
 def test_cleanup_days_boundaries(value):
     assert CleanupRequest(before_days=value).before_days == value
 
@@ -100,7 +113,7 @@ def test_safe_storage_error_mapping(error, code, status):
     assert "/private/path" not in str(result)
 
 
-def test_read_tightens_expiry_and_never_revives_after_extension():
+def test_read_does_not_rewrite_archive_when_retention_setting_changes():
     store, directory = MagicMock(), MagicMock()
     store._session.return_value.__enter__ = Mock(return_value=directory)
     store._session.return_value.__exit__ = Mock(return_value=False)
@@ -115,14 +128,12 @@ def test_read_tightens_expiry_and_never_revives_after_extension():
         ]
     }
     directory.read_json.return_value = meta
-    store.retention_days = 7
     archive = Archive(store)
-    archive.manifest(row)
-    assert meta["runs"][0]["expires_at"] == "2026-11-08T00:00:00Z"
-    store._save_manifest.assert_called_once()
-    store.retention_days = 30
-    archive.manifest(row)
-    store._save_manifest.assert_called_once()
+    for days in (7, 30):
+        store.retention_days = days
+        manifest = archive.manifest(row)
+        assert manifest["runs"][0]["expires_at"] == "2026-12-01T00:00:00Z"
+    store._save_manifest.assert_not_called()
 
 
 def test_fractional_second_range_compares_instants():
@@ -139,9 +150,11 @@ def test_read_configuration_is_independent_and_shared_per_process(
     tmp_path, monkeypatch
 ):
     from contracts.constants import environment
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
-    from ops.services.trajectory import runtime
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
+    from ops.services.trajectory import dependencies as runtime
     from ops.services.trajectory.primitives import QueryError
+
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
 
     monkeypatch.setattr(runtime, "_service", None)
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
@@ -175,7 +188,7 @@ def test_read_configuration_is_independent_and_shared_per_process(
 )
 def test_missing_body_preserves_capture_availability(availability):
     from ops.services.trajectory.primitives import ReferenceStore
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     service = TrajectoryService(Mock(), Mock(), ReferenceStore())
     body = service._body(

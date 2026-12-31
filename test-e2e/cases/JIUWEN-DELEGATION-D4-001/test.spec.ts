@@ -13,7 +13,7 @@ journey("JIUWEN-DELEGATION-D4-001", async ({ page, contract, expect }) => {
     process.env.NEXENT_DELEGATION_CONFIG ? "NEXENT_DELEGATION_CONFIG" : "NEXENT_REAL_UI_CONFIG",
   );
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
-  const container = process.env.NEXENT_CORE_CAMPAIGN ? "nexent-config" : config.container || "nexent-config";
+  const container = process.env.NEXENT_CORE_CAMPAIGN ? "nexent-management" : config.container || "nexent-management";
   const core = process.env.NEXENT_DELEGATION_CORE;
   if (core !== "jiuwen" && core !== "smolagents") {
     throw new Error("Set NEXENT_DELEGATION_CORE to the isolated deployment's Core; repeat for the other Core");

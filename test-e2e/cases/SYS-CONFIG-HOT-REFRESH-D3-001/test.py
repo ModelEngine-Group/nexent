@@ -16,7 +16,7 @@ from pathlib import Path
 import psycopg2
 import pytest
 import redis
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG, ConfigurationValidationError
+from contracts.system.settings_catalog import DEFAULT_CATALOG, ConfigurationValidationError
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
 from infrastructure.system_configuration.runtime import CONFIGURATION_CHANNEL
 from psycopg2.extensions import parse_dsn
@@ -24,30 +24,34 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
-DATABASE_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL"]
-REDIS_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_REDIS_URL"]
-MIGRATIONS = tuple(
-    sorted(
-        (Path(__file__).resolve().parents[3] / "deploy/sql/migrations").glob(
-            "*system_configuration*.sql"
-        )
-    )
-)
+from shared.postgres import postgres_url, run_migrations_for_engine
 
+DATABASE_URL = ""
+REDIS_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_REDIS_URL"]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
 def _engine():
     return create_engine(DATABASE_URL, hide_parameters=True, pool_pre_ping=True)
 
 
-def _apply_migration(extra_sql=""):
+def _apply_migration():
+    engine = _engine()
+    try:
+        return run_migrations_for_engine(engine, replay=True)
+    finally:
+        engine.dispose()
+
+
+
+def _execute_sql(sql):
     connection = psycopg2.connect(DATABASE_URL)
     try:
         connection.autocommit = True
         with connection.cursor() as cursor:
-            cursor.execute(
-                "\n".join(path.read_text(encoding="utf-8") for path in MIGRATIONS)
-                + extra_sql
-            )
+            cursor.execute(sql)
+    except Exception:
+        connection.rollback()
+        raise
     finally:
         connection.close()
 
@@ -106,6 +110,8 @@ def _start_worker(service):
     if environment.get("PYTHONPATH"):
         python_path.append(environment["PYTHONPATH"])
     environment["PYTHONPATH"] = os.pathsep.join(python_path)
+    environment["REDIS_URL"] = REDIS_URL
+    environment["RUNTIME_STATE_REDIS_URL"] = REDIS_URL
     # The log stays open until the owned worker is reaped in the fixture cleanup.
     stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")  # noqa: SIM115
     process = subprocess.Popen(
@@ -187,7 +193,10 @@ def _wait_for_consumer_value(workers, key, expected):
 
 
 @pytest.fixture(autouse=True)
-def clean_values():
+def clean_values(monkeypatch, migrated_postgres):
+    global DATABASE_URL
+    DATABASE_URL = postgres_url(database=migrated_postgres.database).replace("+psycopg2", "")
+    monkeypatch.setenv("NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL", DATABASE_URL)
     engine = _engine()
     _apply_migration()
     _restore_defaults(engine)
@@ -225,7 +234,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
                 "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
             )
         ).one()
-    assert (count, tenant_limit) == (18, 100)
+    assert (count, tenant_limit) == (38, 100)
     with engine.connect() as connection:
         assert connection.execute(
             text(
@@ -236,17 +245,35 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
 
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM nexent.sys_configuration_t"))
-    with pytest.raises(psycopg2.Error):
-        _apply_migration(
-            "\nINSERT INTO nexent.sys_configuration_t (configuration_key) VALUES (NULL);\n"
-        )
+    _execute_sql("""
+        CREATE FUNCTION nexent.reject_configuration_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.configuration_key = 'A2A_AGENT_INVOCATION_TIMEOUT_SECONDS' THEN
+                RAISE EXCEPTION 'Injected configuration batch failure';
+            END IF;
+            RETURN NEW;
+        END; $$;
+        CREATE TRIGGER reject_configuration_batch BEFORE INSERT ON nexent.sys_configuration_t
+        FOR EACH ROW EXECUTE FUNCTION nexent.reject_configuration_batch();
+    """)
+    with pytest.raises(subprocess.CalledProcessError):
+        _apply_migration()
     with engine.connect() as connection:
-        assert (
-            connection.execute(
-                text("SELECT count(*) FROM nexent.sys_configuration_t")
-            ).scalar_one()
-            == 0
-        )
+        committed = set(connection.execute(text(
+            "SELECT configuration_key FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
+        )).scalars())
+    batch_keys = {
+        'AGENT_AUTOMATION_POLL_INTERVAL_SECONDS', 'AGENT_AUTOMATION_MAX_CONCURRENT_RUNS',
+        'AGENT_AUTOMATION_LEASE_SECONDS', 'AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS',
+        'DREAMING_SCHEDULER_POLL_SECONDS', 'DREAMING_SCHEDULER_LEASE_SECONDS',
+        'DREAMING_SCHEDULER_MAX_CONCURRENCY', 'AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS',
+        'AGENT_AUTOMATION_MIN_INTERVAL_SECONDS', 'NORTHBOUND_IDEMPOTENCY_TTL_SECONDS',
+        'MMR_LAMBDA', 'MMR_CANDIDATE_TOP_K', 'MMR_FINAL_TOP_K', 'MMR_DUPLICATE_THRESHOLD',
+        'MEMORY_TOKEN_BUDGET', 'RECENCY_HALF_LIFE_DAYS', 'HIDE_HOME_PAGE',
+        'TAG_DOCUMENT_PROJECTION_ENABLED', 'A2A_AGENT_INVOCATION_TIMEOUT_SECONDS',
+    }
+    assert committed == set(DEFAULT_CATALOG.defaults) - batch_keys
+    _execute_sql("DROP TRIGGER reject_configuration_batch ON nexent.sys_configuration_t")
     _apply_migration()
 
     with engine.begin() as connection:
@@ -288,7 +315,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
             )
         ).scalar_one()
 
-    assert (count, distinct_count) == (19, 19)
+    assert (count, distinct_count) == (38, 38)
     assert tenant_limit == 5
     assert skill_limit == 10
     assert actor == "ops-user"
@@ -467,10 +494,35 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
     with _running_consumers() as workers:
         initial_run = _worker_request(workers["runtime"], "business")["values"]
         assert initial_run == {
-            "mcp_request_timeout_seconds": 10,
-            "mcp_tool_timeout_seconds": 60,
             "parallel_timeout_seconds": 120,
+            "automation_default_timeout_seconds": 1800,
+            "automation_min_interval_seconds": 5,
+            "northbound_ttl_seconds": 600,
+            "mmr_lambda": 0.7,
+            "mmr_candidate_top_k": 10,
+            "mmr_final_top_k": 5,
+            "mmr_duplicate_threshold": 0.92,
+            "memory_token_budget": 2000,
+            "mmr_selected_ids": ["1", "2", "3", "4", "5"],
         }
+        initial_config = _worker_request(workers["config"], "business")["values"]
+        assert initial_config["mcp_request_timeout_seconds"] == 10
+        assert initial_config["mcp_tool_timeout_seconds"] == 60
+        assert initial_config["automation_default_timeout_seconds"] == 1800
+        assert initial_config["automation_min_interval_seconds"] == 5
+        assert initial_config["recency_half_life_days"] == 14
+        assert initial_config["hide_home_page"] is True
+        assert initial_config["tag_document_projection_enabled"] is True
+        assert initial_config["tag_projection_retry_attempted"] == 1
+        assert 119.5 <= initial_config["dreaming_lease_deadline_seconds"] <= 120.5
+        assert initial_config["dreaming_lane_workers"] >= initial_config["dreaming_max_concurrency"]
+        assert (
+            initial_config["dreaming_model_io_capacity"]
+            >= 3 * initial_config["dreaming_max_concurrency"]
+        )
+        assert initial_config["mmr_candidate_top_k"] == 10
+        assert initial_config["mmr_selected_ids"] == ["1", "2", "3", "4", "5"]
+        assert initial_config["a2a_timeout_seconds"] == 900
 
         _save_values(
             engine,
@@ -481,29 +533,92 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
                 "MCP_REQUEST_TIMEOUT_SECONDS": 17,
                 "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS": 23,
                 "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 0.25,
+                "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": 11,
+                "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS": 1,
+                "AGENT_AUTOMATION_LEASE_SECONDS": 45,
+                "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": 10,
+                "DREAMING_SCHEDULER_POLL_SECONDS": 7.0,
+                "DREAMING_SCHEDULER_LEASE_SECONDS": 90.0,
+                "DREAMING_SCHEDULER_MAX_CONCURRENCY": 3,
+                "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 123,
+                "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 9,
+                "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 120,
+                "MMR_LAMBDA": 0.2,
+                "MMR_CANDIDATE_TOP_K": 12,
+                "MMR_FINAL_TOP_K": 6,
+                "MMR_DUPLICATE_THRESHOLD": 0.8,
+                "MEMORY_TOKEN_BUDGET": 4096,
+                "RECENCY_HALF_LIFE_DAYS": 21,
+                "HIDE_HOME_PAGE": False,
+                "TAG_DOCUMENT_PROJECTION_ENABLED": False,
+                **{"A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS": 1234},
             },
         )
-        _wait_for_consumer_value(workers, "MCP_REQUEST_TIMEOUT_SECONDS", 17)
+        _wait_for_consumer_value(workers, "MMR_LAMBDA", 0.2)
 
         config = _worker_request(workers["config"], "business")["values"]
-        assert config == {
-            "tenant_limit": 1,
-            "limit_mb": 1,
-            "limit_bytes": 1024 * 1024,
-            "existing_count": 1,
-        }
+        assert config["tenant_limit"] == 1
+        assert config["limit_mb"] == 1
+        assert config["limit_bytes"] == 1024 * 1024
+        assert config["existing_count"] == 1
+        assert config["mcp_request_timeout_seconds"] == 17
+        assert config["mcp_tool_timeout_seconds"] == 23
+        assert config["automation_poll_interval_seconds"] == 11
+        assert config["automation_max_concurrency"] == 1
+        assert config["automation_lease_seconds"] == 45
+        assert config["automation_shutdown_grace_seconds"] == 10
+        assert config["dreaming_poll_interval_seconds"] == 7.0
+        assert config["dreaming_lease_seconds"] == 90.0
+        assert config["dreaming_max_concurrency"] == 3
+        assert 89.5 <= config["dreaming_lease_deadline_seconds"] <= 90.5
+        assert config["dreaming_lane_workers"] >= config["dreaming_max_concurrency"]
+        assert (
+            config["dreaming_model_io_capacity"]
+            >= 3 * config["dreaming_max_concurrency"]
+        )
+        assert config["automation_default_timeout_seconds"] == 123
+        assert config["automation_min_interval_seconds"] == 9
+        assert config["recency_half_life_days"] == 21
+        assert config["hide_home_page"] is False
+        assert config["tag_document_projection_enabled"] is False
+        assert config["tag_projection_retry_attempted"] == 0
+        assert config["mmr_lambda"] == 0.2
+        assert config["mmr_candidate_top_k"] == 12
+        assert config["mmr_final_top_k"] == 6
+        assert config["mmr_duplicate_threshold"] == 0.8
+        assert config["memory_token_budget"] == 4096
+        assert config["mmr_selected_ids"] == ["1", "11", "12", "2", "3", "4"]
+        assert config["a2a_timeout_seconds"] == 1234
+
         northbound = _worker_request(workers["northbound"], "business")["values"]
-        assert northbound == {"conversation_limit": 1, "existing_count": 1}
+        assert northbound["conversation_limit"] == 1
+        assert northbound["existing_count"] == 1
+        assert 119 <= northbound["idempotency_ttl_seconds"] <= 120
+
         refreshed_run = _worker_request(workers["runtime"], "business")["values"]
         assert refreshed_run == {
-            "mcp_request_timeout_seconds": 17,
-            "mcp_tool_timeout_seconds": 23,
             "parallel_timeout_seconds": 0.25,
+            "automation_default_timeout_seconds": 123,
+            "automation_min_interval_seconds": 9,
+            "northbound_ttl_seconds": 120,
+            "mmr_lambda": 0.2,
+            "mmr_candidate_top_k": 12,
+            "mmr_final_top_k": 6,
+            "mmr_duplicate_threshold": 0.8,
+            "memory_token_budget": 4096,
+            "mmr_selected_ids": ["1", "11", "12", "2", "3", "4"],
         }
         assert initial_run == {
-            "mcp_request_timeout_seconds": 10,
-            "mcp_tool_timeout_seconds": 60,
             "parallel_timeout_seconds": 120,
+            "automation_default_timeout_seconds": 1800,
+            "automation_min_interval_seconds": 5,
+            "northbound_ttl_seconds": 600,
+            "mmr_lambda": 0.7,
+            "mmr_candidate_top_k": 10,
+            "mmr_final_top_k": 5,
+            "mmr_duplicate_threshold": 0.92,
+            "memory_token_budget": 2000,
+            "mmr_selected_ids": ["1", "2", "3", "4", "5"],
         }
 
 
@@ -511,7 +626,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
 @pytest.mark.stage("D3")
 @pytest.mark.asyncio
 async def test_database_lock_timeout_preserves_snapshot_and_recovers(monkeypatch):
-    from infrastructure.system_configuration import database as database_module
     from infrastructure.system_configuration.database import ConfigurationDatabase
     from infrastructure.system_configuration.runtime import SystemConfigurationRuntime
 
@@ -523,7 +637,8 @@ async def test_database_lock_timeout_preserves_snapshot_and_recovers(monkeypatch
         "POSTGRES_DB": parameters["dbname"],
         "NEXENT_POSTGRES_PASSWORD": parameters.get("password"),
     }.items():
-        monkeypatch.setattr(database_module, name, value)
+        if value is not None:
+            monkeypatch.setenv(name, str(value))
 
     database = ConfigurationDatabase()
     repository = SystemConfigurationRepository()

@@ -1,12 +1,70 @@
-/*
- * The table body is only as tall as the rows it currently holds, so a search
- * that filters rows out also shrinks it and drags the height of the dialog
- * around it along. `scroll.y` already asks for a 500px body, so pinning the
- * body to that height keeps the dialog the same size for a full page, a single
- * match and no match at all. Only the dialog asks for it; the panel keeps its
- * natural height on the resource management page, where it is embedded without
- * the flag.
- */
-.stableTableHeight :global(.ant-table-body) {
-  min-height: 500px;
+.dimensionForm {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "mode name actions" "hint hint hint";
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.dimensionForm > input {
+  grid-area: name;
+  height: 32px !important;
+  border-radius: 6px;
+}
+
+.modePicker {
+  grid-area: mode;
+  display: inline-flex;
+  white-space: nowrap;
+}
+
+.modePicker :global(.ant-radio-button-wrapper) {
+  height: 32px;
+  line-height: 30px;
+  padding-inline: 12px;
+}
+
+.modePicker
+  :global(
+    .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled)
+  ) {
+  background: color-mix(
+    in srgb,
+    var(--color-primary) 12%,
+    var(--color-background)
+  );
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.modeHint {
+  grid-area: hint;
+}
+
+.dimensionActions {
+  grid-area: actions;
+  display: flex;
+  justify-self: end;
+  gap: 8px;
+}
+
+.dimensionActions > button {
+  height: 32px;
+  min-width: 68px;
+  border-radius: 6px;
+}
+
+@container (max-width: 640px) {
+  .dimensionForm {
+    grid-template-areas: "mode name name" "hint hint actions";
+    column-gap: 8px;
+  }
+}
+
+@container (max-width: 420px) {
+  .dimensionForm {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "mode" "name" "hint" "actions";
+  }
 }

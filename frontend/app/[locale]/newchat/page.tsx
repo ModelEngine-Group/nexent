@@ -20,9 +20,12 @@ import {
   type AssistantRuntime,
 } from "@assistant-ui/react";
 import { Chat } from "./assistant-ui/chat";
+import { useDeployment } from "@/components/providers/deploymentProvider";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import type { ChatMode } from "./assistant-ui/composer";
 import { readSessionRecentAgentIds } from "./assistant-ui/recent-agent-ids";
 import { ThreadListSidebar } from "./assistant-ui/threadlist-sidebar";
+import { HistoryThreadSelectionContext } from "./assistant-ui/history-thread-trigger";
 import toolbarStyles from "@/components/common/ConversationToolbar.module.css";
 import {
   cacheHistoricalChatMode,
@@ -73,7 +76,10 @@ import {
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { conversationService } from "@/services/conversationService";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createConversationDetailLoader } from "@/lib/conversationDetails";
+import {
+  ConversationHistoryPagingContext,
+  createConversationDetailLoader,
+} from "@/lib/conversationDetails";
 import type { ConversationDetailLoader } from "@/types/conversation";
 import { getWorkbenchPinStorageKey } from "./assistant-ui/thread-pins";
 import {
@@ -81,7 +87,13 @@ import {
   workbenchPinsQueryKey,
 } from "@/lib/workbenchPins";
 import { useTranslation } from "react-i18next";
+import { replaceConversationRoute } from "@/hooks/chat/conversationRoute";
 import { useConversationResume } from "@/hooks/chat/useConversationResume";
+import {
+  FirstConversationRecovery,
+  hasPendingFirstConversation,
+  useFirstConversationSubmission,
+} from "@/hooks/chat/useFirstConversationSubmission";
 import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
 import { useConversationRouteGuard } from "@/features/workbench/hooks/useConversationRouteGuard";
 import type {
@@ -206,6 +218,7 @@ const PersistentChatHome: FC = () => {
     (threadId: string | undefined) => {
       conversationDetails.activate(threadId);
       setRequestedThreadId(threadId);
+      replaceConversationRoute(threadId);
     },
     [conversationDetails]
   );
@@ -224,11 +237,14 @@ const PersistentChatHome: FC = () => {
     initialThreadId: lastChatView?.conversationId,
   });
 
-  const blankRestoreId = lastChatView && !lastChatView.conversationId
-    ? Number(lastChatView.agentId)
-    : null;
+  const blankRestoreId =
+    lastChatView && !lastChatView.conversationId
+      ? Number(lastChatView.agentId)
+      : null;
   const startupAgentId = deepLinkedAgentId ?? blankRestoreId;
-  const startupAgent = useQuery(publishedAgentForChatOptions(identity, startupAgentId));
+  const startupAgent = useQuery(
+    publishedAgentForChatOptions(identity, startupAgentId)
+  );
 
   const handleAgentSelected = useCallback(
     async (agent: Agent) => {
@@ -247,16 +263,40 @@ const PersistentChatHome: FC = () => {
   );
 
   useEffect(() => {
-    if (deepLinkedAgentId == null || consumedDeepLinkRef.current || startupAgent.isLoading) return;
+    if (
+      deepLinkedAgentId == null ||
+      consumedDeepLinkRef.current ||
+      startupAgent.isLoading
+    )
+      return;
     consumedDeepLinkRef.current = true;
+    if (hasPendingFirstConversation(identity, "chat")) return;
     if (startupAgent.data) void handleAgentSelected(startupAgent.data);
-  }, [deepLinkedAgentId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
+  }, [
+    deepLinkedAgentId,
+    handleAgentSelected,
+    identity,
+    startupAgent.data,
+    startupAgent.isLoading,
+  ]);
 
   useEffect(() => {
-    if (blankRestoreId == null || didRestoreLastAgentRef.current || startupAgent.isLoading) return;
+    if (
+      blankRestoreId == null ||
+      didRestoreLastAgentRef.current ||
+      startupAgent.isLoading
+    )
+      return;
     didRestoreLastAgentRef.current = true;
+    if (hasPendingFirstConversation(identity, "chat")) return;
     if (startupAgent.data) void handleAgentSelected(startupAgent.data);
-  }, [blankRestoreId, handleAgentSelected, startupAgent.data, startupAgent.isLoading]);
+  }, [
+    blankRestoreId,
+    handleAgentSelected,
+    identity,
+    startupAgent.data,
+    startupAgent.isLoading,
+  ]);
 
   const handleBack = useCallback(() => {
     setSelectedAgent(null);
@@ -270,19 +310,25 @@ const PersistentChatHome: FC = () => {
         <ConversationModelControlsProvider
           key={JSON.stringify([user?.tenantId, user?.id])}
         >
-          <HomeContent
-            conversationDetails={conversationDetails}
-            automationEntry={automationEntry}
-            runtime={runtime}
-            selectedAgent={selectedAgent}
-            restoreViewTarget={restoreViewTarget}
-            setSelectedAgent={setSelectedAgent}
-            isLoadingStartupAgent={restoreViewTarget === undefined || startupAgent.isLoading}
-            identity={identity}
-            onAgentSelected={handleAgentSelected}
-            onBack={handleBack}
-            isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
-          />
+          <ConversationHistoryPagingContext.Provider
+            value={conversationDetails.load}
+          >
+            <HomeContent
+              conversationDetails={conversationDetails}
+              automationEntry={automationEntry}
+              runtime={runtime}
+              selectedAgent={selectedAgent}
+              restoreViewTarget={restoreViewTarget}
+              setSelectedAgent={setSelectedAgent}
+              isLoadingStartupAgent={
+                restoreViewTarget === undefined || startupAgent.isLoading
+              }
+              identity={identity}
+              onAgentSelected={handleAgentSelected}
+              onBack={handleBack}
+              isDictationConfigured={isDictationConfigured(modelConfig?.stt)}
+            />
+          </ConversationHistoryPagingContext.Provider>
         </ConversationModelControlsProvider>
       </TooltipProvider>
     </AssistantRuntimeProvider>
@@ -321,12 +367,8 @@ const HomeContent: FC<{
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const bindModelThread = useBindConversationModelThread();
+  const { supportsPlanning } = useDeployment();
   const [chatMode, setChatMode] = useState<ChatMode>("execution");
-  const [runtimeMetadata, setRuntimeMetadata] = useState<
-    Record<string, unknown>
-  >({});
-  const [runtimeMetadataVersion, setRuntimeMetadataVersion] = useState(0);
-  const [runtimeMetadataDirty, setRuntimeMetadataDirty] = useState(false);
   const resumedConversationIdsRef = useRef(new Set<number>());
   const knowledgeScopesRef = useRef<
     Map<string, ConversationKnowledgeScope | null>
@@ -349,7 +391,40 @@ const HomeContent: FC<{
   }, [isThreadRunning, runtimeMainThreadId]);
   const threadItems = useAuiState((s) => s.threads.threadItems);
   // Sidebar metadata reloads must not unmount the active chat and composer.
-  const ready = runtimeMainThreadId !== undefined && !isThreadLoading;
+  const threadReady = runtimeMainThreadId !== undefined && !isThreadLoading;
+  const pendingSelection = useRef<{ id: string; loaded: boolean } | null>(null);
+  const [switchingTo, setSwitchingTo] = useState<string | null>(null);
+  const ready = threadReady && switchingTo === null;
+  const selectHistoryThread = useCallback(
+    async (id: string, selected?: () => void) => {
+      const request = { id, loaded: false };
+      pendingSelection.current = request;
+      setSwitchingTo(id);
+      try {
+        await runtime.threads.switchToThread(id);
+        if (pendingSelection.current !== request) return;
+        await selected?.();
+        if (pendingSelection.current !== request) return;
+        request.loaded = true;
+        setSelectionVersion((version) => version + 1);
+      } catch (error) {
+        if (pendingSelection.current !== request) return;
+        pendingSelection.current = null;
+        setSwitchingTo(null);
+        log.error("[HomeContent] Failed to open conversation:", error);
+        message.error(t("chat.threadList.historyLoadFailed"));
+      }
+    },
+    [runtime, t]
+  );
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  const historySelection = useMemo(
+    () => ({
+      select: selectHistoryThread,
+      blocksSubmit: () => pendingSelection.current !== null,
+    }),
+    [selectHistoryThread]
+  );
 
   // Maintain thread ID state to pass conversation_id to the adapter reliably
   const [activeThreadId, setActiveThreadId] = useState<string | undefined>(
@@ -383,7 +458,12 @@ const HomeContent: FC<{
   >(new Map());
 
   const handleServerConversationId = useCallback(
-    (threadId: string, serverId: string, initialQuestion?: string) => {
+    (
+      threadId: string,
+      serverId: string,
+      initialQuestion?: string,
+      titleManaged = false
+    ) => {
       const map = serverConversationIdsRef.current;
       const previous = map.get(threadId);
       const numericId = String(Number(serverId));
@@ -400,7 +480,7 @@ const HomeContent: FC<{
         setServerConversationIds(new Map(map));
       }
 
-      if (initialQuestion && previous !== numericId) {
+      if (initialQuestion && previous !== numericId && !titleManaged) {
         const revision = titleGuard.current.capture(threadId);
         void generateConversationTitle(numericId, initialQuestion)
           .then((title) => {
@@ -464,13 +544,42 @@ const HomeContent: FC<{
   const activeRemoteId =
     serverConversationIdForActiveThread ?? activeThread?.remoteId;
   const activeConversationId = activeRemoteId ?? activeThreadId;
-  const knowledgeScopeKey = JSON.stringify([
+  const showSavedTitle = useCallback((id: string, title: string) => {
+    setGeneratedTitles((titles) =>
+      titles.has(id) ? titles : new Map(titles).set(id, title)
+    );
+  }, []);
+  const {
+    handle: firstSubmissionHandle,
+    discardReceipt,
+    configurationPending,
+    ...firstSubmission
+  } = useFirstConversationSubmission({
     activeThreadId,
     activeConversationId,
+    conversationDetails,
+    identity,
+    entrypoint: "chat",
+    ready: ready && activeThreadId === runtimeMainThreadId && restoreViewTarget !== undefined,
+    canRestore:
+      !restoreViewTarget?.conversationId && !(Number(activeConversationId) > 0),
+    onTitle: showSavedTitle,
+  });
+  const scopeKey = activeThreadId ?? "";
+  const [runtimeMetadata, setRuntimeMetadata] = useConversationScopedState<Record<string, unknown>>(scopeKey, {});
+  const [runtimeMetadataVersion, setRuntimeMetadataVersion] = useConversationScopedState(scopeKey, 0);
+  const [runtimeMetadataDirty, setRuntimeMetadataDirty] = useConversationScopedState(scopeKey, false);
+  const knowledgeScopeKey = JSON.stringify([
+    activeThreadId,
+    configurationPending === "local" ? activeThreadId : activeConversationId,
   ]);
   const [knowledgeScope, setKnowledgeScope] = useConversationScopedState<
     ConversationKnowledgeScope | null | undefined
   >(knowledgeScopeKey, undefined);
+  const [knowledgeScopeSaved, setKnowledgeScopeSaved] =
+    useConversationScopedState(knowledgeScopeKey, false);
+  const hasUnsavedScope =
+    firstSubmission.retainLocalScope && !!knowledgeScope && !knowledgeScopeSaved;
   const [knowledgePreview, setKnowledgePreview] =
     useConversationScopedState<KnowledgeScopeEffectivePreview | null>(
       knowledgeScopeKey,
@@ -483,16 +592,23 @@ const HomeContent: FC<{
         activeAgentId != null
       ? Number(activeAgentId)
       : null;
-  const historyAgentId = activeAgentId == null ? restoredAgentId : Number(activeAgentId);
+  const historyAgentId =
+    activeAgentId == null ? restoredAgentId : Number(activeAgentId);
   const knowledgeScopeReady =
     knowledgeScope !== undefined &&
     (historyAgentId == null || historyAgentId === Number(selectedAgent?.id));
-  const lookupAgentId = historyAgentId && Number.isSafeInteger(historyAgentId)
-    && historyAgentId > 0 && Number(selectedAgent?.id) !== historyAgentId
-    ? historyAgentId
-    : null;
-  const historyAgent = useQuery(publishedAgentForChatOptions(identity, lookupAgentId));
-  const restoredSidebarAgent = restoredAgentId === lookupAgentId ? historyAgent.data : null;
+  const lookupAgentId =
+    historyAgentId &&
+    Number.isSafeInteger(historyAgentId) &&
+    historyAgentId > 0 &&
+    Number(selectedAgent?.id) !== historyAgentId
+      ? historyAgentId
+      : null;
+  const historyAgent = useQuery(
+    publishedAgentForChatOptions(identity, lookupAgentId)
+  );
+  const restoredSidebarAgent =
+    restoredAgentId === lookupAgentId ? historyAgent.data : null;
   const isLoadingAgents = isLoadingStartupAgent || historyAgent.isLoading;
   const sidebarSelectedAgent = selectedAgent ?? restoredSidebarAgent;
   const [restoreFallbackReady, setRestoreFallbackReady] = useState(false);
@@ -523,7 +639,12 @@ const HomeContent: FC<{
     );
 
   useEffect(() => {
-    if (!activeThreadId) return;
+    if (!activeThreadId || configurationPending) return;
+    if (firstSubmission.retainLocalScope) {
+      setKnowledgeScope(knowledgeScopesRef.current.get(activeThreadId) ?? null);
+      setKnowledgePreview(knowledgePreviewsRef.current.get(activeThreadId) ?? null);
+      return;
+    }
 
     const numericConversationId = Number(activeConversationId);
     if (
@@ -566,6 +687,8 @@ const HomeContent: FC<{
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
+    firstSubmission.retainLocalScope,
     conversationDetails,
     knowledgeScopeKey,
     setKnowledgeScope,
@@ -578,6 +701,8 @@ const HomeContent: FC<{
   // scope; this read makes it disappear from the composer without a refresh.
   useEffect(() => {
     let cancelled = false;
+    // A cancelled or failed first turn may not have stored the draft yet.
+    if (configurationPending || hasUnsavedScope) return;
     const resyncKnowledgeScope = () => {
       if (document.visibilityState !== "visible") return;
       if (savingKnowledgeScopesRef.current.has(knowledgeScopeKey)) return;
@@ -619,6 +744,8 @@ const HomeContent: FC<{
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
+    hasUnsavedScope,
     conversationDetails,
     knowledgeScopeKey,
     setKnowledgeScope,
@@ -626,6 +753,7 @@ const HomeContent: FC<{
   ]);
 
   useEffect(() => {
+    if (configurationPending || firstSubmission.retainLocalMetadata) return;
     const numericConversationId = Number(activeConversationId);
     setRuntimeMetadata({});
     setRuntimeMetadataVersion(0);
@@ -654,14 +782,15 @@ const HomeContent: FC<{
     return () => {
       cancelled = true;
     };
-  }, [activeConversationId, conversationDetails]);
+  }, [activeConversationId, configurationPending, firstSubmission.retainLocalMetadata,
+    conversationDetails, setRuntimeMetadata, setRuntimeMetadataDirty, setRuntimeMetadataVersion]);
 
   const handleRuntimeMetadataChange = useCallback(
     (value: Record<string, unknown>) => {
       setRuntimeMetadata(value);
       setRuntimeMetadataDirty(true);
     },
-    []
+    [setRuntimeMetadata, setRuntimeMetadataDirty]
   );
 
   const handleRuntimeMetadataSent = useCallback((version?: number) => {
@@ -671,7 +800,7 @@ const HomeContent: FC<{
     } else {
       setRuntimeMetadataVersion((currentVersion) => currentVersion + 1);
     }
-  }, []);
+  }, [setRuntimeMetadataDirty, setRuntimeMetadataVersion]);
 
   const showKnowledgeScopeWarnings = useCallback(
     (warnings: KnowledgeScopeWarning[]) => {
@@ -721,6 +850,7 @@ const HomeContent: FC<{
             numericConversationId,
             scope
           );
+          setKnowledgeScopeSaved(true);
           conversationDetails.invalidate(String(numericConversationId));
           nextPreview = result.effective_preview ?? nextPreview;
           showKnowledgeScopeWarnings(result.warnings);
@@ -745,6 +875,7 @@ const HomeContent: FC<{
       knowledgeScopeKey,
       setKnowledgeScope,
       setKnowledgePreview,
+      setKnowledgeScopeSaved,
       showKnowledgeScopeWarnings,
       t,
       conversationDetails,
@@ -753,13 +884,14 @@ const HomeContent: FC<{
 
   const handleKnowledgeScopeResolved = useCallback(
     (resolution: KnowledgeScopeResolution) => {
+      setKnowledgeScopeSaved(true);
       if (activeThreadId) {
         knowledgePreviewsRef.current.set(activeThreadId, resolution.effective);
       }
       setKnowledgePreview(resolution.effective);
       showKnowledgeScopeWarnings(resolution.warnings);
     },
-    [activeThreadId, setKnowledgePreview, showKnowledgeScopeWarnings]
+    [activeThreadId, setKnowledgePreview, setKnowledgeScopeSaved, showKnowledgeScopeWarnings]
   );
 
   const handleChatModeChange = useCallback((mode: ChatMode) => {
@@ -782,14 +914,18 @@ const HomeContent: FC<{
 
   // Restore from a thread change or newly available metadata. A card click
   // can update the selected Agent before the runtime leaves the old thread.
-  const deletedHistoryMeta = useDeletedHistoryAgentMeta(queryClient, activeAgentId);
+  const deletedHistoryMeta = useDeletedHistoryAgentMeta(
+    queryClient,
+    activeAgentId
+  );
   useEffect(() => {
     if (!shouldRestoreAgentRef.current || !activeThreadId) return;
 
     const agentId = activeAgentId;
     if (agentId === undefined || agentId === null) return;
 
-    const matchedAgent = historyAgent.data?.id === String(agentId) ? historyAgent.data : null;
+    const matchedAgent =
+      historyAgent.data?.id === String(agentId) ? historyAgent.data : null;
     if (matchedAgent) {
       setSelectedAgent((current) =>
         current?.id === matchedAgent.id ? current : matchedAgent
@@ -866,7 +1002,19 @@ const HomeContent: FC<{
     const numericRemoteId = Number(activeRemoteId);
     const hasServerConversation =
       Number.isInteger(numericRemoteId) && numericRemoteId > 0;
-    applyComposerRunConfig(runtime, activeThreadId, {
+    const selection = pendingSelection.current;
+    if (
+      selection &&
+      (!selection.loaded ||
+        !threadReady ||
+        (activeConversationId !== selection.id &&
+          activeThreadId !== selection.id) ||
+        (activeAgentId != null &&
+          Number(activeAgentId) !== Number(selectedAgent?.id)))
+    )
+      return;
+    const applied = applyComposerRunConfig(runtime, activeThreadId, {
+      firstSubmission: firstSubmissionHandle,
       ...(selectedAgent?.id ? { agentId: selectedAgent.id } : {}),
       ...(selectedAgent?.current_version_no
         ? {
@@ -887,28 +1035,43 @@ const HomeContent: FC<{
         automationEntry &&
         (!hasServerConversation ||
           automationConversations.current.has(String(numericRemoteId))),
-      enablePlan: chatMode === "planning",
+      enablePlan: supportsPlanning,
+      planStore: getRuntimePlanStore(
+        runtime,
+        activeThreadId ?? runtime.threads.getState().mainThreadId
+      ),
       ...(activeThreadId
         ? {
             onServerConversationId: (
               serverId: string,
-              initialQuestion?: string
+              initialQuestion?: string,
+              titleManaged?: boolean
             ) =>
               handleServerConversationId(
                 activeThreadId,
                 serverId,
-                initialQuestion
+                initialQuestion,
+                titleManaged
               ),
           }
         : {}),
     });
+    if (applied && selection && pendingSelection.current === selection) {
+      pendingSelection.current = null;
+      setSwitchingTo(null);
+    }
   }, [
     runtime,
     selectedAgent,
+    activeAgentId,
+    threadReady,
+    selectionVersion,
+    firstSubmissionHandle,
     activeConversationId,
     activeThreadId,
     activeRemoteId,
     automationEntry,
+    supportsPlanning,
     chatMode,
     knowledgeScope,
     runtimeMetadata,
@@ -933,16 +1096,24 @@ const HomeContent: FC<{
     const conversationId = activeConversationId
       ? String(activeConversationId)
       : undefined;
-    restoreHistoricalPlan(conversationId);
+    restoreHistoricalPlan(
+      conversationId,
+      getRuntimePlanStore(
+        runtime,
+        activeThreadId ?? runtime.threads.getState().mainThreadId
+      ),
+      activeThreadId ?? runtime.threads.getState().mainThreadId
+    );
 
     restoreHistoricalChatMode(conversationId);
-  }, [activeConversationId, activeThreadId]);
+    return () => restoreHistoricalPlan(undefined);
+  }, [runtime, activeConversationId, activeThreadId]);
 
   useConversationResume({
     runtime,
     activeConversationId,
     activeThreadId,
-    ready,
+    ready: ready && (isThreadRunning || !configurationPending),
     isThreadRunning,
     selectedAgent,
     chatMode,
@@ -967,39 +1138,50 @@ const HomeContent: FC<{
     shouldRestoreAgentRef.current = false;
     try {
       await runtime.threads.switchToNewThread();
+      discardReceipt();
       await runtime.threads.reload();
     } catch (error) {
       log.error("[HomeContent] Failed to return to agent list:", error);
     } finally {
       onBack();
     }
-  }, [onBack, runtime]);
+  }, [discardReceipt, onBack, runtime]);
 
   const handlePrepareNewConversation = useCallback(() => {
+    discardReceipt();
+    replaceConversationRoute();
+    pendingSelection.current = null;
+    setSwitchingTo(null);
     // Do not restore the agent from the thread that is being left.
     shouldRestoreAgentRef.current = false;
     onBack();
-  }, [onBack]);
+  }, [discardReceipt, onBack]);
 
   const handleNewConversation = useCallback(async () => {
     shouldRestoreAgentRef.current = false;
     try {
       if (!selectedAgent) {
         const { items } = await fetchAgentDiscoveryPage({
-          tab: "recent", page: 1, pageSize: 1, agentIds: readSessionRecentAgentIds(),
+          tab: "recent",
+          page: 1,
+          pageSize: 1,
+          agentIds: readSessionRecentAgentIds(),
         });
         const first = items[0];
         if (first) {
-          const agent = await queryClient.fetchQuery(publishedAgentForChatOptions(identity, first.agent_id));
+          const agent = await queryClient.fetchQuery(
+            publishedAgentForChatOptions(identity, first.agent_id)
+          );
           if (agent) setSelectedAgent(agent);
         }
       }
       await runtime.threads.switchToNewThread();
+      discardReceipt();
       await runtime.threads.reload();
     } catch (error) {
       log.error("[HomeContent] Failed to start a new conversation:", error);
     }
-  }, [identity, queryClient, runtime, selectedAgent, setSelectedAgent]);
+  }, [discardReceipt, identity, queryClient, runtime, selectedAgent, setSelectedAgent]);
 
   const handleHistoryAgentSelected = useCallback(
     (agentId: number, meta?: HistoryAgentSelectionMeta) => {
@@ -1011,25 +1193,30 @@ const HomeContent: FC<{
         ? meta
         : findCachedHistoryAgentMeta(queryClient, agentId);
       if (effectiveMeta?.agentDeleted) {
-        setSelectedAgent(createDeletedAgentPlaceholder(agentId, effectiveMeta.agentName));
+        setSelectedAgent(
+          createDeletedAgentPlaceholder(agentId, effectiveMeta.agentName)
+        );
         return;
       }
-      const cached = queryClient.getQueryData(publishedAgentForChatOptions(identity, agentId).queryKey);
+      const cached = queryClient.getQueryData(
+        publishedAgentForChatOptions(identity, agentId).queryKey
+      );
       if (cached) setSelectedAgent(cached);
     },
     [identity, queryClient, setSelectedAgent]
   );
 
-  const handleAgentSelectedFromLanding = useCallback(
-    async (card: Agent) => {
+  const handleStartAgentConversation = useCallback(
+    async (agentId: number) => {
       const revision = ++selectionRevisionRef.current;
       try {
         const agent = await queryClient.fetchQuery(
-          publishedAgentForChatOptions(identity, Number(card.id))
+          publishedAgentForChatOptions(identity, agentId)
         );
         if (revision !== selectionRevisionRef.current) return;
         if (agent) {
           shouldRestoreAgentRef.current = false;
+          discardReceipt();
           await onAgentSelected(agent);
           return;
         }
@@ -1039,13 +1226,14 @@ const HomeContent: FC<{
       }
       message.error(t("chatInterface.errorFetchingConversationDetailsError"));
     },
-    [identity, onAgentSelected, queryClient, t]
+    [discardReceipt, identity, onAgentSelected, queryClient, t]
   );
 
   const handleAgentSwitched = useCallback(
     async (agent: Agent) => {
       try {
         shouldRestoreAgentRef.current = false;
+        discardReceipt();
         await startAgentConversation(runtime, Number(agent.id));
         setSelectedAgent(agent);
       } catch (error) {
@@ -1053,70 +1241,92 @@ const HomeContent: FC<{
         message.error(t("chatInterface.errorFetchingConversationDetailsError"));
       }
     },
-    [runtime, setSelectedAgent, t]
+    [discardReceipt, runtime, setSelectedAgent, t]
   );
 
   return (
-    <div
-      data-agent-chat-page
-      className={`relative flex w-full h-full [&:has([data-floating-sidebar-trigger])_[data-agent-landing-title]]:pl-10 [&:has([data-agent-landing-title])_[data-floating-sidebar-trigger]]:top-[22px] ${toolbarStyles.page}`}
-    >
-      <div className="shrink-0 h-full">
-        <ConversationSidebarProvider className="w-auto h-full">
-          <ThreadListSidebar
-            onHistoryAgentSelected={handleHistoryAgentSelected}
-            collapseToFloatingButton
-            newChatDesign
-            activeThreadId={
-              sidebarSelectedAgent ? runtimeMainThreadId : undefined
-            }
-            generatedTitles={generatedTitles}
-            serverConversationIds={serverConversationIds}
-            onRenameSuccess={handleConversationRenamed}
-            onPrepareNewConversation={handlePrepareNewConversation}
-            onNewConversation={handleNewConversation}
-            selectedAgent={sidebarSelectedAgent}
-            isRestoringView={isRestoringSidebar}
-            onAgentSelected={handleAgentSwitched}
-          />
-        </ConversationSidebarProvider>
-      </div>
+    <HistoryThreadSelectionContext.Provider value={historySelection}>
+      <div
+        data-agent-chat-page
+        className={`relative flex w-full h-full [&:has([data-floating-sidebar-trigger])_[data-agent-landing-title]]:pl-10 [&:has([data-agent-landing-title])_[data-floating-sidebar-trigger]]:top-[22px] ${toolbarStyles.page}`}
+      >
+        <div className="shrink-0 h-full">
+          <ConversationSidebarProvider className="w-auto h-full">
+            <ThreadListSidebar
+              onHistoryAgentSelected={handleHistoryAgentSelected}
+              collapseToFloatingButton
+              newChatDesign
+              activeThreadId={
+                sidebarSelectedAgent ? runtimeMainThreadId : undefined
+              }
+              generatedTitles={generatedTitles}
+              serverConversationIds={serverConversationIds}
+              onRenameSuccess={handleConversationRenamed}
+              onPrepareNewConversation={handlePrepareNewConversation}
+              onNewConversation={handleNewConversation}
+              onStartAgentConversation={handleStartAgentConversation}
+              selectedAgent={sidebarSelectedAgent}
+              isRestoringView={isRestoringSidebar}
+              onAgentSelected={handleAgentSwitched}
+            />
+          </ConversationSidebarProvider>
+        </div>
 
-      <div className="flex min-h-0 flex-1 min-w-0 flex-col">
-        <ConversationLoadingBoundary loading={!ready}>
-          <Chat
-            readOnly={!ready || isDeletedAgentSelection(selectedAgent)}
-            readOnlyReason={
-              isDeletedAgentSelection(selectedAgent)
-                ? t("chatInterface.deletedAgentReadOnly")
-                : undefined
-            }
-            newChatDesign
-            generatedTitle={
-              activeThreadId ? generatedTitles.get(activeThreadId) : undefined
-            }
-            conversationId={
-              activeConversationId && Number(activeConversationId) > 0
-                ? Number(activeConversationId)
-                : undefined
-            }
-            isLoadingAgents={isLoadingAgents}
-            selectedAgent={selectedAgent}
-            onAgentSelected={handleAgentSelectedFromLanding}
-            onBack={handleThreadBack}
-            chatMode={chatMode}
-            onChatModeChange={handleChatModeChange}
-            inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
-            knowledgeScope={knowledgeScope}
-            knowledgePreview={knowledgePreview}
-            onKnowledgeScopeChange={
-              knowledgeScopeReady ? handleKnowledgeScopeChange : undefined
-            }
-            runtimeMetadata={runtimeMetadata}
-            onRuntimeMetadataChange={handleRuntimeMetadataChange}
-          />
-        </ConversationLoadingBoundary>
+        <div className="flex min-h-0 flex-1 min-w-0 flex-col">
+          <ConversationLoadingBoundary loading={!ready}>
+            {(firstSubmission.waiting || firstSubmission.recoveryError) && (
+              <FirstConversationRecovery {...firstSubmission} />
+            )}
+            <Chat
+              firstTurnPending={configurationPending}
+              readOnly={
+                !ready ||
+                firstSubmission.waiting ||
+                firstSubmission.checking ||
+                isDeletedAgentSelection(selectedAgent)
+              }
+              readOnlyReason={
+                isDeletedAgentSelection(selectedAgent)
+                  ? t("chatInterface.deletedAgentReadOnly")
+                  : undefined
+              }
+              newChatDesign
+              generatedTitle={
+                (activeThreadId
+                  ? generatedTitles.get(activeThreadId)
+                  : undefined) ??
+                (activeConversationId
+                  ? generatedTitles.get(activeConversationId)
+                  : undefined)
+              }
+              conversationId={
+                activeConversationId && Number(activeConversationId) > 0
+                  ? Number(activeConversationId)
+                  : undefined
+              }
+              isLoadingAgents={isLoadingAgents}
+              selectedAgent={selectedAgent}
+              onAgentSelected={(agent) =>
+                handleStartAgentConversation(Number(agent.id))
+              }
+              onBack={handleThreadBack}
+              chatMode={chatMode}
+              onChatModeChange={handleChatModeChange}
+              inputTools={{
+                attachments: true,
+                dictationConfigured: isDictationConfigured,
+              }}
+              knowledgeScope={knowledgeScope}
+              knowledgePreview={knowledgePreview}
+              onKnowledgeScopeChange={
+                knowledgeScopeReady ? handleKnowledgeScopeChange : undefined
+              }
+              runtimeMetadata={runtimeMetadata}
+              onRuntimeMetadataChange={handleRuntimeMetadataChange}
+            />
+          </ConversationLoadingBoundary>
+        </div>
       </div>
-    </div>
+    </HistoryThreadSelectionContext.Provider>
   );
 };

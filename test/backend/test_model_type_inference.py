@@ -4,7 +4,7 @@
 
 import pytest
 
-from contracts.model import ProviderModelRequest, _infer_model_type_from_name
+from contracts.model.requests import ProviderModelRequest, _infer_model_type_from_name
 
 
 @pytest.mark.parametrize("model_name", [

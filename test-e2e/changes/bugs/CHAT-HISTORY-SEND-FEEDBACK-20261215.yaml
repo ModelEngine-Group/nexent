@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-HISTORY-SEND-FEEDBACK-20261215
+  change_type: bugfix
+  bug_id: CHAT-HISTORY-SEND-FEEDBACK-20261215
+  title: Return immediately when sending from a historical conversation window
+  description: Show the pending follow-up in the live conversation while the agent run request awaits admission.
+  observed_behavior: The history window remains visible until the server sends successful response headers.
+  expected_behavior: A valid local send returns to the live conversation and announces that the follow-up is sending. Server rejection clears the pending status, reports the error and restores the draft for retry.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The existing journey responds immediately and does not observe pending or rejected requests.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR]
+    retired: []
+  affected_cases:
+    existing: [CHAT-HISTORY-D4-001]
+    added: []
+    modified: [CHAT-QUESTIONS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Local submission is reported once before server acceptance, independently of server rejection and rollback.
+    - Rejection clears the submitting status and restores the draft, and a normal send outside the history window has no history-specific status.
+    reason: A focused frontend test covers the composer submission callback and draft recovery. The D4 journey covers the visible transition and request boundary on both surfaces.
+    test_selectors:
+    - frontend/tests/workbench/ConversationLimitComposer.test.tsx
+  notes: Reuse the management-question-directory design. The runtime responsibility domain owns the D4 cases, which use browser-owned intercepted responses and no shared preparation families. Each route is released before the isolated context closes.

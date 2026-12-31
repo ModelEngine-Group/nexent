@@ -3,13 +3,12 @@
 """Actual database-to-HTTP credential regression with UUID-owned inert models."""
 
 import json
-import os
 from uuid import uuid4
 
 import pytest
 
 from shared.asset_registry import mark_asset_state, register_asset
-from shared.auth import sign_in_credentials
+from shared.auth import sign_in
 from shared.case_evidence import write_case_evidence
 from shared.http import client
 from shared.postgres import postgres_scalar, postgres_sql
@@ -29,8 +28,7 @@ async def test_persisted_model_lists_omit_header_credentials():
     headers = {"Authorization": "Bearer synthetic-auth-" + suffix,
                "X-API-Key": "synthetic-x-key-" + suffix}
     api_key = "synthetic-api-" + suffix
-    identity = await sign_in_credentials(CASE_ID, {"username": os.environ["NEXENT_TEST_EMAIL"]},
-                                         os.environ["NEXENT_TEST_PASSWORD"])
+    identity = await sign_in("tenant_a_admin")
     token, tenant = identity.access_token, identity.tenant_id
     model_id = None
     receipts = []

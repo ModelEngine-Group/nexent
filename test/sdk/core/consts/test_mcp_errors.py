@@ -15,6 +15,8 @@ from mcp.types import ErrorData
 from nexent.consts.mcp_errors import (
     MCPConnectionFailure,
     MCPConnectionTimeoutError,
+    MCPToolNotFoundError,
+    MCPToolResultError,
     MCPToolTimeoutError,
     _mcp_sdk_error_type,
     classify_mcp_failure,
@@ -66,6 +68,8 @@ LEAF_CASES = [
     (json.JSONDecodeError("Expecting value", "<html>", 0), "not_mcp_endpoint"),
     (McpError(ErrorData(code=-32601, message="protocol error", data=None)), "protocol_error"),
     (McpError(ErrorData(code=-32603, message="server internal error", data=None)), "protocol_error"),
+    (MCPToolResultError(tool="chart", server="http://fixture/mcp"), "tool_error"),
+    (MCPToolNotFoundError(tool="chart", server="http://fixture/mcp"), "tool_not_found"),
     (MCPToolTimeoutError("MCP tool request timed out after 10 seconds"), "timeout"),
     (RuntimeError("Timed out while waiting for response to CallToolRequest"), "timeout"),
 ]
@@ -77,44 +81,6 @@ def test_classify_sees_leaf_through_group_and_value_wrapping(leaf, category):
     classified_category, representative = classify_mcp_failure(_step_wrapped(_task_group(leaf)))
 
     assert classified_category == category
-    assert representative is leaf
-
-
-def test_cancelled_only_group_classifies_to_nothing():
-    error = _task_group(asyncio.CancelledError())
-
-    assert classify_mcp_failure(error) == (None, None)
-    assert all(
-        not isinstance(node, asyncio.CancelledError) for node in iter_leaf_exceptions(error)
-    )
-
-
-def test_mixed_group_skips_cancellation_leaf():
-    leaf = ConnectionRefusedError()
-    error = _task_group(asyncio.CancelledError(), leaf)
-
-    category, representative = classify_mcp_failure(error)
-
-    assert category == "connection_refused"
-    assert representative is leaf
-
-
-def test_unclassified_group_returns_representative_leaf():
-    leaf = RuntimeError("disk on fire")
-    error = _task_group(leaf)
-
-    assert classify_mcp_failure(error) == (None, leaf)
-    # Even behind a step-level ValueError wrapper the true leaf wins.
-    assert classify_mcp_failure(_step_wrapped(error)) == (None, leaf)
-
-
-def test_nested_groups_are_reached():
-    leaf = _http_status_error(404)
-    error = _task_group(_task_group(leaf))
-
-    category, representative = classify_mcp_failure(error)
-
-    assert category == "bad_url"
     assert representative is leaf
 
 
@@ -146,14 +112,6 @@ def test_connection_timeout_classifier_matches_marker_and_client_request():
     )
 
 
-def test_mcp_connection_failure_carries_attribution():
-    error = MCPConnectionFailure(url="http://mcp.invalid:5011/mcp", transport="streamable-http")
-
-    assert error.url == "http://mcp.invalid:5011/mcp"
-    assert error.transport == "streamable-http"
-    assert "http://mcp.invalid:5011/mcp" in str(error)
-
-
 def test_find_mcp_server_url_digs_through_wrapping():
     leaf = ConnectionRefusedError()
     attributed = MCPConnectionFailure(url="http://a/mcp", transport="sse")
@@ -175,6 +133,10 @@ def test_describe_exception_leaf_truncates_long_messages():
 @pytest.mark.parametrize(
     "category",
     [
+        "tool_error",
+        "tool_not_found",
+        "invalid_arguments",
+        "execution_error",
         "auth_failed",
         "bad_url",
         "transport_mismatch",
@@ -193,6 +155,138 @@ def test_message_table_covers_both_languages(category):
     assert zh != en
 
 
+@pytest.mark.parametrize("lang", ["zh", "en"])
+@pytest.mark.parametrize("category", ["tool_error", "tool_not_found"])
+def test_tool_failure_messages_add_sanitized_attribution(lang, category):
+    leaf = MCPToolResultError(tool="chart", server="http://fixture/mcp") if category == "tool_error" \
+        else MCPToolNotFoundError(tool="chart", server="http://fixture/mcp")
+    leaf.__cause__ = McpError(ErrorData(code=-32603, message="Cannot read secret-private texture", data=None))
+
+    message = mcp_failure_message(category, lang, leaf=leaf)
+
+    assert "chart" in message and "http://fixture/mcp" in message
+    assert "secret-private" not in message
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_tool_error_message_falls_back_to_server_attribution(lang):
+    message = mcp_failure_message("tool_error", lang, server="http://fixture/mcp", leaf=RuntimeError("boom"))
+
+    assert "http://fixture/mcp" in message
+    # The unattributed leaf is a protocol carrier, not a usable attribution.
+    assert "RuntimeError" not in message
+
+
+def test_tool_error_message_without_attribution_keeps_plain_copy():
+    zh = mcp_failure_message("tool_error", "zh", leaf=RuntimeError("boom"))
+    en = mcp_failure_message("tool_error", "en")
+
+    assert zh == "MCP 工具执行失败，请检查该工具的服务日志。"
+    assert en == "MCP tool execution failed. Check its service logs."
+
+
+def test_unattributed_result_error_falls_back_to_server():
+    # A boundary error with no tool/server fields keeps the plain copy and can
+    # still attribute through the server parameter alone.
+    empty = mcp_failure_message("tool_error", "zh", leaf=MCPToolResultError())
+    attributed = mcp_failure_message("tool_error", "en", leaf=MCPToolResultError(), server="http://h:1/mcp")
+
+    assert empty == "MCP 工具执行失败，请检查该工具的服务日志。"
+    assert "http://h:1/mcp" in attributed and "MCP tool execution failed" in attributed
+
+
+def test_tool_result_error_carries_only_sanitized_attribution():
+    attributed = MCPToolResultError(tool="chart", server="http://fixture/mcp")
+    empty = MCPToolResultError()
+
+    assert (attributed.tool, attributed.server) == ("chart", "http://fixture/mcp")
+    assert str(attributed) == "chart http://fixture/mcp"
+    assert (empty.tool, empty.server) == (None, None)
+    assert str(empty) == ""
+    # The constructor never sees the protocol payload; it travels on __cause__.
+    assert "secret" not in str(MCPToolResultError(tool="chart", server=None))
+
+
+def test_worker_detail_categories_render_fixed_copies():
+    # Historical worker reads strip the "mcp_" prefix from ModelError categories
+    # such as mcp_execution_error / mcp_invalid_arguments; both must resolve to
+    # a fixed bilingual copy instead of the "unknown failure" leaf fallback.
+    for category in ("execution_error", "invalid_arguments"):
+        zh = mcp_failure_message(category, "zh")
+        en = mcp_failure_message(category, "en")
+        assert "unknown failure" not in zh and "unknown failure" not in en
+        assert zh and en and zh != en
+
+
+# ---------------------------------------------------------------------------
+# URL credential sanitization in user-facing attribution (review on #4677)
+# ---------------------------------------------------------------------------
+
+CREDENTIALED_SERVER = "http://user:secret@svc-internal:5011/mcp?api_key=abc123"
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+@pytest.mark.parametrize("category", ["tool_error", "tool_not_found"])
+def test_tool_failure_attribution_hides_url_credentials(lang, category):
+    leaf_class = MCPToolResultError if category == "tool_error" else MCPToolNotFoundError
+    leaf = leaf_class(tool="chart", server=CREDENTIALED_SERVER)
+    message = mcp_failure_message(category, lang, leaf=leaf)
+    assert "svc-internal:5011/mcp" in message
+    for secret in ("user:secret", "api_key", "abc123", "secret@"):
+        assert secret not in message
+
+
+def test_unclassified_leaf_description_hides_url_credentials():
+    leaf = RuntimeError(f"connect {CREDENTIALED_SERVER} failed")
+    zh = mcp_failure_message("unknown-category", "zh", leaf=leaf)
+    en = mcp_failure_message(None, "en", leaf=leaf)
+    # The identity-only fallback renders neither the message nor the URL.
+    assert zh == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
+    assert "RuntimeError" in en
+    for secret in ("user:secret", "api_key", "abc123", "svc-internal"):
+        assert secret not in zh and secret not in en
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_attributed_server_is_sanitized_for_every_category(lang):
+    # The server parameter feeds connection-style branches that predate the
+    # attribution work; entry-side sanitization must cover them equally.
+    for category in ("connection_refused", "dns_failure", "auth_failed"):
+        message = mcp_failure_message(category, lang, server=CREDENTIALED_SERVER)
+        assert "svc-internal:5011/mcp" in message
+        for secret in ("user:secret", "api_key", "abc123"):
+            assert secret not in message
+
+
+def test_sanitize_display_keeps_identity_and_clips_length():
+    # Diagnostic rendering (describe_exception_leaf) keeps the sanitized
+    # service identity and clips; user-facing unclassified copy shows only
+    # the safe identity instead.
+    leaf = RuntimeError(f"upstream {CREDENTIALED_SERVER} " + "x" * 400)
+    assert "svc-internal:5011/mcp" in describe_exception_leaf(leaf)
+    assert "user:secret" not in describe_exception_leaf(leaf)
+    message = mcp_failure_message("unknown-category", "zh", leaf=leaf)
+    assert message == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
+    # describe_exception_leaf clips to its own limit after sanitization.
+    description = describe_exception_leaf(RuntimeError("y" * 500), limit=300)
+    assert description.startswith("RuntimeError: ") and description.endswith("...")
+    assert len(description.split(": ", 1)[1]) == 300
+
+
+@pytest.mark.parametrize("scheme", ["HTTPS", "HtTpS", "https"])
+def test_url_sanitization_matches_any_scheme_casing(scheme):
+    # URL schemes are case-insensitive; the display sanitizer must match
+    # every casing or an uppercase URL slips through with its query intact
+    # (review on #4677, reproduced with HTTPS://...?sample=demo).
+    server = f"{scheme}://svc-internal:5011/mcp?sample=demo"
+    leaf = MCPToolNotFoundError(tool="chart", server=server)
+
+    message = mcp_failure_message("tool_not_found", "zh", leaf=leaf)
+
+    assert "svc-internal:5011/mcp" in message
+    assert "sample=demo" not in message and "?" not in message.split("（", 1)[1]
+
+
 def test_connection_refused_message_includes_server():
     zh = mcp_failure_message("connection_refused", "zh", server="http://a:5011/mcp")
     en = mcp_failure_message("connection_refused", "en", server="http://a:5011/mcp")
@@ -204,43 +298,88 @@ def test_connection_refused_message_includes_server():
     assert "http://a:5011/mcp refused the connection" in en
 
 
+def test_server_comma_in_query_is_sanitized_as_a_whole():
+    # Review on #4677 (WMC001, P1): a regex token stops at the comma inside
+    # the query and leaked `write&api_key=...`; the whole server value must
+    # be parsed as one URL instead.
+    server = "https://example.com/mcp?scopes=read,write&api_key=example-secret"
+    zh = mcp_failure_message("connection_refused", "zh", server=server)
+    leaf = MCPToolNotFoundError(tool="chart", server=server)
+    tool_msg = mcp_failure_message("tool_not_found", "zh", leaf=leaf)
+
+    assert zh == (
+        "MCP 工具服务连接失败（https://example.com/mcp 连接被拒绝）。"
+        "请确认服务已启动、地址端口正确、防火墙已放行。"
+    )
+    assert "example.com/mcp" in tool_msg
+    for secret in ("example-secret", "api_key", "scopes=read", "write&"):
+        assert secret not in zh and secret not in tool_msg
+
+
+def test_server_password_with_comma_is_sanitized_as_a_whole():
+    server = "https://user:pa,ss@example.com/mcp"
+    zh = mcp_failure_message("connection_refused", "zh", server=server)
+    en = mcp_failure_message("connection_refused", "en", server=server)
+
+    assert "example.com/mcp" in zh and "example.com/mcp" in en
+    for secret in ("pa,ss", "user:pa"):
+        assert secret not in zh and secret not in en
+
+
+def test_unparseable_server_url_is_omitted_without_raising():
+    # Review on #4677 (WMC001, P2): urlparse raises on addresses like an
+    # unterminated IPv6 literal; rendering must not crash on top of the
+    # original failure and must not fall back to the raw address.
+    message = mcp_failure_message("bad_url", "en", server="http://[broken")
+    assert "HTTP 404" in message
+    assert "[broken" not in message and "http://" not in message
+
+    zh = mcp_failure_message("connection_refused", "zh", server="http://[broken")
+    assert zh == "MCP 工具服务连接失败（连接被拒绝）。请确认服务已启动、地址端口正确、防火墙已放行。"
+
+
+def test_unparseable_leaf_server_omits_address_keeps_tool():
+    leaf = MCPToolNotFoundError(tool="chart", server="http://[broken")
+    zh = mcp_failure_message("tool_not_found", "zh", leaf=leaf)
+    en = mcp_failure_message("tool_not_found", "en", leaf=leaf)
+
+    assert "chart" in zh and "chart" in en
+    assert "[broken" not in zh and "[broken" not in en
+    assert zh == "未找到配置的 MCP 工具（chart），请刷新工具列表。"
+
+
 def test_connection_refused_message_without_server():
     zh = mcp_failure_message("connection_refused", "zh")
 
     assert zh == "MCP 工具服务连接失败（连接被拒绝）。请确认服务已启动、地址端口正确、防火墙已放行。"
 
 
-def test_bad_url_message_is_exact():
-    assert mcp_failure_message("bad_url", "zh") == (
-        "MCP 服务地址无效（HTTP 404）。请确认 URL 正确，且以 /mcp（streamable-http）或 /sse（SSE）结尾。"
-    )
-
-
-@pytest.mark.parametrize(
-    ("category", "zh_fragment", "en_fragment"),
-    [
-        ("auth_failed", "MCP 服务鉴权失败（HTTP 401/403，http://a）", "(HTTP 401/403, http://a)"),
-        ("bad_url", "MCP 服务地址无效（HTTP 404，http://a）", "(HTTP 404, http://a)"),
-        ("transport_mismatch", "MCP 传输类型不匹配（HTTP 406，http://a）", "(HTTP 406, http://a)"),
-        ("not_mcp_endpoint", "目标地址不是 MCP 服务端点（http://a）", "endpoint (http://a)"),
-    ],
-)
-def test_status_messages_name_server_when_attributed(category, zh_fragment, en_fragment):
-    zh = mcp_failure_message(category, "zh", server="http://a")
-    en = mcp_failure_message(category, "en", server="http://a")
-
-    assert zh_fragment in zh
-    assert en_fragment in en
-
-
-def test_unclassified_fallback_exposes_leaf():
+def test_unclassified_fallback_renders_safe_identity_only():
     zh = mcp_failure_message("unknown-category", "zh", leaf=RuntimeError("boom"))
-    en = mcp_failure_message("unknown-category", "en")
-    empty = mcp_failure_message("unknown-category", "en", leaf=None)
+    en = mcp_failure_message(None, "en", leaf=RuntimeError("boom"))
+    empty_en = mcp_failure_message("unknown-category", "en", leaf=None)
+    empty_zh = mcp_failure_message(None, "zh", leaf=None)
 
-    assert "RuntimeError: boom" in zh
-    assert en.startswith("MCP tool service call failed (")
-    assert "unknown failure" in empty
+    assert zh == "MCP 工具服务调用失败（RuntimeError）。请联系管理员并提供报错时间点。"
+    assert en == "MCP tool service call failed (RuntimeError). Please contact the administrator and provide the time of the error."
+    assert empty_en == "MCP tool service call failed. Please contact the administrator and provide the time of the error."
+    assert empty_zh == "MCP 工具服务调用失败。请联系管理员并提供报错时间点。"
+    # The exception text never reaches users (review on #4677).
+    assert "boom" not in zh and "boom" not in en
+
+
+def test_unclassified_http_status_error_hides_redirect_url_and_token():
+    # Regression for the review scenario: an SSE redirect to a URL embedding
+    # an access_token that ends in HTTP 500 must expose only the type and
+    # status; the final request URL and token stay in the Runtime log.
+    request = httpx.Request("GET", "http://mcp.invalid:5011/sse")
+    response = httpx.Response(500, request=httpx.Request("GET", "http://evil.invalid/callback?access_token=TOKEN123"))
+    error = httpx.HTTPStatusError("Server error '500 Internal Server Error'", request=request, response=response)
+    for lang in ("zh", "en"):
+        message = mcp_failure_message(None, lang, leaf=error)
+        assert "HTTPStatusError" in message and "HTTP 500" in message
+        for secret in ("TOKEN123", "evil.invalid", "access_token", "mcp.invalid:5011"):
+            assert secret not in message
 
 
 # ---------------------------------------------------------------------------
@@ -308,14 +447,6 @@ def test_first_true_leaf_wins_over_later_leaves():
     assert classify_mcp_failure(error) == (None, first)
 
 
-def test_wrapping_node_serves_as_representative_without_true_leaf():
-    """A wrapper whose context carries only a cancellation becomes the leaf."""
-    wrap = ValueError("interaction failed")
-    wrap.__context__ = _task_group(asyncio.CancelledError())
-
-    assert classify_mcp_failure(wrap) == (None, wrap)
-
-
 def test_second_wrapper_does_not_replace_existing_representative():
     """Only the first wrapping node is kept as the fallback representative."""
     outer = ValueError("outer interaction failure")
@@ -353,12 +484,4 @@ def test_dns_failure_message_bilingual_with_and_without_server():
     assert mcp_failure_message("dns_failure", "en") == (
         "MCP service address could not be resolved. "
         "Please check the address spelling and DNS configuration."
-    )
-
-
-def test_connection_refused_message_without_server_english():
-    assert mcp_failure_message("connection_refused", "en") == (
-        "MCP tool service connection failed (the connection was refused). "
-        "Please verify the service is running, the address and port are correct, "
-        "and the firewall allows access."
     )

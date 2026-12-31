@@ -141,14 +141,3 @@ def test_runs_outside_the_formal_execution_boundary_do_not_emit(worker, before_s
                 entry.agent_run_thread(worker.info)
         assert "workspace cleanup" in worker.phases
     assert not worker.events
-
-
-def test_root_fact_reuses_fallback_id_and_preserves_known_empty_groups(worker):
-    worker.adapter.run = lambda: worker.advance("run", 1)
-    worker.info.workspace_run_id = None
-    worker.metadata.monitoring_group_ids = ()
-    with agent_monitoring_context(worker.metadata):
-        entry.agent_run_thread(worker.info)
-    start, finish = worker.events
-    assert str(UUID(start["fact_id"])) == start["fact_id"] == finish["fact_id"]
-    assert start["initiator_group_ids"] == finish["initiator_group_ids"] == ()

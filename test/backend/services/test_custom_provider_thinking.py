@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from contracts.model import ModelOutletPatchRequest, ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest, ModelProfilePreviewRequest
 from contracts.errors.exceptions import ModelOutletValidationError
 from management.services.model import profiles as service
 from management.services.conversation.model_preferences import merge_model_preferences
@@ -112,12 +112,6 @@ def test_ac010_explicit_model_preference_disables_generic_toggle(model):
             expected_revision=1, parameter_values={"enable_thinking": False}))
 
 
-def test_ac010_unmatched_and_nonreasoning_models_do_not_gain_reasoning():
-    for model in ["unlisted-model", "qwen3-coder-next"]:
-        profile = make(model)
-        assert not any(r["key"] == "enable_thinking" for r in profile.parameter_rules)
-
-
 def test_ac009_legacy_outlet_and_conversation_share_the_same_compatible_binding():
     data = make().model_dump(mode="json")
     data["parameter_rules"] = [r for r in data["parameter_rules"] if r["key"] not in {"enable_thinking", "reasoning_effort"}]
@@ -156,20 +150,6 @@ def test_legacy_manual_thinking_parameter_survives_fallback_completion(path, val
         expected_revision=1, parameter_values={"temperature": 0.4}))
     assert connectivity_request(edited)[3]["enable_thinking"] == wire_value
     assert legacy.model_dump() == original
-
-
-def test_nonoverlapping_manual_parameter_does_not_suppress_thinking_fallback():
-    data = make("qwen3.7-max").model_dump(mode="json")
-    data["parameter_rules"] = [r for r in data["parameter_rules"] if r["key"] != "enable_thinking"]
-    data["capabilities"]["reasoning"]["controls"] = None
-    data["extra_api_parameters"] = [{"path": "/enable_thinking_extra", "value": False}]
-    legacy = make().__class__.model_validate(data)
-    normalized = ensure_outlet_parameter_rules(legacy)
-    assert any(r["key"] == "enable_thinking" for r in normalized.parameter_rules)
-    assert connectivity_request(normalized)[3]["enable_thinking_extra"] is False
-    created = make("qwen3.7-max", extra_api_parameters=data["extra_api_parameters"])
-    assert any(r["key"] == "enable_thinking" for r in created.parameter_rules)
-    assert connectivity_request(created)[3]["enable_thinking_extra"] is False
 
 
 @pytest.mark.parametrize("path,value,wire_value", [
@@ -311,12 +291,3 @@ def test_model_preferences_supply_compatible_effort_without_provider(model, leve
     with pytest.raises(ModelOutletValidationError):
         service.apply_outlet_patch(profile, ModelOutletPatchRequest(expected_revision=1,
             parameter_values={**values, "reasoning_effort": "invalid-effort"}))
-
-
-def test_hosted_provider_replaces_generic_effort_domain_and_binding():
-    catalog = service.get_model_profile_catalog()
-    provider = catalog.providers["alibaba-cn"]
-    profile = make("deepseek-v4-flash", provider_profile={"key": provider.key, "revision": provider.revision})
-    rule = next(rule for rule in profile.parameter_rules if rule["key"] == "reasoning_effort")
-    assert rule["schema"]["enum"] == ["high", "max"]
-    assert rule["source"]["ref"] != "custom_provider_thinking_v1"

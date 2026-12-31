@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from gateway.identity.protocol import DELEGATION_PATH, IdentityError, sign_delegation, verify_identity
+from permission.identity.protocol import DELEGATION_PATH, IdentityError, sign_delegation, verify_identity
 
 
 async def resolve_mcp_identity(scope, authorization, *, gateway_url, key, transport=None):

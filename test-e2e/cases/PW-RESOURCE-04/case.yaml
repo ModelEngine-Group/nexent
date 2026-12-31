@@ -23,23 +23,23 @@ case:
     expected: 每个Tab使用当前租户上下文。
   - order: 2
     action: 在模型 Tab 的列表中定位预置可用模型，确认其可见。
-    expected: 切租户无旧缓存残留。
+    expected: 模型列表中可以定位独占别名样本。
   - order: 3
-    action: 在智能体、Skills Tab 搜索本用例资源；在 MCP Tab 列表中定位本用例服务，确认均可见。
-    expected: 专业CRUD由各模块Journey。
+    action: 在智能体、技能 Tab 搜索本用例资源；在 MCP Tab 列表中定位本用例服务，确认均可见。
+    expected: 目标租户的智能体、MCP 和技能均可见。
   - order: 4
-    action: 打开一个详情/操作菜单后关闭。
-    expected: 专业CRUD由各模块Journey。
+    action: 打开当前模型的编辑窗口并取消，确认窗口关闭。
+    expected: 编辑模型窗口打开且取消后关闭。
   - order: 5
     action: 切换到另一租户，确认目标租户专属资源不出现。
-    expected: 专业CRUD由各模块Journey。
+    expected: 四个列表中均无目标租户的专属样本。
   - order: 6
     action: 切回目标租户并刷新，确认资源列表重新加载正确。
-    expected: 专业CRUD由各模块Journey。
+    expected: 刷新后仍可定位目标租户模型。
   expected_results:
   - 每个Tab使用当前租户上下文。
   - 切租户无旧缓存残留。
-  - 专业CRUD由各模块Journey。
+  - 取消编辑后模型窗口关闭，不保存改动。
   forbidden_side_effects: []
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
@@ -49,14 +49,14 @@ case:
   journey:
   - 选择目标租户。
   - 在模型 Tab 的列表中定位预置可用模型，确认其可见。
-  - 在智能体、Skills Tab 搜索本用例资源；在 MCP Tab 列表中定位本用例服务，确认均可见。
-  - 打开一个详情/操作菜单后关闭。
+  - 在智能体、技能 Tab 搜索本用例资源；在 MCP Tab 列表中定位本用例服务，确认均可见。
+  - 打开当前模型的编辑窗口并取消，确认窗口关闭。
   - 切换到另一租户，确认目标租户专属资源不出现。
   - 切回目标租户并刷新，确认资源列表重新加载正确。
   final_business_result:
   - 每个Tab使用当前租户上下文。
   - 切租户无旧缓存残留。
-  - 专业CRUD由各模块Journey。
+  - 取消编辑后模型窗口关闭，不保存改动。
   failure_evidence:
   - '${NEXENT_TEST_HOME}/runs/{run_id}/playwright/PW-RESOURCE-04/
 
@@ -65,3 +65,16 @@ case:
     - console.log / network.har / failure.json
 
     - 涉及协议时关联 wire/*.jsonl；涉及下载时保留 downloads/'
+  acceptance:
+  - id: AC-01
+    description: 目标租户下可以定位四类独占资源
+    steps: [1, 2, 3]
+    expected_results: [1]
+  - id: AC-02
+    description: 进入模型编辑窗口并取消后窗口关闭
+    steps: [4]
+    expected_results: [3]
+  - id: AC-03
+    description: 跨租户隔离四类样本并在切回刷新后恢复模型
+    steps: [5, 6]
+    expected_results: [2]

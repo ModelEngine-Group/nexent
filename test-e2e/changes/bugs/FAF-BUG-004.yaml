@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: FAF-BUG-004
+  change_type: bugfix
+  bug_id: FAF-BUG-004
+  title: Final answer precedes reasoning after retry
+  description: Discard a superseded step's unconfirmed answer from live chat and when promoting a direct answer for persistence.
+  observed_behavior: The accepted answer can reuse an earlier live slot. A direct answer can also be saved alongside an earlier rejected candidate, so refresh combines the texts in that earlier slot.
+  expected_behavior: The retry warning and reasoning appear before the accepted answer in live chat and refreshed history.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing attempt coverage only exercises explicit rollback, without a streamed candidate superseded by a new step.
+  feature_contract_changed: false
+  affected_features:
+    existing: [FAF-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [FAF-D4-001]
+    added: []
+    modified: [FAF-D1-002, FAF-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Live rendering, persistence and history loading must agree for both tagged and directly reclassified retry answers.
+    behaviors:
+      - Drop the rejected candidate while retaining the warning and placing retry reasoning ahead of the accepted answer.
+      - Preserve same-step completion, explicit rollback and failed partial previews.
+      - Preserve streamed skill file and summary updates when removing a stale answer.
+      - When an empty completion promotes the retry body, discard earlier candidates from the same invocation while preserving warnings and sibling answers.
+    test_selectors:
+      - frontend/tests/workbench/UnifiedOutputStream.test.ts
+      - frontend/tests/workbench/CompleteAnswerPreview.test.ts
+      - frontend/tests/workbench/SkillCreationReasoningStream.test.ts
+      - test/backend/utils/test_final_answer_projection.py
+  notes: Extends FAF-001 AC-004 without changing the persisted message format or the formal Case acceptance contract.

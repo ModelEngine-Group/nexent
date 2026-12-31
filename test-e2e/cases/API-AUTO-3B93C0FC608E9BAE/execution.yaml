@@ -4,9 +4,16 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-3B93C0FC608E9BAE
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Read-only requests with existing isolated identities. No test data to clean up.
 preparation:
   families: []
   anchors: true
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-1:
+  - test_skill_repository_filters_and_mine_counts_contract
+  AC-2:
+  - test_skill_repository_filters_and_mine_counts_contract
+  AC-3:
+  - test_skill_repository_filters_and_mine_counts_contract

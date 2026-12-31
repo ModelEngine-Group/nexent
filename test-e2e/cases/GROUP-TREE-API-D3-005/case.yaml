@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D3
+module: GROUP-TREE
+case:
+  case_id: GROUP-TREE-API-D3-005
+  feature_id: GROUP-TREE-API
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids: [GROUP-TREE-API-RULE-009]
+  title: Moving a group preserves direct memberships and member counts so permissions do not propagate
+  type: INTEGRATION
+  priority: P0
+  status: blocked
+  automation: automated
+  objective: Prove over real PostgreSQL that a move never alters a member's direct group memberships
+    or the group's member count, the inputs to every permission judgment, so hierarchy changes do not
+    propagate roles or grants.
+  preconditions:
+  - The deployed Nexent stack and PostgreSQL are running with the 021 hierarchy columns present.
+  - Machine-local test-home supplies tenant_a_admin and tenant_a_user identities.
+  test_data:
+    profile: mock
+    identities: [tenant_a_admin, tenant_a_user]
+  integration_boundary:
+  - management group API router
+  - move_group service (path/parent only)
+  - deployed PostgreSQL tenant_group_user_t membership rows and tree user_count
+  steps:
+  - order: 1
+    action: Create a group with one direct member under an old parent and record the member's direct
+      group set and the group's member count.
+    expected: The member belongs directly to the group and the count is 1.
+  - order: 2
+    action: Move the group under a new parent, then re-read the member's direct group set and count.
+    expected: The direct group set and the member count are identical to before the move.
+  expected_results:
+  - A member's direct group memberships are unchanged by a move of a group they belong to.
+  - The moved group's direct member count is unchanged, so permission inputs do not propagate along hierarchy.
+  observations:
+  - The member's direct group_id set is equal before and after the move.
+  - The moved group's user_count is equal before and after the move.
+  forbidden_side_effects:
+  - A move writes no membership, role or grant; only the case-owned group paths change.
+  cleanup:
+  - Delete created groups in reverse order through the real endpoint and soft-delete tracked groups and memberships.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: A move preserves a member's direct group memberships and the group's member count.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

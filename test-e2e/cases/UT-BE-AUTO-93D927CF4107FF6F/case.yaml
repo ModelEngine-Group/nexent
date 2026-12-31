@@ -27,7 +27,7 @@ case:
     action: 在本地工作区读取与“Agent 跨租户导入模型三级回退”相关的固定 fixture/配置；测试代码不得读取生产凭据。
     expected: model_ids 与 model_display_names 均为空时返回 None，调用方 import_agent_by_agent_id 跳过持久化模型 id。
   - order: 2
-    action: 直接导入 backend/management/services/agent/management.py 中的 _resolve_model_ids_with_fallback，并对 get_model_by_model_id、get_model_id_by_display_name、tenant_config_manager.get_model_config
+    action: 直接导入 backend/management/services/agent/catalog.py 中的 _resolve_model_ids_with_fallback，并对 get_model_by_model_id、get_model_id_by_display_name、tenant_config_manager.get_model_config
       注入最小 mock/fixture。
     expected: 显式 model_ids 逐项校验目标租户目录，无效 id 被丢弃、有效 id 保留且保持原始顺序。
   - order: 3

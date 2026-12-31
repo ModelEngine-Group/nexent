@@ -24,7 +24,7 @@ change:
     retired: []
   traditional_ut:
     decision: add
-    test_selectors: [frontend/tests/workbench/TagFilterControls.test.tsx]
+    test_selectors: [frontend/tests/workbench/GroupedTagFilter.test.tsx]
     behaviors:
       - Real Ant Design dropdown stays inside its field anchor during multi-selection and selected-condition removal.
       - Predicate values remain correct when adding or removing conditions.

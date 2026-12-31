@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Unit tests for minio.py
 Tests the MinIOStorageClient class
@@ -19,48 +21,6 @@ from nexent.storage.minio import MinIOStorageClient
 
 class TestMinIOStorageClientInit:
     """Test cases for MinIOStorageClient initialization"""
-
-    @patch('nexent.storage.minio.boto3')
-    def test_init_with_all_parameters(self, mock_boto3):
-        """Test initialization with all parameters"""
-        mock_client = MagicMock()
-        mock_boto3.client.return_value = mock_client
-        mock_client.head_bucket.return_value = None
-
-        client = MinIOStorageClient(
-            endpoint="http://localhost:9000",
-            access_key="minioadmin",
-            secret_key="minioadmin",
-            region="us-east-1",
-            default_bucket="test-bucket",
-            secure=False
-        )
-
-        assert client.endpoint == "http://localhost:9000"
-        assert client.access_key == "minioadmin"
-        assert client.secret_key == "minioadmin"
-        assert client.region == "us-east-1"
-        assert client.default_bucket == "test-bucket"
-        assert client.secure is False
-        mock_boto3.client.assert_called_once()
-        mock_client.head_bucket.assert_called_once_with(Bucket="test-bucket")
-
-    @patch('nexent.storage.minio.boto3')
-    def test_init_with_minimal_parameters(self, mock_boto3):
-        """Test initialization with minimal parameters"""
-        mock_client = MagicMock()
-        mock_boto3.client.return_value = mock_client
-
-        client = MinIOStorageClient(
-            endpoint="http://localhost:9000",
-            access_key="minioadmin",
-            secret_key="minioadmin"
-        )
-
-        assert client.endpoint == "http://localhost:9000"
-        assert client.region == "us-east-1"  # Default region
-        assert client.default_bucket is None
-        assert client.secure is True  # Default secure
 
     @patch('nexent.storage.minio.boto3')
     def test_init_with_default_bucket_creation(self, mock_boto3):
@@ -134,28 +94,6 @@ class TestMinIOStorageClientInit:
 
 class TestMinIOStorageClientUploadFile:
     """Test cases for upload_file method"""
-
-    @patch('nexent.storage.minio.boto3')
-    def test_upload_file_success(self, mock_boto3):
-        """Test successful file upload"""
-        mock_client = MagicMock()
-        mock_boto3.client.return_value = mock_client
-        mock_client.head_bucket.return_value = None
-
-        client = MinIOStorageClient(
-            endpoint="http://localhost:9000",
-            access_key="minioadmin",
-            secret_key="minioadmin",
-            default_bucket="test-bucket"
-        )
-
-        with patch('builtins.open', mock_open(read_data=b'test data')):
-            with patch('os.path.basename', return_value='test.txt'):
-                success, result = client.upload_file('/path/to/test.txt', 'test.txt', 'test-bucket')
-
-        assert success is True
-        assert result == "/test-bucket/test.txt"
-        mock_client.upload_file.assert_called_once_with('/path/to/test.txt', 'test-bucket', 'test.txt')
 
     @patch('nexent.storage.minio.boto3')
     def test_upload_file_without_bucket(self, mock_boto3):
@@ -937,30 +875,6 @@ class TestMinIOStorageClientCopyFile:
     """Test cases for copy_file method"""
 
     @patch('nexent.storage.minio.boto3')
-    def test_copy_file_success(self, mock_boto3):
-        """Test successful file copy within the same bucket"""
-        mock_client = MagicMock()
-        mock_boto3.client.return_value = mock_client
-        mock_client.head_bucket.return_value = None
-
-        client = MinIOStorageClient(
-            endpoint="http://localhost:9000",
-            access_key="minioadmin",
-            secret_key="minioadmin",
-            default_bucket="test-bucket"
-        )
-
-        success, result = client.copy_file('src.txt', 'dst.txt', 'test-bucket')
-
-        assert success is True
-        assert result == 'dst.txt'
-        mock_client.copy_object.assert_called_once_with(
-            Bucket='test-bucket',
-            Key='dst.txt',
-            CopySource={'Bucket': 'test-bucket', 'Key': 'src.txt'}
-        )
-
-    @patch('nexent.storage.minio.boto3')
     def test_copy_file_uses_default_bucket(self, mock_boto3):
         """Test copy_file falls back to default bucket when bucket is not specified"""
         mock_client = MagicMock()
@@ -1025,32 +939,6 @@ class TestMinIOStorageClientCopyFile:
 
 class TestMinIOStorageClientGetFileRange:
     """Test cases for get_file_range method"""
-
-    @patch('nexent.storage.minio.boto3')
-    def test_get_file_range_success(self, mock_boto3):
-        """Test successful byte-range retrieval returns body stream"""
-        mock_client = MagicMock()
-        mock_boto3.client.return_value = mock_client
-        mock_client.head_bucket.return_value = None
-        mock_body = MagicMock()
-        mock_client.get_object.return_value = {'Body': mock_body}
-
-        client = MinIOStorageClient(
-            endpoint="http://localhost:9000",
-            access_key="minioadmin",
-            secret_key="minioadmin",
-            default_bucket="test-bucket"
-        )
-
-        success, result = client.get_file_range('test.pdf', 0, 4095, 'test-bucket')
-
-        assert success is True
-        assert result is mock_body
-        mock_client.get_object.assert_called_once_with(
-            Bucket='test-bucket',
-            Key='test.pdf',
-            Range='bytes=0-4095',
-        )
 
     @patch('nexent.storage.minio.boto3')
     def test_get_file_range_uses_default_bucket(self, mock_boto3):

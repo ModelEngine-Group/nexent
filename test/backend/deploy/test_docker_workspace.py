@@ -3,12 +3,96 @@
 """Unit coverage for Docker data root and agent workspace initialization."""
 
 import os
+import re
+import shutil
 import stat
 import subprocess
 
 import pytest
 
-from .test_workbench_publication import BASH, run_shell, shell_function
+from .test_workbench_publication import BASH, REPO, run_shell, shell_function
+
+
+@pytest.mark.parametrize(
+    "components,mode,directory,tls_status,hash_status,expected_calls,expected_result",
+    [
+        ("infrastructure", "disabled", "conflict", 0, 0, [], ("", "", "")),
+        ("infrastructure,application", "disabled", "missing", 0, 0, ["tls"], ("disabled", "false", "")),
+        ("application", "custom", "existing", 0, 0, ["tls", "hash:fixture.pem"], ("custom", "true", "fixture-hash")),
+        ("application", "disabled", "conflict", 0, 0, [], None),
+        ("application", "disabled", "missing", 7, 0, ["tls"], None),
+        ("application", "custom", "existing", 0, 9, ["tls", "hash:fixture.pem"], None),
+    ],
+    ids=["without-web", "create-http", "preserve-https", "route-directory-conflict", "tls-fails", "hash-fails"],
+)
+def test_docker_prepares_custom_web_routes_before_tls(
+    tmp_path, monkeypatch, components, mode, directory, tls_status, hash_status, expected_calls, expected_result,
+):
+    root = tmp_path / "nexent data"
+    routes = root / "nginx/routes.d"
+    fragment = routes / "reports.conf"
+    config = "location /reports/ { proxy_pass http://reports:8080/; }\n"
+    if directory == "existing":
+        routes.mkdir(parents=True)
+        fragment.write_text(config, encoding="utf-8")
+    elif directory == "conflict":
+        routes.parent.mkdir(parents=True)
+        routes.write_text("keep existing file", encoding="utf-8")
+
+    calls = tmp_path / "prepare-calls"
+    monkeypatch.setenv("ROOT_DIR", root.as_posix())
+    monkeypatch.setenv("WEB_TEST_COMPONENTS", components)
+    monkeypatch.setenv("DEPLOYMENT_HTTPS_MODE", mode)
+    monkeypatch.setenv("WEB_TEST_CALLS", calls.as_posix())
+    monkeypatch.setenv("WEB_TEST_TLS_STATUS", str(tls_status))
+    monkeypatch.setenv("WEB_TEST_HASH_STATUS", str(hash_status))
+
+    main = shell_function("docker", "main_deploy")
+    routes_setup = main.index('mkdir -p "$ROOT_DIR/nginx/routes.d"')
+    start = main.rindex('  if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then', 0, routes_setup)
+    end = main.index("\n  fi\n", routes_setup) + len("\n  fi\n")
+    result = run_shell(r'''
+DEPLOYMENT_COMPONENTS="$WEB_TEST_COMPONENTS"
+unset NEXENT_HTTPS_MODE NEXENT_AUTH_COOKIE_SECURE NEXENT_WEB_TLS_CERT_SHA256
+# Some mkdir implementations omit the conflicting path from their diagnostic.
+mkdir() {
+  command mkdir "$@" 2>/dev/null || {
+    printf '%s\n' 'mkdir: Already exists' >&2
+    return 1
+  }
+}
+deployment_https_prepare() {
+  printf '%s\n' tls >> "$WEB_TEST_CALLS"
+  [ -d "$ROOT_DIR/nginx/routes.d" ] || return 1
+  DEPLOYMENT_HTTPS_CERT_PATH=fixture.pem
+  return "$WEB_TEST_TLS_STATUS"
+}
+deployment_sha256_file() {
+  printf 'hash:%s\n' "$1" >> "$WEB_TEST_CALLS"
+  printf '%s\n' fixture-hash
+  return "$WEB_TEST_HASH_STATUS"
+}
+''' + main[start:end] + r'''
+printf '%s\n' "${NEXENT_HTTPS_MODE:-}|${NEXENT_AUTH_COOKIE_SECURE:-}|${NEXENT_WEB_TLS_CERT_SHA256:-}"
+''')
+
+    assert (calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []) == expected_calls
+    if expected_result is None:
+        assert result.returncode == 1
+        assert not result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "|".join(expected_result)
+
+    if directory == "conflict":
+        assert routes.read_text(encoding="utf-8") == "keep existing file"
+        if expected_result is None:
+            assert "mkdir" in result.stderr.lower() and "exists" in result.stderr.lower()
+            assert routes.as_posix() in result.stderr
+    else:
+        assert routes.is_dir()
+    if directory == "existing":
+        assert fragment.read_text(encoding="utf-8") == config
 
 
 @pytest.fixture
@@ -103,7 +187,7 @@ def test_prepare_agent_workspace(tmp_path, state):
         workspace.write_text("existing-file", encoding="utf-8")
     original_root_mode = stat.S_IMODE(root.stat().st_mode)
 
-    functions = ("prepare_agent_workspace", "prepare_directory_and_data")
+    functions = ("prepare_agent_workspace", "refresh_official_skills", "prepare_directory_and_data")
     definitions = "\n".join(shell_function("docker", name) for name in functions)
     script = definitions + r'''
 ROOT_DIR="$1"
@@ -112,7 +196,6 @@ SQL_DIR="$ROOT_DIR/sql"
 DOCKER_ASSETS_DIR="$ROOT_DIR/assets"
 create_dir_with_permission() { :; }
 prepare_project_config_dir() { echo "PROJECT_CONFIG_STARTED"; }
-migrate_legacy_project_config() { :; }
 chmod() {
   if [ "${!#}" = "$ROOT_DIR/agent-workspace" ]; then
     echo "WORKSPACE_CHMOD"
@@ -151,3 +234,108 @@ prepare_directory_and_data
         assert ("WORKSPACE_CHMOD" in result.stdout) == (state != "ready")
         if has_existing_data:
             assert stat.S_IMODE(data.stat().st_mode) == 0o600
+
+
+def test_official_resources_use_only_data_root(tmp_path):
+    root = tmp_path / "custom data"
+    assets = tmp_path / "assets"
+    for folder in ("scripts", "volumes", "official-skills-zip"):
+        (assets / folder).mkdir(parents=True)
+    (assets / "scripts/example.py").touch()
+    (assets / "init.sql").touch()
+    archive = assets / "official-skills-zip/bundled.zip"
+    archive.write_bytes(b"v1")
+    env = dict(os.environ, ROOT_DIR=str(root), HOME=str(tmp_path), SQL_DIR=str(assets),
+               DOCKER_ASSETS_DIR=str(assets), NEXENT_USER_DIR=str(tmp_path / "unused"), NEXENT_UPGRADE_DIR="")
+    functions = ("create_dir_with_permission", "prepare_agent_workspace", "refresh_official_skills",
+                 "prepare_directory_and_data")
+    script = "\n".join(shell_function("docker", name) for name in functions) + r'''
+prepare_project_config_dir() { :; }
+prepare_directory_and_data
+'''
+    result = run_shell(script, env)
+    assert result.returncode == 0, result.stderr
+    assert (root / "official-skills-zip/bundled.zip").read_bytes() == b"v1"
+    protected = [root / name / "PG_VERSION" for name in ("postgresql/data", "volumes/db/data")]
+    for path in protected:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("15")
+        if os.name == "posix":
+            path.parent.chmod(0o700)
+            path.chmod(0o600)
+    profile = root / "official-agents/custom"
+    profile.write_text("preserve")
+    archive.write_bytes(b"v2")
+    result = run_shell(script, env)
+    assert result.returncode == 0, result.stderr
+    assert (root / "official-skills-zip/bundled.zip").read_bytes() == b"v2"
+    assert profile.read_text() == "preserve"
+    for path in protected:
+        assert path.read_text() == "15"
+        if os.name == "posix":
+            assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not (tmp_path / "unused").exists()
+    assert not (tmp_path / "nexent").exists()
+
+
+def test_uninstall_only_cleans_managed_data_subdirectories(tmp_path):
+    root = tmp_path / "custom data"
+    legacy = tmp_path / "nexent"
+    legacy.mkdir()
+    (legacy / "README.md").write_text("checkout")
+    managed = {"official-skills-zip", "official-agents", "agent-workspace"}
+    for compose in (REPO / "deploy/docker/compose").glob("docker-compose*.yml"):
+        managed.update(re.findall(r"^\s*-\s+\$\{ROOT_DIR[^}]*\}/([\w.-]+)", compose.read_text(encoding="utf-8"), re.M))
+    for folder in managed | {"unrelated"}:
+        (root / folder).mkdir(parents=True)
+    (root / ".nexent-upgrade.lock").touch()
+    source = (REPO / "deploy/docker/uninstall.sh").read_text(encoding="utf-8")
+    cleanup = re.search(r"^remove_nexent_data_dirs\(\) \{.*?^\}", source, re.MULTILINE | re.DOTALL)
+    result = run_shell(cleanup.group() + "\nremove_nexent_data_dirs",
+                       dict(os.environ, ROOT_DIR=str(root), HOME=str(tmp_path), DEPLOYMENT_LANGUAGE="en"))
+    assert result.returncode == 0, result.stderr
+    assert list(root.iterdir()) == [root / "unrelated"]
+    assert (legacy / "README.md").read_text() == "checkout"
+
+
+@pytest.mark.parametrize("broken_archive", [False, True])
+def test_official_agents_stream_profiles_to_workspace_pvc(tmp_path, broken_archive):
+    deploy = tmp_path / "deploy"
+    profile = deploy / "official-agents/example"
+    profile.mkdir(parents=True)
+    (profile / "agent.json").write_text("{}")
+    (profile / ".metadata").write_text("copied")
+    script = shutil.copy2(REPO / "deploy/deploy-official-agents.sh", deploy)
+    pvc = tmp_path / "fake pvc"
+    previous = pvc / "official-agents/example"
+    previous.mkdir(parents=True)
+    (previous / "old").touch()
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(r'''#!/bin/bash
+set -eu
+case "$*" in
+  "exec -i -n demo deployment/nexent-config -- sh -ec "*)
+    shift 6
+    [ "${@: -2:1}" = /mnt/nexent/official-agents ]
+    if [ "$BROKEN" = True ]; then exec sh -ec "$3" _ "$PVC/official-agents" "$6" </dev/null; fi
+    exec sh -ec "$3" _ "$PVC/official-agents" "$6" ;;
+  "exec deployment/nexent-config -n demo -- curl "*)
+    test -f "$PVC/official-agents/example/agent.json"
+    echo '{"synchronized":1}' > "$PVC/synced"
+    cat "$PVC/synced" ;;
+  *) exit 2 ;;
+esac
+''')
+    kubectl.chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path), PVC=str(pvc), BROKEN=str(broken_archive),
+               PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    result = subprocess.run([BASH, script, "--kubernetes", "--namespace", "demo"], env=env,
+                            input="all\n", text=True, capture_output=True, timeout=15)
+    assert (result.returncode != 0) == broken_archive, result.stdout + result.stderr
+    assert not (tmp_path / "nexent").exists()
+    assert not list(pvc.glob(".official-agents.*"))
+    assert (previous / "old").exists() == broken_archive
+    assert (pvc / "synced").exists() != broken_archive
+    if not broken_archive:
+        assert (previous / ".metadata").read_text() == "copied"

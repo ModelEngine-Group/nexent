@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-CHILD-CONTEXT-ISOLATION-20261224
+  change_type: bugfix
+  bug_id: PLAN-CHILD-CONTEXT-ISOLATION-20261224
+  title: Keep the parent planning context out of child invocations
+  description: Isolate host-owned tool state when constructing a child run.
+  observed_behavior: Children copied the parent local_tool_context and Jiuwen tried to start the same PlanningRun again before calling the model.
+  expected_behavior: Child invocations start without the parent context. The parent still owns its plan, event sink and single-start guard.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing child isolation tests cover model, history and workspace state. Existing planning tests cover parent plan execution without dispatching children.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-059]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Three child invocations reach execution with an active parent plan.
+    - The parent retains its existing plan and rejects a second begin call while allowing normal progress updates.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_planning_runtime.py::test_parallel_children_leave_the_started_parent_plan_owned_by_root
+    reason: The SDK run boundary reproduces the ownership error deterministically. Local conversation 1245 is the separate deployment smoke check.
+  notes: The existing runtime-sandbox-subagent-invocation-isolation design owns the isolation boundary. AGT-025 covers a root plan and an MCP dependency, so its contract does not acquire a child-invocation scenario for this fix.

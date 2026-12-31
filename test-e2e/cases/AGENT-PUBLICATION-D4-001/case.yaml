@@ -27,7 +27,8 @@ case:
     expected: Saved description remains present and exactly one workflow tab is selected throughout.
   - order: 3
     action: Publish an owned version and inspect the publication page.
-    expected: The current editor URL remains unchanged; all three access sections and the curl example start expanded.
+    expected: The editor stays on the publication page. All three access sections and the curl example start
+      expanded. The example calls /nb/v1/chat/run under the current Web origin and deployment prefix.
   - order: 4
     action: Collapse and reopen each access section.
     expected: Each section independently toggles aria-expanded and content visibility; the curl example remains

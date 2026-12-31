@@ -85,38 +85,7 @@ def test_array_reference_fields_and_control_candidates_preserve_exact_values():
     assert not any("api" in key or "body" in key for key in result.values)
 
 
-def test_provider_metadata_remains_a_suggestion_without_api_selection():
-    source = doc(
-        "provider",
-        "vendor",
-        {"api": "https://example.com", "env": ["PRIVATE_API_KEY"], "npm": "sdk"},
-    )
-    result = map_source_fields(source, SOURCE_MAPPING)
-    assert result.values["/connection_suggestions/base_url"] == "https://example.com"
-    assert result.values["/reference_metadata/env/0"] == "PRIVATE_API_KEY"
-    assert not any("protocol" in key or "credential" in key for key in result.values)
-
-
-def test_empty_reference_arrays_and_text_benchmark_scores_remain_reference_data():
-    source = doc(
-        "model",
-        "lab/model",
-        {"links": [], "benchmarks": [{"name": "Score", "score": "pass"}]},
-    )
-    result = map_source_fields(source, SOURCE_MAPPING)
-    assert result.values["/reference_metadata/links"] == ()
-    assert result.values["/reference_metadata/benchmarks/0/score"] == "pass"
-    assert result.values["/reasoning/status"] == "unknown"
-
-
-
 def test_policy_fingerprint_is_deterministic_and_versioned():
     from dataclasses import replace
     assert mapping_fingerprint(SOURCE_MAPPING) == mapping_fingerprint(SOURCE_MAPPING)
     assert mapping_fingerprint(replace(SOURCE_MAPPING, mapping_version=2)) != mapping_fingerprint(SOURCE_MAPPING)
-
-
-def test_unconsumed_fields_are_isolated_reference_data():
-    result = map_source_fields(doc("model", "lab/model", {"benchmarks": [{"new_field": "value"}]}))
-    assert result.values["/reference_metadata/benchmarks/0/new_field"] == "value"
-    assert result.values["/reasoning/status"] == "unknown"

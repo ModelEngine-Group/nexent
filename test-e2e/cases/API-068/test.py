@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 agent version and repository state-machine contracts."""
 
 from __future__ import annotations
@@ -59,7 +61,8 @@ async def test_agent_version_endpoints_reject_missing_agent_version_and_cross_te
     async with client("config", token=tenant_a_admin.access_token) as other:
         isolated = await other.get(f"/agent/{absent_numeric_id(__name__)}/current_version")
     assert_status(missing, 404)
-    assert_status(bad_publish, 400)
+    assert_status(bad_publish, 404)
+    assert bad_publish.json()["message"]["code"] == "agent_not_found"
     assert_status(isolated, 404)
 
 

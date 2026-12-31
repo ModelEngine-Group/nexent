@@ -62,6 +62,10 @@ vi.mock("@/hooks/useNotifications", () => ({
     isPending: false,
   }),
 }));
+vi.mock("@/lib/auth", () => ({
+  getEffectiveRoutePath: (path: string) =>
+    path.replace(/^\/(zh|en)(?=\/|$)/, "") || "/",
+}));
 vi.mock("@/lib/authEvents", () => ({ authEvents: { on: () => () => {} } }));
 vi.mock("@/components/auth/avatarDropdown", () => ({
   AvatarDropdown: ({
@@ -155,7 +159,7 @@ test("uses homepage title and logo instead of system branding", () => {
   expect(home).not.toHaveTextContent("System brand");
   expect(home.querySelector("img")).toHaveAttribute(
     "src",
-    "/home-logo.png?v=abc"
+    "/api/web_branding/assets/home-logo.png?v=abc"
   );
   expect(home.querySelector("img")).toHaveClass("w-10", "h-10");
 });
@@ -173,7 +177,7 @@ test("reads legacy homepage values but explicit empty settings clear them", () =
   expect(home).toHaveTextContent("Legacy home");
   expect(home.querySelector("img")).toHaveAttribute(
     "src",
-    "/browser-tab-logo.png?v=abc"
+    "/api/web_branding/assets/browser-tab-logo.png?v=abc"
   );
   act(() =>
     useGlobalConfigStore
@@ -183,7 +187,7 @@ test("reads legacy homepage values but explicit empty settings clear them", () =
   expect(home).toHaveTextContent("");
   expect(home.querySelector("img")).toHaveAttribute(
     "src",
-    "/modelengine-logo.png"
+    "/api/web_branding/assets/modelengine-logo.png"
   );
 });
 
@@ -196,7 +200,7 @@ test("falls back to the system image when a homepage logo fails to load", () => 
     .getByRole("link", { name: "sidebar.homePage" })
     .querySelector("img")!;
   fireEvent.error(logo);
-  expect(logo).toHaveAttribute("src", "/modelengine-logo.png");
+  expect(logo).toHaveAttribute("src", "/api/web_branding/assets/modelengine-logo.png");
 });
 function setup(onPinnedChange?: (pinned: boolean) => void) {
   const result = render(<SideNavigation onPinnedChange={onPinnedChange} />);
@@ -301,6 +305,26 @@ test("unmount releases the pinned layout reservation for standalone pages", () =
   expect(onPinnedChange).toHaveBeenLastCalledWith(true);
   unmount();
   expect(onPinnedChange).toHaveBeenLastCalledWith(false);
+});
+
+test("shows only the unified repository even when legacy routes are authorized", () => {
+  state.routes = [
+    "/resource-space",
+    "/agent-space",
+    "/mcp-space",
+    "/skill-space",
+  ];
+  setup();
+  expect(
+    screen.getByRole("button", { name: "sidebar.resourceSpace" })
+  ).toBeInTheDocument();
+  for (const name of [
+    "sidebar.agentSpace",
+    "sidebar.mcpSpace",
+    "sidebar.skillSpace",
+  ]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
 });
 
 test.each([

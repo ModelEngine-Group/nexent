@@ -38,11 +38,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
+import { usePermission } from "@/hooks/permission/usePermission";
+import { useBlocker } from "react-router";
 
 import { Can } from "@/components/permission/Can";
 import { useTenantMemorySettings } from "@/hooks/memory/useTenantMemorySettings";
 import { DreamingConfigCards } from "./DreamingConfigCards";
-import { LongTermMemoryPanel } from "./LongTermMemoryPanel";
+import { LongTermMemoryPanel, type DraftSaveState } from "./LongTermMemoryPanel";
 import { ProviderConfigCard } from "./ProviderConfigCard";
 import {
   loadMemoryConfig,
@@ -50,12 +52,12 @@ import {
   setMemorySwitch,
   subscribeMemorySwitch,
   type MemoryConfig,
+  type LongTermScope,
 } from "@/services/memoryService";
 import {
   createMemoryRecord,
   deleteMemoryRecord,
   listMemoryRecords,
-  synchronizeMemoryRecordStatuses,
   updateMemoryRecord,
   type MemoryRecord,
   type MemoryScope,
@@ -130,7 +132,32 @@ export function MemoryManager() {
   const { message, modal } = App.useApp();
   const { token } = theme.useToken();
   const { t } = useTranslation("common");
+  const { can, isReady } = usePermission();
+  const canEditMemory = can("mem.tenant:edit");
+  const canCreateMemory = can("mem.tenant:create");
+  const canViewMemory = can("mem.tenant:view");
   const [activeTab, setActiveTab] = useState<TabKey>("base");
+  const [visitedLongTerm, setVisitedLongTerm] = useState({ tenant: false, user: false });
+  const [draftSaveStates, setDraftSaveStates] = useState<Record<LongTermScope, DraftSaveState>>({
+    tenant: "idle",
+    user: "idle",
+  });
+  const reportDraftSaveState = useCallback((scope: LongTermScope, state: DraftSaveState) => {
+    setDraftSaveStates((previous) => ({ ...previous, [scope]: state }));
+  }, []);
+  const hasPendingDraft = Object.values(draftSaveStates).some((state) => state !== "idle");
+  const hasFailedDraft = Object.values(draftSaveStates).includes("failed");
+  const blocker = useBlocker(hasPendingDraft);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (hasFailedDraft) {
+      blocker.reset();
+      message.error(t("memory.longTerm.draftSaveFailed"));
+    } else if (!hasPendingDraft) {
+      blocker.proceed();
+    }
+  }, [blocker, hasFailedDraft, hasPendingDraft, message, t]);
+
   const [recordsByScope, setRecordsByScope] = useState(emptyRecordsByScope);
   const [config, setConfig] = useState<MemoryConfig>(defaultConfig);
   const [query, setQuery] = useState("");
@@ -160,17 +187,16 @@ export function MemoryManager() {
 
   const refreshRecords = useCallback(
     async (targetScope: MemoryScope) => {
+      // The record APIs require the view grant; without it show the no-access
+      // state instead of firing requests that would only return 403.
+      if (!isReady || !canViewMemory) return;
       setLoadingByScope((current) => ({ ...current, [targetScope]: true }));
       try {
         const nextRecords = await listMemoryRecords(targetScope);
-        const syncResult = await synchronizeMemoryRecordStatuses(nextRecords);
         setRecordsByScope((current) => ({
           ...current,
-          [targetScope]: syncResult.records,
+          [targetScope]: nextRecords,
         }));
-        if (syncResult.failedCount > 0) {
-          message.warning(t("memory.manager.refreshPartialFail"));
-        }
       } catch {
         message.error(t("memory.manager.loadListFailed"));
       } finally {
@@ -180,10 +206,15 @@ export function MemoryManager() {
         }));
       }
     },
-    [message]
+    [message, t, isReady, canViewMemory]
   );
 
   useEffect(() => {
+    if (!isReady) return;
+    if (!canViewMemory) {
+      setConfigLoading(false);
+      return;
+    }
     let active = true;
     loadMemoryConfig()
       .then((nextConfig) => {
@@ -195,7 +226,7 @@ export function MemoryManager() {
     return () => {
       active = false;
     };
-  }, [message, t]);
+  }, [message, t, isReady, canViewMemory]);
 
   useEffect(() => {
     void refreshRecords("agent");
@@ -470,36 +501,39 @@ export function MemoryManager() {
       key: "actions",
       align: "right",
       width: scope === "agent" ? 72 : 112,
-      render: (_, record) => (
-        <Space size={4}>
-          <Tooltip
-            title={
-              scope === "agent" && record.embedding_compatible === false
-                ? t("memory.manager.editIncompatibleTooltip")
-                : t("memory.manager.editTooltip")
-            }
-          >
-            <Button
-              type="text"
-              aria-label={t("memory.manager.editAriaLabel")}
-              icon={<Edit3 size={17} />}
-              disabled={
+      render: (_, record) => {
+        if (scope === "tenant" && !canEditMemory) return null;
+        return (
+          <Space size={4}>
+            <Tooltip
+              title={
                 scope === "agent" && record.embedding_compatible === false
+                  ? t("memory.manager.editIncompatibleTooltip")
+                  : t("memory.manager.editTooltip")
               }
-              onClick={() => openEdit(record)}
-            />
-          </Tooltip>
-          <Tooltip title={t("memory.manager.deleteTooltip")}>
-            <Button
-              type="text"
-              danger
-              aria-label={t("memory.manager.deleteAriaLabel")}
-              icon={<Trash2 size={17} />}
-              onClick={() => confirmDelete(record)}
-            />
-          </Tooltip>
-        </Space>
-      ),
+            >
+              <Button
+                type="text"
+                aria-label={t("memory.manager.editAriaLabel")}
+                icon={<Edit3 size={17} />}
+                disabled={
+                  scope === "agent" && record.embedding_compatible === false
+                }
+                onClick={() => openEdit(record)}
+              />
+            </Tooltip>
+            <Tooltip title={t("memory.manager.deleteTooltip")}>
+              <Button
+                type="text"
+                danger
+                aria-label={t("memory.manager.deleteAriaLabel")}
+                icon={<Trash2 size={17} />}
+                onClick={() => confirmDelete(record)}
+              />
+            </Tooltip>
+          </Space>
+        );
+      },
     },
   ];
 
@@ -530,24 +564,27 @@ export function MemoryManager() {
                 )}
               </div>
             </Flex>
-            <Switch
-              aria-label={t("memoryManageModal.memoryAbility")}
-              aria-describedby={
-                tenantMemoryHint ? "personal-memory-tenant-status" : undefined
-              }
-              checked={config.memoryEnabled}
-              disabled={tenantMemory?.enabled !== true || tenantMemoryError}
-              style={
-                tenantMemoryDisabled && config.memoryEnabled
-                  ? { backgroundColor: token.colorTextTertiary }
-                  : undefined
-              }
-              loading={savingConfig}
-              onChange={updateMemoryEnabled}
-            />
+            {canEditMemory && (
+              <Switch
+                aria-label={t("memoryManageModal.memoryAbility")}
+                aria-describedby={
+                  tenantMemoryHint ? "personal-memory-tenant-status" : undefined
+                }
+                checked={config.memoryEnabled}
+                disabled={tenantMemory?.enabled !== true || tenantMemoryError}
+                style={
+                  tenantMemoryDisabled && config.memoryEnabled
+                    ? { backgroundColor: token.colorTextTertiary }
+                    : undefined
+                }
+                loading={savingConfig}
+                onChange={updateMemoryEnabled}
+              />
+            )}
           </Flex>
         </Card>
         <DreamingConfigCards
+          canManage={canEditMemory}
           memoryAllowed={
             config.memoryEnabled &&
             tenantMemory?.enabled !== false &&
@@ -555,6 +592,7 @@ export function MemoryManager() {
           }
         />
         <ProviderConfigCard
+          canManage={canEditMemory}
           memoryEnabled={
             config.memoryEnabled && tenantMemory?.enabled !== false
           }
@@ -606,16 +644,14 @@ export function MemoryManager() {
               {t("memory.manager.createButton")}
             </Button>
           )}
-          {scope === "tenant" && (
-            <Can permission="mem.tenant:create">
-              <Button
-                type="primary"
-                icon={<Plus size={17} />}
-                onClick={openCreate}
-              >
-                {t("memory.manager.createButton")}
-              </Button>
-            </Can>
+          {scope === "tenant" && canCreateMemory && (
+            <Button
+              type="primary"
+              icon={<Plus size={17} />}
+              onClick={openCreate}
+            >
+              {t("memory.manager.createButton")}
+            </Button>
           )}
         </Flex>
 
@@ -714,6 +750,14 @@ export function MemoryManager() {
     );
   };
 
+  if (isReady && !canViewMemory) {
+    return (
+      <div className="memory-panel">
+        <Empty description={t("memory.manager.noAccess")} />
+      </div>
+    );
+  }
+
   return (
     <div
       className={`memory-panel ${
@@ -726,6 +770,9 @@ export function MemoryManager() {
         activeKey={activeTab}
         onChange={(key) => {
           setActiveTab(key as TabKey);
+          if (key === "tenant" || key === "user") {
+            setVisitedLongTerm((visited) => ({ ...visited, [key]: true }));
+          }
           setQuery("");
           setStatusFilter("all");
           setAgentFilter("all");
@@ -761,13 +808,13 @@ export function MemoryManager() {
           }),
         ]}
       />
-      {activeTab === "base" ? (
-        renderBaseSettings()
-      ) : activeTab === "tenant" || activeTab === "user" ? (
-        <LongTermMemoryPanel scope={activeTab} />
-      ) : (
-        renderRecordTable()
-      )}
+      {activeTab === "base" && renderBaseSettings()}
+      {activeTab === "agent" && renderRecordTable()}
+      {(["tenant", "user"] as const).map((scope) => visitedLongTerm[scope] && (
+        <div key={scope} className="long-term-memory-tab" hidden={activeTab !== scope}>
+          <LongTermMemoryPanel scope={scope} onDraftSaveStateChange={reportDraftSaveState} />
+        </div>
+      ))}
 
       <Modal
         open={editorOpen}

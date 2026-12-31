@@ -1,8 +1,14 @@
-import { useState } from "react";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { useEffect, useState } from "react";
 import { Modal, Button, Table } from "antd";
 import { Maximize, Minimize } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { McpTool } from "@/types/agentConfig";
+import { InlineTextEdit } from "@/components/common/InlineTextEdit";
+import { getToolDescriptionLocale, resolveToolDescription } from "@/lib/utils";
+import { updateToolDescription } from "@/services/agentConfigService";
 
 interface McpToolListModalProps {
   open: boolean;
@@ -22,7 +28,43 @@ export default function McpToolListModal({
   zIndex,
 }: McpToolListModalProps) {
   const { t } = useTranslation("common");
+  const queryClient = useQueryClient();
   const [expandedDescriptions, setExpandedDescriptions] = useState<Set<string>>(new Set());
+  const [rows, setRows] = useState<McpTool[]>(tools);
+
+  useEffect(() => {
+    setRows(tools);
+  }, [tools]);
+
+  const saveDescription = async (record: McpTool, value: string) => {
+    if (!record.tool_id) {
+      throw new Error(t("toolDescription.refreshRequired"));
+    }
+    const locale = getToolDescriptionLocale();
+    const result = await updateToolDescription({
+      tool_id: record.tool_id,
+      locale,
+      description: value,
+    });
+    if (!result.success || !result.data) {
+      throw new Error(result.message || t("toolDescription.saveFailed"));
+    }
+    const updated = result.data;
+    setRows((prev) =>
+      prev.map((row) =>
+        row.name === record.name
+          ? {
+              ...row,
+              description: updated.description,
+              description_zh: updated.description_zh,
+              description_en: updated.description_en,
+              description_editable: updated.description_editable,
+            }
+          : row
+      )
+    );
+    void queryClient.invalidateQueries({ queryKey: ["tools"] });
+  };
 
   const toggleDescription = (toolName: string) => {
     const newExpanded = new Set(expandedDescriptions);
@@ -35,20 +77,47 @@ export default function McpToolListModal({
   };
 
   const toolColumns = [
-    { title: t("mcpConfig.toolsList.column.name"), dataIndex: "name", key: "name", width: "30%" },
+    {
+      title: t("mcpConfig.toolsList.column.name"),
+      dataIndex: "name",
+      key: "name",
+      width: "30%",
+      render: (_: string, record: McpTool) => (
+        <span className="break-all">{record.name}</span>
+      ),
+    },
     {
       title: t("mcpConfig.toolsList.column.description"),
       dataIndex: "description",
       key: "description",
       width: "70%",
       render: (text: string, record: McpTool) => {
+        const displayDescription = resolveToolDescription(record);
+        if (record.description_editable === true) {
+          return (
+            <InlineTextEdit
+              value={displayDescription}
+              editable
+              disabled={!record.tool_id}
+              disabledReason={t("toolDescription.refreshRequired")}
+              maxLength={2048}
+              multiline
+              collapseLength={100}
+              ariaLabel={t("mcpConfig.toolsList.column.description")}
+              onSave={(value) => saveDescription(record, value)}
+            />
+          );
+        }
         const isExpanded = expandedDescriptions.has(record.name);
         const maxLength = 100;
-        const needsExpansion = text && text.length > maxLength;
+        const needsExpansion =
+          displayDescription && displayDescription.length > maxLength;
         return (
           <div>
             <div style={{ marginBottom: needsExpansion ? 8 : 0 }}>
-              {needsExpansion && !isExpanded ? `${text.substring(0, maxLength)}...` : text}
+              {needsExpansion && !isExpanded
+                ? `${displayDescription.substring(0, maxLength)}...`
+                : displayDescription}
             </div>
             {needsExpansion && (
               <Button
@@ -79,7 +148,7 @@ export default function McpToolListModal({
       <Table
         loading={{ spinning: loading, description: t("mcpConfig.toolsList.loading") }}
         columns={toolColumns}
-        dataSource={tools}
+        dataSource={rows}
         rowKey="name"
         size="small"
         pagination={false}

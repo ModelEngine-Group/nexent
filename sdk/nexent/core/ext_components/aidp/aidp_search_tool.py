@@ -9,14 +9,13 @@ import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 from pydantic import Field
 from pydantic.fields import FieldInfo
 from smolagents.tools import Tool
 
-from .constants import AIDP_SEARCH_TOOL_NAME
-
+from ....utils.http_client_manager import http_client_manager
 from ...utils.observer import MessageObserver, ProcessType
 from ...utils.pydantic_utils import unwrap_field_info
 from ...utils.tools_common_message import (
@@ -24,10 +23,15 @@ from ...utils.tools_common_message import (
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    accept_legacy_knowledge_arguments,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
-from ....utils.http_client_manager import http_client_manager
-from .retrieval_client import AidpRetrievalError, post_retrieval
+from . import metadata_filter as metadata_filter_rules
+from .constants import AIDP_SEARCH_TOOL_NAME
+from .retrieval_client import AidpRetrievalError, FusionSearchResponse, post_fusion_search
 from .retrieval_config import (
     ALL_CHANNELS,
     CONFIG_KEYS,
@@ -35,6 +39,7 @@ from .retrieval_config import (
     build_payload,
     validate_config,
 )
+from .trace_graph import compact_trace_graph, emit_trace_graph
 
 
 logger = logging.getLogger("aidp_search_tool")
@@ -64,34 +69,45 @@ def _parse_kds_list(kds_list: str) -> List[str]:
     return [str(k) for k in parsed_kds]
 
 
+def _normalize_identity_value(value: Any) -> str:
+    """Return a non-empty string identifier, or ``""`` for a missing value."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip()
+
+
+def extract_aidp_file_identity(metadata: Any) -> tuple[str, str]:
+    """Read the AIDP original-file locator from one hit's ``metadata``.
+
+    AIDP returns both identifiers in ``metadata``; either one missing means the
+    hit cannot address an original file, and nothing may be inferred from the
+    filename, ``file_url`` or chunk id.
+    """
+    if not isinstance(metadata, dict):
+        return "", ""
+    kds_id = _normalize_identity_value(metadata.get("kds_id"))
+    file_uuid = _normalize_identity_value(metadata.get("file_uuid"))
+    if not kds_id or not file_uuid:
+        return "", ""
+    return kds_id, file_uuid
+
+
+def extract_aidp_image_locator(file_url: str) -> tuple[str, str]:
+    """Resolve a FusionSearch image chunk to ``(kds_id, image_id)``.
+
+    FusionSearch returns image chunks with the fixed
+    ``{kds_id}/ViewImage/{file_id}`` locator.
+    """
+    kds_id, _, image_id = file_url.strip("/").split("/")
+    return kds_id, image_id
+
+
 class AidpSearchTool(Tool):
     name = AIDP_SEARCH_TOOL_NAME
     is_user_selectable: bool = False
-    description = (
-        "Searches AIDP knowledge bases using configured vector, full-text, graph or combined retrieval. "
-        "Returns text, table, and image chunks with title and text content. "
-        "Image chunks include a safe Markdown image marker. When an image is relevant, "
-        "copy that marker unchanged into the answer near the paragraph it illustrates; "
-        "never invent or expose an image URL. "
-        "Use when users ask about domain-specific knowledge stored in AIDP knowledge bases."
-    )
-    description_zh = (
-        "按已配置的向量、全文、图谱或组合方式检索 AIDP 知识库，返回可引用的文本、表格和图片结果。"
-    )
+    description = ""
 
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query string.",
-            "description_zh": "搜索查询词",
-        },
-        "kds_list": {
-            "type": "array",
-            "description": "The list of knowledge base IDs (kds_id) to search. If not provided, uses the kds_list from tool configuration.",
-            "description_zh": "要检索的知识库 ID 列表，如不提供则使用工具配置中的 kds_list",
-            "nullable": True,
-        },
-    }
+    inputs = knowledge_search_inputs()
 
     init_param_descriptions = {
         "server_url": {
@@ -119,6 +135,10 @@ class AidpSearchTool(Tool):
         },
         "reranking_mode": {
             "description_zh": "重排策略：性能优先、精度优先或术语覆盖",
+        },
+        "rerank_method": {
+            "description": "Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance",
+            "description_zh": "本体增强检索方式：文件名、实体、规则，可用竖线分隔组合",
         },
         "rewrite_enable": {
             "description": "Whether to enable query rewrite",
@@ -148,6 +168,7 @@ class AidpSearchTool(Tool):
         "full_text_score_threshold": {"description_zh": "全文检索分数阈值，范围 0–1"},
         "graph_score_threshold": {"description_zh": "图谱检索分数阈值，范围 0–1"},
         "graph_reranking_enable": {"description_zh": "图谱是否参与统一重排；固定布尔值"},
+        "with_logic_chain": {"description_zh": "返回检索溯源子图"},
         "query_expansion_enable": {"description_zh": "是否启用查询扩展"},
     }
 
@@ -169,6 +190,7 @@ class AidpSearchTool(Tool):
         search_method: str = Field(default=ALL_CHANNELS, description="Retrieval channels: vector_search, full_text_search, graph_search or a pipe-separated combination"),
         reranking_enable: bool = Field(default=True, description="Enable reranking"),
         reranking_mode: str = Field(default="performance", description="Reranking strategy: performance, high_accuracy or jargon_coverage"),
+        rerank_method: str = Field(default="", description="Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance, pipe-separated"),
         rewrite_enable: bool = Field(default=False, description="Enable query rewrite"),
         related_search_enable: bool = Field(default=False, description="Enable related search"),
         score_threshold: float = Field(default=0.0, description="Score threshold 0-1", ge=0.0, le=1.0),
@@ -182,7 +204,13 @@ class AidpSearchTool(Tool):
         full_text_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Full-text threshold"),
         graph_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Graph threshold"),
         graph_reranking_enable: bool = Field(default=True, description="Include graph results in unified reranking"),
+        with_logic_chain: bool = Field(default=False, description="Return the retrieval trace graph"),
         query_expansion_enable: bool = Field(default=False, description="Enable query expansion"),
+        metadata_filter: dict = Field(
+            default_factory=dict,
+            exclude=True,
+            description="Server-installed conversation metadata filter: {enabled, match, conditions}",
+        ),
         observer: MessageObserver = Field(default=None, exclude=True),
         **kwargs,
     ):
@@ -204,6 +232,7 @@ class AidpSearchTool(Tool):
             "search_method": search_method,
             "reranking_mode": reranking_mode,
             "reranking_enable": reranking_enable,
+            "rerank_method": rerank_method,
             "rewrite_enable": rewrite_enable,
             "related_search_enable": related_search_enable,
             "score_threshold": score_threshold,
@@ -217,6 +246,7 @@ class AidpSearchTool(Tool):
             "full_text_score_threshold": full_text_score_threshold,
             "graph_score_threshold": graph_score_threshold,
             "graph_reranking_enable": graph_reranking_enable,
+            "with_logic_chain": with_logic_chain,
             "query_expansion_enable": query_expansion_enable,
         }
         config = {key: _resolve_field_default(value, DEFAULTS[key]) for key, value in config.items()}
@@ -230,6 +260,9 @@ class AidpSearchTool(Tool):
         resolved = validate_config(config)
         for key, value in resolved.items():
             setattr(self, key, value)
+        self.metadata_filter = metadata_filter_rules.normalize_metadata_filter(
+            unwrap_field_info(metadata_filter)
+        )
         self.observer = _resolve_field_default(observer, None)
         # Runtime whitelist populated by the backend (create_agent_info).
         # When the whitelist has been explicitly installed (even as an empty
@@ -258,14 +291,64 @@ class AidpSearchTool(Tool):
             verify_ssl=False,
         )
 
+        # Request-scoped northbound download link settings. Only the runtime's
+        # internal northbound entrypoint may install these through tool
+        # configuration; the default page-created tool never exposes the field.
+        self._northbound_download_base_url: str = ""
+
         self.record_ops = 1
+
+    def set_northbound_download(
+        self, external_url: Optional[str] = None
+    ) -> None:
+        """Enable original-file download links for a northbound run.
+
+        ``external_url`` is the configured Nexent northbound base URL. It is
+        deliberately supplied by the backend instead of being read from the
+        environment here. Passing an empty or non-HTTP value disables the
+        field again so a misconfigured run degrades to the page contract.
+        """
+        normalized = str(external_url or "").strip().rstrip("/")
+        if not normalized.lower().startswith(("http://", "https://")):
+            self._northbound_download_base_url = ""
+            return
+        self._northbound_download_base_url = normalized
+
+    def _build_northbound_download_url(self, kds_id: str, file_uuid: str) -> str:
+        """Build the API-key protected download URL for one original file."""
+        if not self._northbound_download_base_url:
+            return ""
+        return (
+            f"{self._northbound_download_base_url}/nb/v1/knowledge-bases/"
+            f"{quote(kds_id, safe='')}/files/{quote(file_uuid, safe='')}/download"
+        )
+
+    def _build_northbound_image_download_url(
+        self, kds_id: str, image_id: str
+    ) -> str:
+        """Build the API-key protected download URL for one image chunk."""
+        return (
+            f"{self._northbound_download_base_url}/nb/v1/knowledge-bases/"
+            f"{quote(kds_id, safe='')}/images/{quote(image_id, safe='')}"
+            "/download?source=aidp"
+        )
 
     def _build_retrieve_url(self) -> str:
         path = f"/KnowledgeBase/Tenants/{self.tenant_id}/Retrieval/FusionSearch"
         return urljoin(self.base_url, path)
 
-    def _build_retrieve_payload(self, query: str, kds_list: List[str]) -> Dict[str, Any]:
-        return build_payload({key: getattr(self, key) for key in CONFIG_KEYS}, query, kds_list)
+    def _build_retrieve_payload(
+        self,
+        query: str,
+        kds_list: List[str],
+        metadata_condition: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return build_payload(
+            {key: getattr(self, key) for key in CONFIG_KEYS},
+            query,
+            kds_list,
+            metadata_condition,
+        )
 
     def _emit_running_prompt(self, query: str) -> None:
         """Push the running prompt + query card to the observer if any."""
@@ -282,10 +365,25 @@ class AidpSearchTool(Tool):
         title = str(chunk.get("title") or "")
         text = str(chunk.get("text") or "")
         file_url = str(chunk.get("file_url") or "")
-        chunk_id = chunk.get("id") if chunk.get("id") is not None else chunk.get("text_id")
+        chunk_id = chunk.get("id")
         score = chunk.get("score")
         pages = chunk.get("pages", [])
         metadata = chunk.get("metadata", {})
+        score_details = {
+            "chunk_id": chunk_id,
+            "chunk_type": chunk_type,
+            "pages": pages,
+            "file_url": file_url,
+            "metadata": metadata,
+            "retrieval_source": chunk.get("retrieval_source"),
+        }
+        kds_id, file_uuid = extract_aidp_file_identity(metadata)
+        if kds_id and file_uuid:
+            # Structured technical locator for the page source card. It is
+            # never written to ``url`` and never inferred from the file name,
+            # image URL or chunk id.
+            score_details["kds_id"] = kds_id
+            score_details["file_uuid"] = file_uuid
         return SearchResultTextMessage(
             title=title,
             text=text,
@@ -294,32 +392,23 @@ class AidpSearchTool(Tool):
             filename=title,
             published_date="",
             score=str(score) if score is not None else None,
-            score_details={
-                "chunk_id": chunk_id,
-                "chunk_type": chunk_type,
-                "pages": pages,
-                "file_url": file_url,
-                "metadata": metadata,
-                "retrieval_source": chunk.get("retrieval_source"),
-            },
+            score_details=score_details,
             cite_index=(self.record_ops if citation_start is None else citation_start) + idx,
             search_type=self.name,
             tool_sign=self.tool_sign,
         )
 
     def _process_records(self, records: List[Dict[str, Any]]):
-        """Convert raw response records into dual-channel messages and return
-        ``(search_results_return, images_url)``."""
+        """Convert all provider-selected records into UI messages, model results and image URLs."""
         search_results_json: List[Dict[str, Any]] = []
         search_results_return: List[Dict[str, Any]] = []
         images_url: List[str] = []
 
-        chunks = records[: self.top_k]
         citation_start = (
-            self.observer.reserve_citations(self.tool_sign, len(chunks))
+            self.observer.reserve_citations(self.tool_sign, len(records))
             if self.observer else self.record_ops
         )
-        for idx, chunk in enumerate(chunks):
+        for idx, chunk in enumerate(records):
             msg = self._build_chunk_message(chunk, idx, citation_start)
             ui_result = msg.to_dict()
             ui_result["text"] = _HTML_IMAGE_TAG_PATTERN.sub("", ui_result["text"])
@@ -355,6 +444,30 @@ class AidpSearchTool(Tool):
                     f"Image marker: {image_marker}. Copy this marker unchanged into "
                     "the final answer immediately after the paragraph that this image illustrates."
                 )
+                if self._northbound_download_base_url:
+                    image_download_url = (
+                        self._build_northbound_image_download_url(
+                            *extract_aidp_image_locator(file_url)
+                        )
+                    )
+                    result["northbound_api_image_download_url"] = (
+                        image_download_url
+                    )
+                    result["text"] += (
+                        "\n\nNorthbound image download URL: "
+                        f"{image_download_url}. When the caller asks for the "
+                        "image download link, copy this URL unchanged; never "
+                        "expose the AIDP image URL or invent another URL."
+                    )
+            kds_id, file_uuid = extract_aidp_file_identity(chunk.get("metadata"))
+            if kds_id and file_uuid:
+                northbound_url = self._build_northbound_download_url(
+                    kds_id, file_uuid
+                )
+                if northbound_url:
+                    # Model-facing only: the page source card keeps the
+                    # structured locator and never receives this API-key URL.
+                    result["northbound_api_download_url"] = northbound_url
             search_results_return.append(result)
 
         return search_results_json, search_results_return, images_url
@@ -385,11 +498,16 @@ class AidpSearchTool(Tool):
                 json.dumps({"images_url": images_url}, ensure_ascii=False),
             )
 
-    def _execute_request(self, query: str, kds_list: List[str]):
+    def _execute_request(
+        self,
+        query: str,
+        kds_list: List[str],
+        metadata_condition: Optional[Dict[str, Any]] = None,
+    ) -> FusionSearchResponse:
         """Retrieve records through the shared transport and response boundary."""
-        return post_retrieval(
+        return post_fusion_search(
             self._http_client, self._build_retrieve_url(), self.api_key,
-            self._build_retrieve_payload(query.strip(), kds_list),
+            self._build_retrieve_payload(query.strip(), kds_list, metadata_condition),
         )
 
     def _build_image_url(self, file_url: str) -> str:
@@ -516,6 +634,8 @@ class AidpSearchTool(Tool):
         unavailable_scope: List[str],
         fallback_to_all: bool,
         scope_was_specified: bool,
+        *,
+        trace_graph: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Serialize search results with display names in the model-facing notice."""
         return build_knowledge_search_response(
@@ -525,20 +645,18 @@ class AidpSearchTool(Tool):
             self._convert_to_kds_names(unavailable_scope),
             fallback_to_all,
             scope_was_specified,
+            trace_graph=trace_graph,
         )
 
-    def forward(
-        self,
-        query: str,
-        kds_list: Optional[List[str]] = None,
-    ) -> str:
-        if not query or not query.strip():
-            raise ValueError("query is required and must be a non-empty string")
-
-        scope = self._resolve_search_scope(kds_list)
+    @accept_legacy_knowledge_arguments(scope_alias="kds_list", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
+            if len(index_names) > _MAX_KDS:
+                raise ValueError(f"index_names supports up to {_MAX_KDS} knowledge bases")
+        scope = self._resolve_search_scope(index_names)
         search_kds_list = scope.used_scope
-
-        self._emit_running_prompt(query)
 
         logger.info(
             "AidpSearchTool called query='%s' kds_list=%s method=%s top_k=%d",
@@ -561,31 +679,24 @@ class AidpSearchTool(Tool):
                 scope.scope_was_specified,
             )
 
-        records = self._execute_request(query, search_kds_list)
+        metadata_condition = metadata_filter_rules.build_metadata_condition(self.metadata_filter)
 
-        if not records:
-            logger.info(
-                "AIDP search returned no results for query '%s' in kds_list=%s",
-                query,
-                search_kds_list,
-            )
-            return self._build_scope_response(
-                [],
-                search_kds_list,
-                scope.permission_denied_scope,
-                scope.unavailable_scope,
-                scope.fallback_to_all,
-                scope.scope_was_specified,
-            )
+        self._emit_running_prompt(query)
 
-        search_results_json, search_results_return, images_url = self._process_records(records)
-        self.record_ops += len(search_results_return)
-        self._emit_results(search_results_json, images_url)
+        response = self._execute_request(query, search_kds_list, metadata_condition)
+        trace_graph = compact_trace_graph(response.trace_graph)
+        model_results = []
+        if response.records:
+            ui_results, model_results, images_url = self._process_records(response.records)
+            self.record_ops += len(model_results)
+            self._emit_results(ui_results, images_url)
+        emit_trace_graph(self.observer, trace_graph, model_results, query.strip())
         return self._build_scope_response(
-            search_results_return,
+            model_results,
             search_kds_list,
             scope.permission_denied_scope,
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
+            trace_graph=trace_graph,
         )

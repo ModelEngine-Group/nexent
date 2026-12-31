@@ -42,7 +42,7 @@ it("shares six pending and settled restoration readers without a second GET", as
   for (let i = 0; i < 4; i++) expect(await loader.load("42")).toBe(await first);
   loader.activate("42");
   expect(await loader.load("42")).toBe(await first);
-  expect(get).toHaveBeenCalledExactlyOnceWith("42");
+  expect(get).toHaveBeenCalledExactlyOnceWith("42", { turnLimit: 20 });
 });
 
 it("a real A to B to A activation obtains fresh detail", async () => {

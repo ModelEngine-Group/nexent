@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from "react";
 import { InputNumber, Slider } from "antd";
 
@@ -9,6 +11,7 @@ interface AidpSliderNumberFieldProps {
   min: number;
   max: number;
   step: number;
+  validateInteger?: boolean;
   unit?: string;
   precision?: number;
   marks: Record<number, string>;
@@ -21,6 +24,7 @@ const AidpSliderNumberField: React.FC<AidpSliderNumberFieldProps> = ({
   min,
   max,
   step,
+  validateInteger = false,
   unit,
   precision,
   marks,
@@ -30,7 +34,9 @@ const AidpSliderNumberField: React.FC<AidpSliderNumberFieldProps> = ({
   const integer = step === 1 && precision === undefined;
   const changeValue = (nextValue: number | null) =>
     onChange?.(
-      integer && nextValue !== null ? Math.round(nextValue) : nextValue
+      integer && !validateInteger && nextValue !== null
+        ? Math.round(nextValue)
+        : nextValue
     );
 
   return (
@@ -58,11 +64,18 @@ const AidpSliderNumberField: React.FC<AidpSliderNumberFieldProps> = ({
           <InputNumber
             aria-label={ariaLabel}
             className={styles.sliderValueInput}
-            min={min}
-            max={max}
+            min={validateInteger ? undefined : min}
+            max={validateInteger ? undefined : max}
             step={step}
-            precision={integer ? 0 : precision}
-            changeOnBlur
+            precision={integer && !validateInteger ? 0 : precision}
+            onInput={
+              validateInteger
+                ? (raw) => {
+                    if (raw && !/^\d+$/.test(raw)) onChange?.(null);
+                  }
+                : undefined
+            }
+            changeOnBlur={!validateInteger}
             controls={false}
             value={value}
             onChange={changeValue}

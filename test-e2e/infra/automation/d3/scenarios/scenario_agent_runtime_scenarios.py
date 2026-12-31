@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import time
+from uuid import uuid4
 import pytest
 
 from d3.assets import asset_path, temporary_conversation, get_test_asset
@@ -22,7 +23,7 @@ from shared.auth import sign_in
 from shared.case_evidence import read_sse_with_evidence, write_case_evidence
 from shared.final_answers import final_answer_text
 from shared.factories.conversation import owned_conversation
-from shared.stop_observation import owned_history
+from shared.stop_observation import StopObservation, owned_history
 
 
 RUNTIME_CASES = ['AGT-013', 'AGT-014', 'AGT-015', 'AGT-016', 'AGT-017', 'AGT-018', 'AGT-019', 'AGT-020', 'AGT-021', 'AGT-022', 'AGT-023', 'AGT-024', 'AGT-025', 'AGT-026', 'AGT-027', 'AGT-029', 'AGT-030', 'AGT-031', 'AGT-032', 'AGT-033', 'AGT-034', 'AGT-035', 'AGT-036', 'AGT-037', 'AGT-038', 'AGT-039']
@@ -182,7 +183,7 @@ async def _resume(identity, valid: bool) -> None:
 
 async def _stop_stream_then_stop(
     identity, *, payload: dict, stop_target: str | None,
-    before_stop=None,
+    before_stop=None, stop_when=None,
 ) -> tuple[list[dict], dict, dict]:
     """Consume a live /agent/run stream, stop the run mid-flight, drain.
 
@@ -219,7 +220,7 @@ async def _stop_stream_then_stop(
                         except json.JSONDecodeError:
                             parsed = {"type": "raw", "content": data}
                         events.append(parsed if isinstance(parsed, dict) else {"type": "raw", "content": parsed})
-                        if first_stop is None and len(events) >= 3:
+                        if first_stop is None and (stop_when(events) if stop_when else len(events) >= 3):
                             if before_stop is not None:
                                 await before_stop(stop_target)
                             async with client("runtime", token=identity.access_token) as stopper:
@@ -240,7 +241,7 @@ async def _stop_stream_then_stop(
                         "agent run stream did not converge within 240s after /agent/stop"
                     ) from exc
                 raise
-    assert first_stop is not None, "run produced fewer than three events; cannot stop it mid-flight"
+    assert first_stop is not None, "run ended before the configured stop condition was observed"
     return events, first_stop, headers
 
 
@@ -413,10 +414,12 @@ async def _nested(identity, mode: str) -> None:
 
 async def _parallel(identity, mode: str) -> None:
     agent_id = _agent_asset("parallel_id")
+    if mode == "failure":
+        await _parallel_timeout_and_cancel(identity, agent_id)
+        return
     query = {
         "core": "Run the two configured delayed children concurrently and aggregate both markers.",
         "boundary": "Run one successful and one failing child concurrently and retain the successful result.",
-        "failure": "Run the timeout child and cancellation child concurrently and finish with a bounded failure.",
     }[mode]
     started = time.monotonic()
     events = await _run(identity, agent_id, query)
@@ -428,12 +431,80 @@ async def _parallel(identity, mode: str) -> None:
         assert "fail" in text or "timeout" in text or "cancel" in text or "error" in text
 
 
+async def _parallel_timeout_and_cancel(identity, agent_id: int) -> None:
+    for attempt in (1, 2):
+        nonce = uuid4().hex[:12]
+        timeout_marker = f"DEPENDENCY_TIMEOUT_{nonce}"
+        hold_marker = f"CANCELLATION_TARGET_{nonce}"
+        query = (
+            "Delegate the two independent tasks below to the two configured children concurrently. "
+            "Pass the indicated Python snippets unchanged. Each child must run its snippet once and use its "
+            "actual output. Do not add retries, extra waits, or other business operations.\n"
+            "First child: check a controlled simulated dependency that exceeds its deadline. Run:\n"
+            "from time import sleep\n"
+            "from concurrent.futures import ThreadPoolExecutor, TimeoutError\n"
+            "with ThreadPoolExecutor(max_workers=1) as pool:\n"
+            "    try:\n"
+            "        pool.submit(sleep, 0.5).result(timeout=0.05)\n"
+            "    except TimeoutError:\n"
+            f"        print('{timeout_marker}')\n"
+            "Report the deadline exception from the tool output.\n"
+            "Second child: run the one bounded hold below. The test runner will stop the owning run while this is active. Run:\n"
+            "from time import sleep\n"
+            f"print('{hold_marker}', flush=True)\n"
+            "sleep(30)\n"
+        )
+        observed = {}
+
+        def stop_when(events):
+            event = events[-1]
+            invocation = event.get("invocation_id")
+            if not invocation:
+                return False
+            kind = event.get("type")
+            if kind == "subagent_start":
+                observed.setdefault(invocation, {})["started"] = len(events)
+            elif kind == "subagent_end":
+                observed.setdefault(invocation, {})["ended"] = len(events)
+            elif kind == "execution_logs" and timeout_marker in str(event.get("content", "")):
+                observed.setdefault(invocation, {})["timeout"] = True
+            elif kind == "tool" and hold_marker in str(event.get("tool_arguments", "")):
+                observed.setdefault(invocation, {})["holding"] = True
+            return any(
+                timed.get("timeout") and held.get("holding") and not held.get("ended")
+                and held.get("started", len(events) + 1) < timed.get("ended", len(events) + 1)
+                for timed_id, timed in observed.items()
+                for held_id, held in observed.items()
+                if timed_id != held_id
+            )
+
+        events, stop, headers = await _stop_stream_then_stop(identity, stop_target=None, stop_when=stop_when, payload={
+            "query": query, "agent_id": agent_id, "history": [], "is_debug": True,
+        })
+        assert stop.get("status") == "success" and stop.get("already_stopped") is not True
+        assert not any(event.get("type") == "final_answer" and not event.get("invocation_id")
+                       and event.get("content") for event in events), "Cancelled parent returned an answer"
+        run_id = headers["run_id"]
+        observer = StopObservation(identity, f"AGT-031-{attempt}")
+        try:
+            await observer.wait_stopped(run_id)
+        finally:
+            observer.close()
+        async with client("runtime", token=identity.access_token) as api:
+            repeated = await api.get(f"/agent/stop/{run_id}")
+        assert_status(repeated, 200)
+        assert repeated.json().get("already_stopped") is True
+        write_case_evidence(f"AGT-031-timeout-stop-{attempt}", {"run_id": run_id, "children": observed,
+            "stop": stop, "repeat": repeated.json()}, secrets=(identity.access_token, identity.refresh_token))
+
+
 async def _metadata(identity, mode: str) -> None:
     marker = "D3-META-314159"
     metadata = {"project": marker, "nested": {"scope": "runtime"}}
     if mode == "core":
         agent_id = _agent_asset("metadata_id")
-        async with client('config', token=identity.access_token) as api:
+        owner = await sign_in('tenant_a_dev')
+        async with client('config', token=owner.access_token) as api:
             published = await api.post(f'/agent/{agent_id}/publish', json={'version_name': 'metadata-isolation'})
             assert_status(published, 200)
         async with owned_conversation(identity, 'Runtime metadata isolation') as conversation_id:
@@ -559,34 +630,34 @@ async def _attachments(identity, mode: str) -> None:
 
 
 @pytest.mark.asyncio
-async def execute_agent_runtime_scenario(case: dict, tenant_a_user) -> None:
+async def execute_agent_runtime_scenario(case: dict, identity) -> None:
     case_id = case["id"]
     handlers = {
-        "AGT-013": lambda: _basic_stream(tenant_a_user, "core"),
-        "AGT-014": lambda: _basic_stream(tenant_a_user, "boundary"),
-        "AGT-015": lambda: _basic_stream(tenant_a_user, "failure"),
-        "AGT-016": lambda: _resume(tenant_a_user, True),
-        "AGT-017": lambda: _resume(tenant_a_user, False),
-        "AGT-018": lambda: _stop(tenant_a_user, True),
-        "AGT-019": lambda: _stop(tenant_a_user, False),
-        "AGT-020": lambda: _tool_loop(tenant_a_user, "core"),
-        "AGT-021": lambda: _tool_loop(tenant_a_user, "boundary"),
-        "AGT-022": lambda: _tool_loop(tenant_a_user, "failure"),
-        "AGT-023": lambda: _planning(tenant_a_user, "core"),
-        "AGT-024": lambda: _planning(tenant_a_user, "boundary"),
-        "AGT-025": lambda: _planning(tenant_a_user, "failure"),
-        "AGT-026": lambda: _nested(tenant_a_user, "core"),
-        "AGT-027": lambda: _nested(tenant_a_user, "boundary"),
-        "AGT-029": lambda: _parallel(tenant_a_user, "core"),
-        "AGT-030": lambda: _parallel(tenant_a_user, "boundary"),
-        "AGT-031": lambda: _parallel(tenant_a_user, "failure"),
-        "AGT-032": lambda: _metadata(tenant_a_user, "core"),
-        "AGT-033": lambda: _metadata(tenant_a_user, "boundary"),
-        "AGT-034": lambda: _metadata(tenant_a_user, "failure"),
-        "AGT-035": lambda: _tool_params(tenant_a_user, True),
-        "AGT-036": lambda: _tool_params(tenant_a_user, False),
-        "AGT-037": lambda: _attachments(tenant_a_user, "core"),
-        "AGT-038": lambda: _attachments(tenant_a_user, "boundary"),
-        "AGT-039": lambda: _attachments(tenant_a_user, "failure"),
+        "AGT-013": lambda: _basic_stream(identity, "core"),
+        "AGT-014": lambda: _basic_stream(identity, "boundary"),
+        "AGT-015": lambda: _basic_stream(identity, "failure"),
+        "AGT-016": lambda: _resume(identity, True),
+        "AGT-017": lambda: _resume(identity, False),
+        "AGT-018": lambda: _stop(identity, True),
+        "AGT-019": lambda: _stop(identity, False),
+        "AGT-020": lambda: _tool_loop(identity, "core"),
+        "AGT-021": lambda: _tool_loop(identity, "boundary"),
+        "AGT-022": lambda: _tool_loop(identity, "failure"),
+        "AGT-023": lambda: _planning(identity, "core"),
+        "AGT-024": lambda: _planning(identity, "boundary"),
+        "AGT-025": lambda: _planning(identity, "failure"),
+        "AGT-026": lambda: _nested(identity, "core"),
+        "AGT-027": lambda: _nested(identity, "boundary"),
+        "AGT-029": lambda: _parallel(identity, "core"),
+        "AGT-030": lambda: _parallel(identity, "boundary"),
+        "AGT-031": lambda: _parallel(identity, "failure"),
+        "AGT-032": lambda: _metadata(identity, "core"),
+        "AGT-033": lambda: _metadata(identity, "boundary"),
+        "AGT-034": lambda: _metadata(identity, "failure"),
+        "AGT-035": lambda: _tool_params(identity, True),
+        "AGT-036": lambda: _tool_params(identity, False),
+        "AGT-037": lambda: _attachments(identity, "core"),
+        "AGT-038": lambda: _attachments(identity, "boundary"),
+        "AGT-039": lambda: _attachments(identity, "failure"),
     }
     await handlers[case_id]()

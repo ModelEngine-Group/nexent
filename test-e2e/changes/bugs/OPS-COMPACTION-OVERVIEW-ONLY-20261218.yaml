@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-COMPACTION-OVERVIEW-ONLY-20261218
+  change_type: bugfix
+  bug_id: OPS-COMPACTION-OVERVIEW-ONLY-20261218
+  title: Hide context compaction only on the all-Agent page
+  description: Remove duplicate compaction panels and queries from the all-Agent page while preserving overview and selected-Agent panels.
+  observed_behavior: The dashboard repeats context compaction in the overview and Agent pages.
+  expected_behavior: Overview reads compaction by tenant and dates; a selected Agent reads its scoped metrics. The all-Agent page renders no panel and issues no compaction reads. Backend scoped read contracts are preserved.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_contract
+    description: Existing browser scenarios did not distinguish all-Agent suppression from preservation of selected-Agent metrics.
+  feature_contract_changed: true
+  affected_features:
+    existing: [OPS-LATENCY-PERCENTILES]
+    modified: [OPS-CONTEXT-COMPACTION]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [OPS-CONTEXT-COMPACTION-D4-001, OPS-LATENCY-PERCENTILES-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [frontend/tests/component/monitoringCompactionPanel.test.tsx, frontend/tests/component/monitoringOverview.test.tsx]
+    behaviors:
+    - Preserve covered zero, missing values and retry in the retained overview panel.
+    - Preserve overview metric panels and user table interactions.
+    reason: Component assertions cover presentation boundaries; existing D4 journeys cover page visibility and request absence. No Python behavior changes or new D1 proof boundary is introduced.
+  notes: Reuse the Ops dashboard metric expansion SPEC referenced by OPS-CONTEXT-COMPACTION. Preserve D3 backend proof and Agent-scoped API support; only the frontend panel placement changes. Report browser execution separately from component and asset checks.

@@ -7,15 +7,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
-from contracts.agentos import ModelAdministrationOperation
-from contracts.model import ModelOutletValidationRequest
-from management.clients.agentos import AgentOSClient
+from contracts.constants import environment
+from management.services.model import runtime_api
+from runtime.agentos.middleware import AgentOSMiddleware
+from runtime.agentos.routers.model import create_model_router
+from web.agentos_client import AgentOSClient
+
+from contracts.model.requests import ModelOutletValidationRequest
 from management.services.model import profiles as service
 from nexent.core.model_service.concurrency import model_concurrency_limiter
-from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
-from runtime.model.profile_probe import probe_model_profile
 from shared.model_service_profiles import resolved_profile_for_test
 
 pytestmark = [pytest.mark.case_id("MODEL-PROBE-D3-001"), pytest.mark.stage("D3")]
@@ -24,8 +28,14 @@ pytestmark = [pytest.mark.case_id("MODEL-PROBE-D3-001"), pytest.mark.stage("D3")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("abandonment", ["disconnect", "checker_error", "caller_cancel"])
 async def test_abandoned_probe(monkeypatch, abandonment):
-    from management.db.model import outlets
+    from infrastructure.rdb import outlets
 
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-agentos-probe-transport-secret")
+    app = FastAPI(root_path="/api")
+    app.add_middleware(AgentOSMiddleware)
+    app.include_router(create_model_router(Mock()))
+    api = AgentOSClient("http://runtime", lambda **kw: httpx.AsyncClient(transport=httpx.ASGITransport(app), **kw))
+    monkeypatch.setattr(runtime_api, "_model_client", lambda: api)
     received, release = Event(), Event()
 
     class Handler(BaseHTTPRequestHandler):
@@ -55,16 +65,6 @@ async def test_abandoned_probe(monkeypatch, abandonment):
     monkeypatch.setattr(concurrency, "run_blocking", read_boundary)
     write = Mock()
     monkeypatch.setattr(outlets, "update_model_outlet_connectivity", write)
-
-    async def dispatch(_client, operation, payload, user_id, tenant_id):
-        assert operation == ModelAdministrationOperation.PROFILE_PROBE
-        assert (user_id, tenant_id) == ("controlled-actor", "controlled-tenant")
-        return await probe_model_profile(
-            ResolvedModelProfile.model_validate(payload.profile), payload.api_key,
-            http_headers=payload.http_headers,
-        )
-
-    monkeypatch.setattr(AgentOSClient, "model_command", dispatch)
 
     async def disconnected():
         if received.is_set() and abandonment == "checker_error":

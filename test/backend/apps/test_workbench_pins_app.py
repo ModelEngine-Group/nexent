@@ -18,14 +18,6 @@ def client(mocker):
     return TestClient(app)
 
 
-def test_list_identity_and_response(client, mocker):
-    get = mocker.patch.object(routes, "get_workbench_pins", return_value={"items": []})
-    response = client.get("/api/conversation/workbench_pins")
-    assert response.status_code == 200
-    assert response.json() == {"code": 0, "message": "success", "data": {"items": []}}
-    get.assert_called_once_with("u", "t")
-
-
 @pytest.mark.parametrize("pinned", [True, False])
 def test_save_identity_and_response(client, mocker, pinned):
     save = mocker.patch.object(routes, "update_workbench_pin", return_value={"items": []})

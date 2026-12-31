@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-T17-001
+  change_type: requirement
+  requirement_id: SH-R02
+  title: Run five bounded native queries on verified SDK leases
+  description: Replace simulated reads with fixed native programs and keep directory enumeration controlled.
+  affected_features:
+    existing: []
+    modified: [SHW-001]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [SHW-LANDLOCK-D5-001, SHW-READ-D3-001, SHW-STOP-D5-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_launcher.py
+      - test/sdk/core/agents/test_sandbox_commands.py
+      - test/sdk/core/agents/test_sandbox_command_execution.py
+    behaviors:
+      - Reject invalid requests, root, insufficient ABI and failed rule installation without executing a read.
+      - Bound native output and separate untrusted bytes from versioned receipts.
+    reason: Unit tests cover validation and fault paths. D5 supplies real kernel and same-UID evidence beyond UT.
+  notes: Isolated SDK coverage with disposable offline Docker fixtures. Kubernetes transport and loss of status are covered separately.

@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-OUTPUT-001
+  change_type: bugfix
+  bug_id: SHW-OUTPUT-001
+  title: Publish empty Shell outputs and hide private upload details
+  description: Reuse artifact delivery at Shell finalization and keep local paths out of upload messages.
+  observed_behavior: A successful touch produced no artifact and the persisted warning contained the run directory.
+  expected_behavior: Empty outputs remain accessible in the same chat. Upload failures disclose no internal path or storage exception.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: The transfer case explicitly uploaded nonempty files and skipped automatic finalization.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SHW-001]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [SHW-FILES-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Publish a zero-byte Shell artifact once while keeping explicit empty uploads disallowed.
+      - Keep internal paths and storage errors out of automatic warnings, cards and tool results.
+      - Expose only the relative Shell root to model queries and replayable run events.
+    reason: The SDK finalizer and tool observer determine which messages are published and replayed.
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_output_sync.py
+      - test/sdk/core/tools/test_s3_tools.py
+      - test/sdk/core/agents/test_jiuwen_tool_output.py
+  notes: runtime-sandbox-shell-workspace/design.md. SHW-R10 covers cross-turn files. SHW-R12 receipt binding is unchanged.

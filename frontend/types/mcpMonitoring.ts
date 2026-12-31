@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyValues } from "./latencyMonitoring";
 import type { MonitoringDateScope, MonitoringPublication } from "./operations";
 
 export type McpCatalogService =
@@ -20,7 +21,11 @@ export type McpCatalogService =
     };
 
 export type McpServerType =
-  "container" | "remote" | "api_convert" | "builtin" | "unknown";
+  | "container"
+  | "remote"
+  | "api_convert"
+  | "builtin"
+  | "unknown";
 
 export interface McpServiceFilter {
   service_id: number | null;
@@ -40,7 +45,13 @@ export interface McpMonitoringSelection extends MonitoringDateScope {
 }
 
 export interface McpMonitoringSummary extends MonitoringPublication {
-  data: { tool_count: number; request_count: number | null };
+  data: {
+    tool_count: number;
+    request_count: number | null;
+    /** Registered-only service counts; absent while older backends roll out. */
+    current_service_count?: number;
+    current_active_services?: number;
+  };
 }
 
 interface McpDailyCalls {
@@ -60,6 +71,7 @@ export type McpMonitoringDimension = "services" | "tools";
 export type McpMonitoringSort = "name" | "request_count" | "avg_duration_ms";
 
 export interface McpMonitoringRow {
+  latency_percentiles?: LatencyValues | null;
   tenant_id: string;
   mcp_server_id: number | null;
   mcp_server_name: string | null;

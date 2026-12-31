@@ -78,7 +78,9 @@ describe("External Agent file prompt normalization", () => {
     const file = new File([content], "agent.json");
     Object.defineProperty(file, "text", { value: async () => content });
     const error = vi.fn();
-    expect(await parseAgentImportFile(file, { onGenericError: error })).toBeNull();
-    expect(error).toHaveBeenCalledOnce();
+    expect(await parseAgentImportFile(file, { onValidationError: error })).toBeNull();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      "businessLogic.config.error.agentImportInvalidStructure",
+    );
   });
 });

@@ -43,7 +43,6 @@ change:
     test_selectors:
     - test/backend/gateway/test_exposure.py
     - test/backend/gateway/test_ops_trajectory.py
-    - test/backend/ops/test_trajectory_proxy.py
     - test/backend/deploy/test_ops_chart.py
     - test/backend/deploy/test_gateway_db_reuse.py
     reason: Existing D3 proves auth protocol behavior with synthetic persistence.

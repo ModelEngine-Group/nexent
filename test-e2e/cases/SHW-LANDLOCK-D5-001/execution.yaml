@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: SHW-LANDLOCK-D5-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_SHW_LANDLOCK_D5_001
+    profiles: [mock]
+timeout_seconds: 300
+notes: Self-contained Docker fixture with a real native child, selected libraries and a denied control. Each variant uses a preloaded base plus its launcher COPY, a unique image tag, a private named volume and an offline runc container. ExitStack removes these resources and the test checks their absence.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_SHW_LANDLOCK_D5_001]
+  AC-02: [test_SHW_LANDLOCK_D5_001]

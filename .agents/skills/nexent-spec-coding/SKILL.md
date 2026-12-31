@@ -46,7 +46,7 @@ Explain the overall design before its details, and distinguish existing, reused,
 
 ## Bugfix route
 
-First classify [Simple fix](references/spec-maintenance-guide.md#simple-fix): a straightforward, bounded modification with clear intent that preserves business rules, interfaces, data handling and functional behavior. Follow its lightweight implementation and verification route without creating SPEC documents or a bug Change record solely for process compliance. Maintain any actually affected formal assets under their own validation/traceability rules. The gated workflow below applies to other bugs.
+First classify [Simple fix](references/spec-maintenance-guide.md#simple-fix): a straightforward, bounded modification with clear intent that preserves business rules, interfaces, data handling and functional behavior. Assess the impact on UT and formal Cases even for a Simple fix. Follow its lightweight implementation and verification route without creating SPEC documents or a bug Change record solely for process compliance. Maintain any actually affected formal assets under their own validation/traceability rules. The gated workflow below applies to other bugs.
 
 For a bug, search the existing SPEC and formal assets before selecting the document scope. With a usable SPEC, follow its Feature/business-rule/Case links and check actual callers and scripts to determine affected behavior; update only relevant sections. Without a usable SPEC, create a lightweight `design.md` using the bugfix template. Define the complete coherent capability that owns the bug, its final expected behavior and existing Feature/Case coverage. Keep the current fix and verification scope explicit. A missing SPEC does not require creating `proposal.md` or `task.md`, reconstructing unrelated capabilities, or completing historical test coverage.
 
@@ -57,6 +57,8 @@ Distinguish missing requirement documentation, a test baseline unavailable in th
 For test-only backfill, use nexent-test-assets' test-backfill route: recover the intended behavior, read actual UT/formal assertions, identify gaps, then implement and verify only missing proof. Do not restart product implementation or require a new full SPEC set. Reuse existing Feature ownership and correct contracts; add a missing Feature for a distinct uncataloged capability. A pure backfill uses changes/test-fixes/, while completing an existing requirement/bug stays in that record. Report a newly discovered product defect rather than silently expanding into a fix.
 
 ### 1. Analyze
+
+Before each change, identify the behavior being added, changed or preserved. For shared logic, trace all affected entry points and check for differences in inputs, state and expected outcomes. Revisit the affected acceptance criteria and test selection whenever requirements or review feedback change the implementation.
 
 Search existing SPECs and choose the maintenance mode. Inspect the relevant code, callers, interfaces, persistence, services, UI, formal test assets, configuration, and runtime paths. Cite concrete paths, symbols, APIs, schemas, and configuration names. Do not implement production code during analysis.
 
@@ -78,7 +80,7 @@ The design gate applies to current-change acceptance and justified regression be
 
 ### 3. Implement the product behavior
 
-Implement the minimum change needed to satisfy the defined behavior, following existing architecture and contracts. If implementation reveals that a requirement, product rule, Scenario, or test contract is wrong, update and validate the formal design assets before continuing. Do not silently weaken a case to fit the implementation.
+Implement the minimum change needed to satisfy the defined behavior, following existing architecture and contracts. Maintain the affected UT and formal Cases in the same increment, including follow-up edits. If implementation reveals that a requirement, product rule, Scenario, or test contract is wrong, update and validate the formal design assets before continuing. Do not silently weaken a case to fit the implementation.
 
 ### 4. Implement fixed tests and case-local bindings
 
@@ -92,7 +94,9 @@ Implement or demonstrate adequate traditional UT for the changed behavior using 
 
 ### 5. Verify affected behavior
 
-Run relevant traditional UT locally before a product-code PR, separately from the affected formal D1-D5 Cases selected from the change record. Record a justified exemption only for a non-behavior change, not an unavailable environment. CI reruns its configured UT set; GitHub required-check enforcement is external configuration and must not be claimed or changed without authority. Use fixed Playwright scripts for D4. Keep Mock and Real Smoke results distinct. Missing, unimplemented, skipped, or expected-failure required proof does not pass. Keep product, test, environment, and external-provider failures distinguishable.
+Before submitting or updating a product-code PR, compare the final diff with the acceptance criteria and actual assertions. Run relevant traditional UT locally and execute the affected formal D1-D5 Cases separately, including unchanged regression Cases selected from the change record. Refresh affected results after changes to product code, tests, bindings or fixtures. Passing UT or a coverage percentage alone cannot establish end-to-end behavior.
+
+Record a justified exemption only for a non-behavior change, not an unavailable environment. CI reruns its configured UT set; GitHub required-check enforcement is external configuration and must not be claimed or changed without authority. Use fixed Playwright scripts for D4. Keep Mock and Real Smoke results distinct. Missing, unimplemented, skipped, or expected-failure required proof does not pass. Keep product, test, environment, and external-provider failures distinguishable.
 
 Record sanitized commands, results, evidence paths, and unresolved blockers in `task.md`, or the lightweight bugfix `design.md` when that is the selected document mode. Run only the affected selection, broadening when caller/risk evidence warrants it. Do not claim API, browser, model, Agent, security, reliability, performance, or deployment acceptance from a lower layer.
 

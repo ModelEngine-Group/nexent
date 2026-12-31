@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyMetric } from "@/types/latencyMonitoring";
 import { fetchWithAuth } from "@/lib/auth";
 import { API_ENDPOINTS } from "@/services/api";
 import type {
@@ -58,13 +59,15 @@ export function getModelMonitoringSummary(
 export async function getModelMonitoringList(
   scope: ModelMonitoringSelection,
   list: ModelListRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  latencyMetric?: LatencyMetric
 ): Promise<ModelMonitoringList> {
   const params = modelMonitoringParams(scope);
   params.set("page", String(list.page));
   params.set("page_size", String(list.pageSize));
   if (list.search) params.set("search", list.search);
   params.set("sort_by", list.sortBy);
+  if (latencyMetric) params.set("latency_metric", latencyMetric);
   params.set("descending", String(list.descending));
   return readModelMonitoring<ModelMonitoringList>(
     API_ENDPOINTS.operations.modelMonitoringList,

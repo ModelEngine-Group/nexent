@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-MCP-MONITOR-COUNT-SCOPE-20261225
+  change_type: requirement
+  requirement_id: OPS-MCP-MONITOR-COUNT-SCOPE-20261225
+  title: MCP monitoring summary registered-scope count fields with card alignment
+  description: Add current_service_count and current_active_services to the mcp-tools summary (registered inventory scope including one builtin per tenant, excluding history-only services) while keeping the legacy mixed-scope fields, switch the overview and MCP-tab cards to the summary count, remove the client-side catalog instance_count counting rule, and document the two count scopes plus the group filter's implicit registered-only fact restriction.
+  affected_features:
+    existing: []
+    added: []
+    modified: [OPS-MCP-TOOL-MONITORING]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [OPS-MONITORING-UI-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [test/backend/ops/test_monitoring_api_mcp_tools.py, test/backend/ops/test_monitoring_group_scope.py,
+                     test/backend/ops/test_monitoring_query_mcp_tools.py, test/backend/ops/test_northbound_monitoring_reuse.py,
+                     frontend/tests/component/mcpMonitoring.test.tsx, frontend/tests/component/monitoringOverview.test.tsx,
+                     frontend/tests/component/monitoringPresentation.test.tsx]
+    behaviors:
+    - The summary returns current_service_count and current_active_services from the registered inventory only (one builtin per tenant kept, removed-server history identities excluded) while service_count and active_services keep the registered-plus-history semantics.
+    - With no history-only identities the two scopes report equal counts; with a removed-but-published server the registered scope drops it from the count and from the active count while the legacy scope keeps both.
+    - The registered-scope fields flow through the northbound gate unchanged (same handler and envelope, data.data.current_service_count).
+    - The frontend overview card and MCP-tab all-services card render the summary current_service_count with loading and error states, and the catalog request stops firing on the overview tab.
+    - The builtin summary keeps current_service_count == 1 for the synthesized local endpoint, and group-filtered summaries carry both scopes in the exact response dictionary.
+    reason: Existing tests prove the mixed-scope summary and the group-scope assembly. The dual count scopes, the card data-source switch and the removal of the client-side instance_count rule need success, boundary and error assertions at the API and component layers; the query layer and northbound reuse suites guard against regressions in the untouched assembly paths.
+  notes: Field-based mechanism chosen over a registered_only query parameter and row-level is_current flags (deferred). The D4 case change is a mock-field addition so the UI case keeps rendering the card value; no acceptance criterion of the case changes. SPEC change set lives in the document repository under docs/Developing/ops-mcp-tool-monitoring/changes/OPS-MCP-MONITOR-COUNT-SCOPE-20261225/.

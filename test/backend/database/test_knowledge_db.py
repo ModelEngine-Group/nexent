@@ -56,7 +56,7 @@ minio_config_mock.validate = MagicMock()
 # Use additional context manager to ensure MinioClient is properly mocked during import
 with patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock), \
         patch('nexent.storage.minio_config.MinIOStorageConfig', return_value=minio_config_mock):
-    from management.db.knowledge_base.repository import _lock_and_check_knowledge_name, create_knowledge_record, update_knowledge_record, delete_knowledge_record, get_knowledge_record, get_knowledge_info_by_knowledge_ids, get_knowledge_ids_by_index_names, get_knowledge_info_by_tenant_id, update_model_name_by_index_name, get_index_name_by_knowledge_name, get_knowledge_info_by_tenant_and_source, get_knowledge_info_by_ids_and_tenant, upsert_knowledge_record, _generate_index_name, get_knowledge_name_map_by_index_names, update_summary_frequency, update_last_summary_time, update_last_doc_update_time, get_knowledge_bases_for_auto_summary
+    from management.db.knowledge_base.repository import _lock_and_check_knowledge_name, create_knowledge_record, update_knowledge_record, delete_knowledge_record, get_knowledge_record, get_knowledge_info_by_knowledge_ids, get_knowledge_ids_by_index_names, get_knowledge_info_by_tenant_id, update_model_name_by_index_name, get_index_name_by_knowledge_name, get_knowledge_info_by_ids_and_tenant, _generate_index_name, get_knowledge_name_map_by_index_names, update_last_summary_time, update_last_doc_update_time
 
 
 # Add project root to Python path
@@ -110,8 +110,8 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(return_value="t
 utils_mock.str_utils = MagicMock()
 utils_mock.str_utils.convert_list_to_string = MagicMock(side_effect=lambda x: ",".join(str(i) for i in x) if x else "")
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.utils.serialization'] = utils_mock.str_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
+sys.modules['infrastructure.rdb.serialization'] = utils_mock.str_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -177,7 +177,7 @@ sys.modules['management.db.models'] = db_models_mock
 sys.modules['management.db.models'] = db_models_mock
 
 # Import backend modules after all patches are applied
-from management.db.knowledge_base.repository import _lock_and_check_knowledge_name, create_knowledge_record, update_knowledge_record, delete_knowledge_record, get_knowledge_record, get_knowledge_info_by_knowledge_ids, get_knowledge_ids_by_index_names, get_knowledge_info_by_tenant_id, update_model_name_by_index_name, update_embedding_model_by_index_name, get_index_name_by_knowledge_name, get_knowledge_info_by_tenant_and_source, upsert_knowledge_record, _generate_index_name, get_knowledge_name_map_by_index_names, _enforce_knowledge_limits
+from management.db.knowledge_base.repository import _lock_and_check_knowledge_name, create_knowledge_record, update_knowledge_record, delete_knowledge_record, get_knowledge_record, get_knowledge_info_by_knowledge_ids, get_knowledge_ids_by_index_names, get_knowledge_info_by_tenant_id, update_model_name_by_index_name, update_embedding_model_by_index_name, get_index_name_by_knowledge_name, _generate_index_name, get_knowledge_name_map_by_index_names, _enforce_knowledge_limits
 
 
 @pytest.fixture
@@ -189,6 +189,12 @@ def mock_session():
     mock_query.filter.return_value.scalar.return_value = None
     mock_session.query.return_value = mock_query
     return mock_session, mock_query
+
+
+@pytest.fixture(autouse=True)
+def isolate_grant_storage(monkeypatch):
+    monkeypatch.setattr("management.db.knowledge_base.repository.grant_storage.replace", MagicMock())
+    monkeypatch.setattr("management.db.knowledge_base.repository.grant_storage.delete", MagicMock())
 
 
 def _system_config_snapshot(**changes):
@@ -417,7 +423,7 @@ def test_create_knowledge_record_success(monkeypatch, mock_session):
     }
     session.add.assert_called_once_with(mock_record)
     assert session.flush.call_count == 1
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_normalizes_knowledge_name(monkeypatch, mock_session):
@@ -496,7 +502,7 @@ def test_create_knowledge_record_with_group_ids_list(monkeypatch, mock_session):
     assert call_kwargs["group_ids"] == "1,2,3"
     session.add.assert_called_once_with(mock_record)
     assert session.flush.call_count == 1
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_sets_multimodal_flag(monkeypatch, mock_session):
@@ -575,7 +581,7 @@ def test_create_knowledge_record_generates_index_name(monkeypatch, mock_session)
     }
     assert mock_record.index_name == "7-generated"
     assert session.flush.call_count == 2  # initial insert + index_name update
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_success(monkeypatch, mock_session):
@@ -588,7 +594,7 @@ def test_update_knowledge_record_success(monkeypatch, mock_session):
     mock_record.embedding_model_name = "old_model"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -615,7 +621,7 @@ def test_update_knowledge_record_success(monkeypatch, mock_session):
     assert mock_record.knowledge_describe == "Updated description"
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
@@ -628,10 +634,11 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     mock_record.knowledge_describe = "Old description"
     mock_record.ingroup_permission = "READ_ONLY"
     mock_record.group_ids = "1,2"
+    mock_record.preserve_source_file = True
     mock_record.updated_by = "old_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -651,6 +658,7 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
         "knowledge_describe": "Updated description",
         "ingroup_permission": "EDIT",
         "group_ids": "3,4,5",
+        "preserve_source_file": False,
         "user_id": "test_user"
     }
 
@@ -661,9 +669,10 @@ def test_update_knowledge_record_updates_all_fields(monkeypatch, mock_session):
     assert mock_record.knowledge_describe == "Updated description"
     assert mock_record.ingroup_permission == "EDIT"
     assert mock_record.group_ids == "3,4,5"
+    assert mock_record.preserve_source_file is False
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_sets_multimodal(monkeypatch, mock_session):
@@ -671,7 +680,7 @@ def test_update_knowledge_record_sets_multimodal(monkeypatch, mock_session):
     mock_record = MockKnowledgeRecord()
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -708,7 +717,7 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     mock_record.group_ids = "1,2"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -738,7 +747,38 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
     assert mock_record.knowledge_describe == "Old description"
     assert mock_record.group_ids == "1,2"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("previous", ["READ_ONLY", "PRIVATE"])
+def test_update_knowledge_record_revokes_group_grants_only_when_made_private(monkeypatch, mock_session, previous):
+    session, query = mock_session
+    from management.db.knowledge_base import repository
+
+    record = MockKnowledgeRecord(ingroup_permission=previous, group_ids="1" if previous == "READ_ONLY" else "")
+    query.filter.return_value.with_for_update.return_value.first.return_value = record
+    monkeypatch.setattr(repository, "text", lambda sql: sql)
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    monkeypatch.setattr("management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
+
+    assert update_knowledge_record({
+        "index_name": record.index_name, "ingroup_permission": "PRIVATE", "group_ids": "", "user_id": "editor",
+    })
+    assert record.ingroup_permission == "PRIVATE" and record.group_ids == ""
+    if previous == "READ_ONLY":
+        repository.grant_storage.replace.assert_called_once_with(
+            session, tenant_id=record.tenant_id, resource_type=repository.ResourceType.KB,
+            resource_id=record.index_name, actor_id="editor", scope=repository.GrantScope.GROUPS, items=[],
+        )
+        statement, params = session.execute.call_args.args
+        assert "scope = 'groups' AND delete_flag = 'N'" in str(statement)
+        assert params == {"tenant_id": record.tenant_id, "resource_id": record.index_name, "actor_id": "editor"}
+    else:
+        session.execute.assert_not_called()
+        repository.grant_storage.replace.assert_not_called()
+    session.flush.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_not_found(monkeypatch, mock_session):
@@ -746,7 +786,7 @@ def test_update_knowledge_record_not_found(monkeypatch, mock_session):
     session, query = mock_session
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = None
+    mock_filter.with_for_update.return_value.first.return_value = None
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -782,7 +822,7 @@ def test_update_knowledge_record_without_knowledge_describe(monkeypatch, mock_se
     mock_record.updated_by = "original_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -810,7 +850,7 @@ def test_update_knowledge_record_without_knowledge_describe(monkeypatch, mock_se
     # updated_by should be updated
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_exception(monkeypatch, mock_session):
@@ -820,7 +860,7 @@ def test_update_knowledge_record_exception(monkeypatch, mock_session):
 
     mock_record = MockKnowledgeRecord()
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -856,7 +896,7 @@ def test_delete_knowledge_record_success(monkeypatch, mock_session):
     mock_record.delete_flag = 'N'
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -882,7 +922,7 @@ def test_delete_knowledge_record_success(monkeypatch, mock_session):
     assert mock_record.delete_flag == 'Y'
     assert mock_record.updated_by == "test_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_delete_knowledge_record_not_found(monkeypatch, mock_session):
@@ -890,7 +930,7 @@ def test_delete_knowledge_record_not_found(monkeypatch, mock_session):
     session, query = mock_session
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = None
+    mock_filter.with_for_update.return_value.first.return_value = None
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -922,7 +962,7 @@ def test_delete_knowledge_record_exception(monkeypatch, mock_session):
 
     mock_record = MockKnowledgeRecord()
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -1463,7 +1503,7 @@ def test_create_knowledge_record_with_index_name_only(monkeypatch, mock_session)
     }
     session.add.assert_called_once_with(mock_record)
     assert session.flush.call_count == 1
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_without_user_id(monkeypatch, mock_session):
@@ -1501,7 +1541,7 @@ def test_create_knowledge_record_without_user_id(monkeypatch, mock_session):
 
     assert result["knowledge_id"] == 123
     session.add.assert_called_once_with(mock_record)
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_create_knowledge_record_without_index_name_and_knowledge_name(monkeypatch, mock_session):
@@ -1546,7 +1586,7 @@ def test_create_knowledge_record_without_index_name_and_knowledge_name(monkeypat
     }
     assert mock_record.index_name == "7-generated"
     assert session.flush.call_count == 2  # initial insert + index_name update
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
@@ -1558,7 +1598,7 @@ def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
     mock_record.updated_by = "original_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -1586,7 +1626,7 @@ def test_update_knowledge_record_without_user_id(monkeypatch, mock_session):
     # updated_by should remain unchanged when user_id is not provided
     assert mock_record.updated_by == "original_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
@@ -1598,7 +1638,7 @@ def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
     mock_record.updated_by = "original_user"
 
     mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_record
+    mock_filter.with_for_update.return_value.first.return_value = mock_record
     query.filter.return_value = mock_filter
 
     mock_ctx = MagicMock()
@@ -1625,7 +1665,7 @@ def test_delete_knowledge_record_without_user_id(monkeypatch, mock_session):
     # updated_by should remain unchanged when user_id is not provided
     assert mock_record.updated_by == "original_user"
     session.flush.assert_called_once()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_get_knowledge_record_with_tenant_id_none(monkeypatch, mock_session):
@@ -2005,235 +2045,16 @@ def test_get_knowledge_ids_by_index_names_empty_list(monkeypatch, mock_session):
     assert result == []
 
 
-def test_upsert_knowledge_record_create_new(monkeypatch, mock_session):
-    """Test upsert_knowledge_record creates new record when not exists"""
-    session, query = mock_session
-
-    # Mock that no existing record is found
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = None
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    # Mock the same-session creator used to keep the existence check and limit
-    # check in one transaction.
-    expected_result = {
-        "knowledge_id": 123,
-        "index_name": "test_index",
-        "knowledge_name": "test_kb"
-    }
-
-    with patch(
-        'management.db.knowledge_base.repository._create_knowledge_record_in_session',
-        return_value=expected_result,
-    ):
-        test_query = {
-            "index_name": "test_index",
-            "tenant_id": "test_tenant",
-            "knowledge_name": "test_kb",
-            "knowledge_describe": "Test description",
-            "knowledge_sources": "elasticsearch",
-            "embedding_model_name": "test_model",
-            "user_id": "test_user"
-        }
-
-        result = upsert_knowledge_record(test_query)
-
-        assert result == expected_result
 
 
-def test_upsert_knowledge_record_update_existing(monkeypatch, mock_session):
-    """Test upsert_knowledge_record updates existing record"""
-    session, query = mock_session
-
-    # Create mock existing record
-    mock_existing_record = MockKnowledgeRecord()
-    mock_existing_record.knowledge_id = 123
-    mock_existing_record.index_name = "test_index"
-    mock_existing_record.knowledge_name = "old_name"
-    mock_existing_record.knowledge_describe = "old description"
-    mock_existing_record.knowledge_sources = "old_source"
-    mock_existing_record.embedding_model_name = "old_model"
-    mock_existing_record.updated_by = "old_user"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_existing_record
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_index",
-        "tenant_id": "test_tenant",
-        "knowledge_name": "updated_kb",
-        "knowledge_describe": "Updated description",
-        "knowledge_sources": "datamate",
-        "embedding_model_name": "updated_model",
-        "user_id": "updated_user"
-    }
-
-    result = upsert_knowledge_record(test_query)
-
-    assert result == {
-        "knowledge_id": 123,
-        "index_name": "test_index",
-        "knowledge_name": "updated_kb"
-    }
-    assert mock_existing_record.knowledge_name == "updated_kb"
-    assert mock_existing_record.knowledge_describe == "Updated description"
-    assert mock_existing_record.knowledge_sources == "datamate"
-    assert mock_existing_record.embedding_model_name == "updated_model"
-    assert mock_existing_record.updated_by == "updated_user"
-    session.flush.assert_called_once()
-    session.commit.assert_called_once()
 
 
-def test_upsert_knowledge_record_exception(monkeypatch, mock_session):
-    """Test exception during upsert_knowledge_record"""
-    session, query = mock_session
-    query.filter.side_effect = MockSQLAlchemyError("Database error")
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    test_query = {
-        "index_name": "test_index",
-        "tenant_id": "test_tenant",
-        "knowledge_name": "test_kb",
-        "user_id": "test_user"
-    }
-
-    with pytest.raises(MockSQLAlchemyError, match="Database error"):
-        upsert_knowledge_record(test_query)
-
-    session.rollback.assert_called_once()
 
 
-def test_get_knowledge_info_by_tenant_and_source_success(monkeypatch, mock_session):
-    """Test retrieving knowledge info by tenant and source"""
-    session, query = mock_session
-
-    mock_record1 = MockKnowledgeRecord()
-    mock_record1.knowledge_id = 1
-    mock_record1.tenant_id = "tenant1"
-    mock_record1.knowledge_sources = "datamate"
-
-    mock_record2 = MockKnowledgeRecord()
-    mock_record2.knowledge_id = 2
-    mock_record2.tenant_id = "tenant1"
-    mock_record2.knowledge_sources = "datamate"
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = [mock_record1, mock_record2]
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    # Mock as_dict function
-    def mock_as_dict(record):
-        return {
-            "knowledge_id": record.knowledge_id,
-            "tenant_id": record.tenant_id,
-            "knowledge_sources": record.knowledge_sources
-        }
-
-    monkeypatch.setattr("management.db.knowledge_base.repository.as_dict", mock_as_dict)
-
-    result = get_knowledge_info_by_tenant_and_source("tenant1", "datamate")
-
-    expected = [
-        {"knowledge_id": 1, "tenant_id": "tenant1",
-            "knowledge_sources": "datamate"},
-        {"knowledge_id": 2, "tenant_id": "tenant1", "knowledge_sources": "datamate"}
-    ]
-
-    assert result == expected
 
 
-def test_get_knowledge_info_by_tenant_and_source_empty_result(monkeypatch, mock_session):
-    """Test retrieving knowledge info by tenant and source returns empty list"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.all.return_value = []
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    result = get_knowledge_info_by_tenant_and_source("tenant1", "datamate")
-
-    assert result == []
 
 
-def test_get_knowledge_info_by_tenant_and_source_exception(monkeypatch, mock_session):
-    """Test exception when retrieving knowledge info by tenant and source"""
-    session, query = mock_session
-    query.filter.side_effect = MockSQLAlchemyError("Database error")
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    # Mock the context manager to call rollback on exception, like the real get_db_session does
-
-    def mock_exit(exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            session.rollback()
-        return None  # Don't suppress the exception
-    mock_ctx.__exit__.side_effect = mock_exit
-    monkeypatch.setattr(
-        "management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    with pytest.raises(MockSQLAlchemyError, match="Database error"):
-        get_knowledge_info_by_tenant_and_source("tenant1", "datamate")
 
 
 def test_get_knowledge_name_map_by_index_names_success(monkeypatch, mock_session):
@@ -2389,29 +2210,9 @@ def test_get_index_name_by_knowledge_name_fallback_to_index_name(monkeypatch, mo
     assert result == "idx-1"
 
 
-def test_update_summary_frequency_paths(monkeypatch, mock_session):
-    session, query = mock_session
-    rec = MockKnowledgeRecord(index_name="idx-1")
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = rec
-    query.filter.return_value = mock_filter
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
-
-    assert update_summary_frequency("idx-1", "1d", "tenant-1", "user-1") is True
-    assert rec.summary_frequency == "1d"
-    assert rec.updated_by == "user-1"
-
-    mock_filter.first.return_value = None
-    assert update_summary_frequency("idx-404", "1d", "tenant-1", "user-1") is False
-
-    with pytest.raises(ValueError):
-        update_summary_frequency("idx-1", "bad-frequency", "tenant-1", "user-1")
 
 
-def test_update_last_times_and_get_auto_summary(monkeypatch, mock_session):
+def test_update_last_times(monkeypatch, mock_session):
     session, query = mock_session
     rec = MockKnowledgeRecord(index_name="idx-1")
     mock_filter = MagicMock()
@@ -2429,29 +2230,23 @@ def test_update_last_times_and_get_auto_summary(monkeypatch, mock_session):
     update_last_doc_update_time("idx-1")
     session.commit.assert_called()
 
-    rows = get_knowledge_bases_for_auto_summary()
-    assert rows == [{"index_name": "idx-1"}]
 
 
 @pytest.mark.parametrize(
     "func_name,args,kwargs",
     [
         ("create_knowledge_record", ({"index_name": "i1"},), {}),
-        ("upsert_knowledge_record", ({"index_name": "i1", "tenant_id": "t1"},), {}),
         ("update_knowledge_record", ({"index_name": "i1"},), {}),
         ("delete_knowledge_record", ({"index_name": "i1"},), {}),
         ("get_knowledge_record", ({"index_name": "i1"},), {}),
         ("get_knowledge_info_by_knowledge_ids", (["1"],), {}),
         ("get_knowledge_ids_by_index_names", (["i1"],), {}),
         ("get_knowledge_info_by_tenant_id", ("t1",), {}),
-        ("get_knowledge_info_by_tenant_and_source", ("t1", "datamate"), {}),
         ("update_model_name_by_index_name", ("i1", "m1", "t1", "u1"), {}),
         ("get_index_name_by_knowledge_name", ("kb1", "t1"), {}),
         ("get_knowledge_name_map_by_index_names", (["i1"], "t1"), {}),
-        ("update_summary_frequency", ("i1", "1d", "t1", "u1"), {}),
         ("update_last_summary_time", ("i1",), {}),
         ("update_last_doc_update_time", ("i1",), {}),
-        ("get_knowledge_bases_for_auto_summary", tuple(), {}),
         ("get_knowledge_info_by_ids_and_tenant", ([1], "t1"), {}),
     ],
 )

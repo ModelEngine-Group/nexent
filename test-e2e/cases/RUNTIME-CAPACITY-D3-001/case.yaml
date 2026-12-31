@@ -1,0 +1,64 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SCALING
+case:
+  case_id: RUNTIME-CAPACITY-D3-001
+  feature_id: RUNTIME-REPLICAS
+  requirement_ids: [RUNTIME-UNIFY-EXECUTION-20261125]
+  business_rule_ids: [RUNTIME-REPLICAS-RULE-04, RUNTIME-REPLICAS-RULE-05, RUNTIME-REPLICAS-RULE-09]
+  title: Persistent AgentOS capacity during suspended stream reads
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Exercise signed run, stop and resume requests while admitted SDK workers are held at an execution barrier.
+  preconditions:
+  - An isolated Runtime application, test event store and deterministic model worker are available.
+  test_data:
+    profile: mock
+    concurrency: Requests in waves of ten, holding 50 workers per Agent and 200 across four Agents.
+  steps:
+  - order: 1
+    action: Hold the workers for one Agent and submit 60 signed runs with a per-Agent limit of 50.
+    expected: Exactly 50 are accepted and attached to distinct running workers. The other ten receive HTTP 429 with Retry-After and create no journal.
+  - order: 2
+    action: Hold 50 workers for each of four Agents, subscribe to all runs and submit one request for a fifth Agent.
+    expected: All 200 admitted executions overlap. The extra request queues without starting a journal until a worker is released.
+  - order: 3
+    action: Disconnect and reattach one subscriber, stop a different run, then let the others finish and resume from a retained cursor.
+    expected: Waiting subscribers consume no control worker. A disconnected subscriber's worker keeps running. The stopped run releases capacity, and reattached subscribers receive the correct answer and terminal event.
+  expected_results:
+  - Single-Agent capacity remains distinct from the total running-worker budget.
+  - The execution lane reaches its configured running count, without counting queued or rejected work.
+  - Slow subscribers, stop and replay preserve run identity and the verified terminal.
+  forbidden_side_effects:
+  - Rejected submissions must not reach persistence or run a model.
+  - Test-owned workers, pending consumers and event-store clients must be released.
+  acceptance:
+  - id: AC-01
+    description: Single-Agent admission and a busy response before execution.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1, 2]
+  - id: AC-02
+    description: Actual simultaneous workers across multiple Agents and queueing at the worker limit.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-03
+    description: Stream waiting, stop, resume and subsequent admission complete under load.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1, 2]
+  source:
+    spec_path: nexent-doc/docs/Developing/runtime-replica-scaling/design.md
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  integration_boundary:
+  - Signed AgentOS HTTP requests, Runtime producer, SDK thread manager, stop reconciliation and cursor journal share one isolated process. The SQL ledger, Redis service and model backend are controlled.
+  observations:
+  - HTTP status and retry headers, peak running workers, journal existence, SSE final answers and terminal cursors.
+  cleanup:
+  - Release the model barrier, await producers and consumers, close test clients and drain the case-owned thread manager.

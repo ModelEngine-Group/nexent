@@ -29,3 +29,7 @@ acceptance_bindings:
   - test_archive_http_import_validation
   AC-05:
   - test_archive_http_round_trips_empty_interrupted_execution
+  AC-06:
+  - test_archive_http_round_trips_shared_request_bodies
+  AC-07:
+  - test_archive_http_round_trips_context_bodies

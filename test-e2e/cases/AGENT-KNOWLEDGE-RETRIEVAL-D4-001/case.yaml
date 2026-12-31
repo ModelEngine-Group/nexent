@@ -4,7 +4,7 @@ module: AGENT-EDITOR
 case:
   case_id: AGENT-KNOWLEDGE-RETRIEVAL-D4-001
   feature_id: AGENT-EDITOR-WORKFLOWS
-  requirement_ids: [AGENT-KNOWLEDGE-RETRIEVAL-TEST-20261126]
+  requirement_ids: [AGENT-KNOWLEDGE-RETRIEVAL-TEST-20261126, KB-SEARCH-CONTRACT]
   business_rule_ids: [AGENT-EDITOR-RULE-009]
   title: Test knowledge retrieval from Agent configuration
   type: E2E
@@ -24,9 +24,13 @@ case:
       selections and disables testing while the scope is empty. Editing issues no retrieval request.
   - order: 2
     action: Run retrieval and close the dialog after results are displayed.
-    expected: One validation request uses the current knowledge scope and settings and displays the retrieved text.
+    expected: The validation request uses query and index_names, retains the separate configured scope and settings, and displays the retrieved text.
+  - order: 3
+    action: Open retrieval for a managed AIDP Agent configured with a legacy kds_list and select one knowledge base in JSON mode.
+    expected: Both saved libraries display correctly and the validation request uses query and index_names for the selected library.
   expected_results:
   - The Agent editor can test knowledge retrieval without saving configuration.
+  - Managed AIDP and local retrieval expose the same query and scope fields.
   forbidden_side_effects:
   - No draft, association or tool configuration writes. No live external retrieval.
   actor: Agent configuration editor
@@ -38,6 +42,6 @@ case:
   acceptance:
   - id: AC-01
     description: Run only after explicit execution, use the current scope and settings, and preserve configuration.
-    steps: [1, 2]
-    expected_results: [1]
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
     forbidden_side_effects: [1]

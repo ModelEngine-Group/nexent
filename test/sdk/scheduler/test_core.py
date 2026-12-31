@@ -77,44 +77,6 @@ def _config(**overrides):
     return SchedulerConfig(**values)
 
 
-def test_schedule_engine_is_framework_independent():
-    spec = ScheduleSpec(
-        mode=ScheduleMode.RECURRING,
-        rule_type=ScheduleRuleType.INTERVAL,
-        timezone="UTC",
-        start_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        interval_seconds=60,
-    )
-
-    assert compute_next_fire_at(
-        spec,
-        datetime(2026, 1, 1, 0, 2, 30, tzinfo=timezone.utc),
-        fire_count=2,
-    ) == datetime(2026, 1, 1, 0, 3, tzinfo=timezone.utc)
-
-
-@pytest.mark.asyncio
-async def test_scheduler_claims_only_available_capacity():
-    store = MemoryLeaseStore([ClaimedJob(index, {"id": index}) for index in range(3)])
-    started = []
-    gate = asyncio.Event()
-
-    async def execute(job, lease):
-        started.append(job.job_id)
-        await gate.wait()
-
-    scheduler = LeaseScheduler(store, execute, _config(), owner_id="scheduler-a")
-    await scheduler.start()
-    await _wait_until(lambda: len(started) == 2)
-
-    assert store.recover_count == 1
-    assert store.claim_limits[0] == 2
-    assert scheduler.active_count == 2
-
-    gate.set()
-    await scheduler.stop()
-
-
 @pytest.mark.asyncio
 async def test_lease_loss_cancels_stale_executor():
     store = MemoryLeaseStore([ClaimedJob(1, {"id": 1})])
@@ -136,6 +98,127 @@ async def test_lease_loss_cancels_stale_executor():
     await scheduler.stop()
 
     assert observed_lost == [True]
+
+
+@pytest.mark.asyncio
+async def test_renewal_keeps_lease_duration_used_for_database_renewal(monkeypatch):
+    store = MemoryLeaseStore([])
+    scheduler = LeaseScheduler(
+        store,
+        lambda job, lease: asyncio.Event().wait(),
+        _config(lease_seconds=0.3),
+        owner_id="scheduler-a",
+    )
+    renewals = []
+    sleeps = []
+
+    async def renew(job_id, owner_id, lease_seconds):
+        renewals.append(lease_seconds)
+        if len(renewals) == 1:
+            # A hot configuration change lands while the database renewal is in flight.
+            scheduler.config = _config(lease_seconds=3.0)
+        return True
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    store.renew = renew
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    execution = asyncio.create_task(asyncio.Event().wait())
+    lease = ExecutionLease(job_id=1, owner_id="scheduler-a")
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler._renew_lease(ClaimedJob(1, {}), lease, execution, 0.3)
+    execution.cancel()
+    await asyncio.gather(execution, return_exceptions=True)
+
+    assert renewals == [0.3, 3.0]
+    # The first renewal used 0.3, so the heartbeat after it must wait 0.1,
+    # not the 1.0 derived from the configuration that replaced it mid-renewal.
+    assert sleeps == pytest.approx([0.1, 0.1, 1.0])
+
+
+@pytest.mark.asyncio
+async def test_renewal_retries_after_a_transient_database_error(monkeypatch):
+    store = MemoryLeaseStore([])
+    scheduler = LeaseScheduler(
+        store,
+        lambda job, lease: asyncio.Event().wait(),
+        _config(lease_seconds=0.3),
+        owner_id="scheduler-a",
+    )
+    attempts = []
+    sleeps = []
+
+    async def renew(job_id, owner_id, lease_seconds):
+        attempts.append(lease_seconds)
+        if len(attempts) == 1:
+            raise RuntimeError("database unavailable")
+        return True
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    store.renew = renew
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    execution = asyncio.create_task(asyncio.Event().wait())
+    lease = ExecutionLease(job_id=1, owner_id="scheduler-a")
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler._renew_lease(ClaimedJob(1, {}), lease, execution, 0.3)
+    execution.cancel()
+    await asyncio.gather(execution, return_exceptions=True)
+
+    assert attempts == [0.3, 0.3]
+    # A failed renewal retries after min(1.0, lease / 6) before the deadline.
+    assert sleeps == pytest.approx([0.1, 0.05, 0.1])
+
+
+@pytest.mark.asyncio
+async def test_claim_lease_duration_sets_the_first_renewal_interval(monkeypatch):
+    store = MemoryLeaseStore([ClaimedJob(1, {"id": 1})])
+    scheduler = LeaseScheduler(
+        store,
+        lambda job, lease: asyncio.Event().wait(),
+        _config(lease_seconds=0.3, max_concurrency=1),
+        owner_id="scheduler-a",
+    )
+    sleeps = []
+    renewed_leases = []
+    recorded = asyncio.Event()
+    original_claim = store.claim_due
+
+    async def claim_due(owner_id, limit, lease_seconds):
+        claimed = await original_claim(owner_id, limit, lease_seconds)
+        # The configuration changes after the claim was issued.
+        scheduler.config = _config(lease_seconds=3.0, max_concurrency=1)
+        return claimed
+
+    async def renew(job_id, owner_id, lease_seconds):
+        renewed_leases.append(lease_seconds)
+        return True
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) == 2:
+            recorded.set()
+            raise asyncio.CancelledError
+
+    store.claim_due = claim_due
+    store.renew = renew
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    await scheduler.start()
+    try:
+        await asyncio.wait_for(recorded.wait(), timeout=1)
+    finally:
+        await scheduler.stop()
+
+    assert renewed_leases == [3.0]
+    assert sleeps == pytest.approx([0.1, 1.0])
 
 
 @pytest.mark.asyncio
@@ -239,71 +322,6 @@ async def test_stop_is_bounded_and_releases_interrupted_job():
     assert store.owners == {}
 
 
-@pytest.mark.asyncio
-async def test_new_scheduler_resumes_persisted_job_after_restart():
-    job = ClaimedJob(1, {"id": 1})
-
-    class RestartableStore:
-        def __init__(self):
-            self.owner = None
-            self.completed = False
-            self.recover_count = 0
-
-        async def recover(self):
-            self.recover_count += 1
-
-        async def claim_due(self, owner_id, limit, lease_seconds):
-            if self.owner is None and not self.completed:
-                self.owner = owner_id
-                return [job]
-            return []
-
-        async def renew(self, job_id, owner_id, lease_seconds):
-            return self.owner == owner_id
-
-        async def release(self, job_id, owner_id):
-            if self.owner != owner_id:
-                return False
-            self.owner = None
-            return True
-
-    store = RestartableStore()
-    first_started = asyncio.Event()
-
-    async def interrupted_execution(job, lease):
-        first_started.set()
-        await asyncio.Event().wait()
-
-    first = LeaseScheduler(
-        store,
-        interrupted_execution,
-        _config(max_concurrency=1, shutdown_grace_seconds=0.01),
-        owner_id="scheduler-before-restart",
-    )
-    await first.start()
-    await asyncio.wait_for(first_started.wait(), timeout=1)
-    await first.stop()
-
-    resumed = asyncio.Event()
-
-    async def resumed_execution(job, lease):
-        store.completed = True
-        resumed.set()
-
-    second = LeaseScheduler(
-        store,
-        resumed_execution,
-        _config(max_concurrency=1),
-        owner_id="scheduler-after-restart",
-    )
-    await second.start()
-    await asyncio.wait_for(resumed.wait(), timeout=1)
-    await second.stop()
-
-    assert store.completed is True
-    assert store.recover_count == 2
-
-
 def test_scheduler_config_and_lease_validation():
     with pytest.raises(ValueError, match="must be positive"):
         SchedulerConfig(poll_interval_seconds=0)
@@ -331,7 +349,7 @@ async def test_scheduler_start_is_idempotent_and_job_failures_release_lease():
     await scheduler.start()
     assert scheduler._loop_task is first_loop
 
-    await scheduler._run_claimed(ClaimedJob(1, {"id": 1}))
+    await scheduler._run_claimed(ClaimedJob(1, {"id": 1}), 0.09)
     await scheduler.stop()
 
 

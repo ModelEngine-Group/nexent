@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import React, { useState } from "react";
 import type { TFunction } from "i18next";
 
@@ -13,11 +14,15 @@ import {
   Switch,
   Tooltip,
 } from "antd";
+import {
+  kbNameRule,
+  kbDescriptionRule,
+  descriptionLimit,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { FormInstance } from "antd";
 import { DownOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 
-import { AIDP_KNOWLEDGE_BASE_NAME_PATTERN } from "@/ext_components/aidp/shared/const/knowledge";
-import { AidpKnowledgeBasePermissionFields } from "@/ext_components/aidp/shared/components/AidpKnowledgeBaseModalParts";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import AidpChunkModeChoices from "@/ext_components/aidp/shared/components/AidpChunkModeChoices";
 import AidpSliderNumberField from "@/ext_components/aidp/pages/knowledge-create/AidpSliderNumberField";
 import {
@@ -25,10 +30,11 @@ import {
   AIDP_CHUNK_TOKEN_MIN,
   AIDP_OVERLAP_PERCENT_MAX,
   AIDP_OVERLAP_PERCENT_MIN,
+  chunkOverlapTokens,
 } from "@/ext_components/aidp/shared/utils/aidpChunking";
 import styles from "@/ext_components/aidp/pages/knowledge-create/AidpCreateKbSections.module.css";
 import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypography.module.css";
-import type { AidpGroupOption } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
+import type { GrantDraft } from "@/types/resourceGrant";
 import type { AidpModelOption } from "@/ext_components/aidp/pages/knowledge-create/types";
 import type { AidpGraphTemplate } from "@/ext_components/aidp/shared/types/graph";
 import {
@@ -41,12 +47,12 @@ const GRAPH_PROMPT_MAX_CHARS = 4096;
 interface AidpCreateKbSectionsProps {
   form: FormInstance;
   invalidFields: string[];
-  groupsLoading: boolean;
-  groupsUnavailable: boolean;
+  /** Tenant whose groups can be granted; the grant dialog stays closed without it. */
+  tenantId: string | null;
+  /** Grant chosen in the dialog; undefined until the user confirms one. */
+  grant?: GrantDraft;
+  onGrantChange: (grant: GrantDraft) => void;
   t: TFunction;
-  canConfigureGroupPermissions: boolean;
-  groupOptions: AidpGroupOption[];
-  ingroupPermission?: string;
   llmModelOptions: AidpModelOption[];
   llmModelsLoading: boolean;
   vlmModelOptions: AidpModelOption[];
@@ -57,17 +63,15 @@ interface AidpCreateKbSectionsProps {
   onRestorePrompt: () => void;
 }
 
-type CollapsibleSection = "graph" | "chunk" | "vector" | "retrieval";
+type CollapsibleSection = "graph" | "chunk" | "summary" | "vector";
 
 const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
   form,
   invalidFields,
-  groupsLoading,
-  groupsUnavailable,
+  tenantId,
+  grant,
+  onGrantChange,
   t,
-  canConfigureGroupPermissions,
-  groupOptions,
-  ingroupPermission,
   llmModelOptions,
   llmModelsLoading,
   vlmModelOptions,
@@ -77,14 +81,21 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
   graphTemplate,
   onRestorePrompt,
 }) => {
+  const { aidpPocMode } = useDeployment();
   const graphEnabled = Form.useWatch("is_exist_graph", form) === true;
   const captionEnabled = Form.useWatch("caption_enable", form) === true;
+  const legalMode = Form.useWatch("chunk_mode", form) === 1;
+  const length = Form.useWatch("chunk_token_num", form);
+  const overlap = Form.useWatch("chunk_overlap_percent", form);
+  const showEstimate =
+    !legalMode && Number.isFinite(length) && Number.isFinite(overlap);
+  const summaryEnabled = Form.useWatch("summary_enable", form) === true;
   const [expanded, setExpanded] = useState<Record<CollapsibleSection, boolean>>(
     {
       graph: false,
       chunk: false,
+      summary: false,
       vector: false,
-      retrieval: false,
     }
   );
 
@@ -97,9 +108,10 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
       if (name.startsWith("graph_") || name === "llm_model_name")
         return ["graph"];
       if (name.startsWith("chunk_")) return ["chunk"];
+      if (["summary_enable", "summary_model"].includes(name))
+        return ["summary"];
       if (["embedding_model", "vlm_model", "caption_enable"].includes(name))
         return ["vector"];
-      if (["topk", "similarity"].includes(name)) return ["retrieval"];
       return [];
     });
     if (sections.length)
@@ -211,20 +223,15 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             name="name"
             label={t("aidpKnowledge.createKbNameLabel")}
             className={styles.firstColumn}
-            rules={[
-              {
-                required: true,
-                message: t("aidpKnowledge.createKbNameRequired"),
-              },
-              {
-                pattern: AIDP_KNOWLEDGE_BASE_NAME_PATTERN,
-                message: t("aidpKnowledge.kbNameInvalid"),
-              },
-            ]}
+            required
+            rules={[kbNameRule(t)]}
           >
             <Input
-              maxLength={255}
-              showCount
+              count={{
+                max: 256,
+                show: true,
+                strategy: (value) => Array.from(value.trim()).length,
+              }}
               placeholder={t("aidpKnowledge.kbNamePlaceholder")}
             />
           </Form.Item>
@@ -232,37 +239,41 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             name="description"
             label={t("aidpKnowledge.kbDescription")}
             className={styles.fullSpan}
-            rules={[
-              {
-                required: true,
-                whitespace: true,
-                message: t("aidpKnowledge.kbDescriptionRequired"),
-              },
-            ]}
+            required
+            rules={[kbDescriptionRule(t, true)]}
           >
             <Input.TextArea
               rows={3}
-              maxLength={255}
-              showCount
+              count={{
+                max: descriptionLimit(true),
+                show: true,
+                strategy: (value) => Array.from(value.trim()).length,
+              }}
               placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}
             />
           </Form.Item>
-          {canConfigureGroupPermissions && (
-            <>
-              <div
-                className={`${typography.muted} mb-2 mt-1 text-xs leading-5 md:col-span-2`}
-              >
-                {t("aidpKnowledge.createSectionPermission")}
-              </div>
-              <AidpKnowledgeBasePermissionFields
-                t={t}
-                groupOptions={groupOptions}
-                ingroupPermission={ingroupPermission}
-                groupsLoading={groupsLoading}
-                groupsUnavailable={groupsUnavailable}
-              />
-            </>
+          {aidpPocMode && (
+            <Form.Item
+              name="sensitive_intercept_enable"
+              label={label(
+                t("aidpKnowledge.sensitiveIntercept"),
+                t("aidpKnowledge.sensitiveInterceptHint")
+              )}
+              className={styles.fullSpan}
+              valuePropName="checked"
+            >
+              <Switch aria-label={t("aidpKnowledge.sensitiveIntercept")} />
+            </Form.Item>
           )}
+          <div className={`${styles.fullSpan} mt-1`}>
+            <ResourceGrantField
+              resourceType="aidp_kb"
+              tenantId={tenantId}
+              value={grant}
+              onChange={onGrantChange}
+              help={t("resourceGrant.aidpKnowledgeHelp")}
+            />
+          </div>
         </div>
       </section>
 
@@ -471,8 +482,9 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             <div className={styles.formGrid}>
               <Form.Item
                 name="chunk_mode"
+                extra={legalMode && t("aidpKnowledge.createChunkLegalGuide")}
                 label={t("aidpKnowledge.createChunkMode")}
-                className={styles.firstColumn}
+                className={styles.fullSpan}
                 rules={[{ required: true }]}
               >
                 <AidpChunkModeChoices />
@@ -482,6 +494,7 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
           <div className={styles.formGrid}>
             <Form.Item
               name="chunk_token_num"
+              extra={!legalMode && t("aidpKnowledge.createChunkLengthGuide")}
               label={label(
                 t("aidpKnowledge.createChunkTokenNum"),
                 t("aidpKnowledge.createChunkTokenHint")
@@ -516,6 +529,12 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             </Form.Item>
             <Form.Item
               name="chunk_overlap_percent"
+              extra={
+                showEstimate &&
+                t("aidpKnowledge.createChunkOverlapGuide", {
+                  tokens: chunkOverlapTokens(length, overlap),
+                })
+              }
               label={label(
                 t("aidpKnowledge.createOverlapPercent"),
                 t("aidpKnowledge.createOverlapPercentHint")
@@ -552,6 +571,58 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
           </div>
         </div>
       </section>
+
+      {aidpPocMode && (
+        <section className={styles.formSection}>
+          {sectionHeading(
+            "summary",
+            t("aidpKnowledge.createSectionSummary"),
+            t("aidpKnowledge.createSummarySectionHint")
+          )}
+          <div id="aidp-create-summary-panel" hidden={!expanded.summary}>
+            <div className={styles.formGrid}>
+              <Form.Item
+                name="summary_enable"
+                label={label(
+                  t("aidpKnowledge.createSummaryEnable"),
+                  t("aidpKnowledge.createSummaryEnableHint")
+                )}
+                valuePropName="checked"
+              >
+                <Switch aria-label={t("aidpKnowledge.createSummaryEnable")} />
+              </Form.Item>
+              <Form.Item
+                name="summary_model"
+                label={label(
+                  t("aidpKnowledge.createSummaryModel"),
+                  t("aidpKnowledge.createSummaryModelHint")
+                )}
+                rules={[
+                  {
+                    required: summaryEnabled,
+                    message: t("aidpKnowledge.createSummaryModelRequired"),
+                  },
+                ]}
+              >
+                <Select
+                  showSearch
+                  allowClear
+                  disabled={!summaryEnabled}
+                  loading={llmModelsLoading}
+                  notFoundContent={
+                    llmModelsLoading
+                      ? t("aidpKnowledge.createModelLoading")
+                      : t("aidpKnowledge.createModelNone")
+                  }
+                  placeholder={t("aidpKnowledge.createModelSearch")}
+                  optionFilterProp="label"
+                  options={llmModelOptions}
+                />
+              </Form.Item>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className={styles.formSection}>
         {sectionHeading(
@@ -629,51 +700,6 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
                   options={vlmModelOptions}
                 />
               </Form.Item>
-            </Form.Item>
-          </div>
-        </div>
-      </section>
-
-      <section className={`${styles.formSection} ${styles.lastSection}`}>
-        {sectionHeading(
-          "retrieval",
-          t("aidpKnowledge.createSectionRetrieval"),
-          t("aidpKnowledge.createRetrievalSectionHint")
-        )}
-        <div id="aidp-create-retrieval-panel" hidden={!expanded.retrieval}>
-          <div className={styles.formGrid}>
-            <Form.Item
-              name="similarity"
-              label={label(
-                t("aidpKnowledge.createSimilarity"),
-                t("aidpKnowledge.createSimilarityHint")
-              )}
-              rules={[{ required: true, type: "number", min: 0, max: 1 }]}
-            >
-              <AidpSliderNumberField
-                min={0}
-                max={1}
-                step={0.01}
-                precision={2}
-                marks={{ 0: "0", 1: "1" }}
-                ariaLabel={t("aidpKnowledge.createSimilarity")}
-              />
-            </Form.Item>
-            <Form.Item
-              name="topk"
-              label={label(
-                t("aidpKnowledge.createTopk"),
-                t("aidpKnowledge.createTopkHint")
-              )}
-              rules={[{ required: true, type: "integer", min: 1, max: 100 }]}
-            >
-              <AidpSliderNumberField
-                min={1}
-                max={100}
-                step={1}
-                marks={{ 1: "1", 100: "100" }}
-                ariaLabel={t("aidpKnowledge.createTopk")}
-              />
             </Form.Item>
           </div>
         </div>

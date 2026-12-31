@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: KB-SEARCH-CI-STARTUP
+  change_type: bugfix
+  bug_id: KB-SEARCH-CI-STARTUP
+  requirement_id: KB-SEARCH-CONTRACT
+  title: Restore isolated service startup after the knowledge tool refactor
+  description: Include the knowledge tool adapter in the Ops image and defer importing it until the repository resolves Skill-derived tools.
+  observed_behavior: Ops cannot import its database models in either architecture because the image omits the knowledge tool adapter. Unrelated repository tests also load the SDK adapter during collection.
+  expected_behavior: Ops has the adapter available and starts on both architectures. Model imports do not load the adapter, and resolution of Skill-derived tools keeps the existing knowledge scope contract.
+  escaped_stage: D5
+  coverage_gap:
+    type: no_gap
+    description: The existing Ops import-closure test and the independent-service image smoke both detect the missing module.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-109, AGENT-EDITOR-WORKFLOWS]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [KB-SEARCH-CONTRACT-D2-001, KB-SEARCH-RUNTIME-D3-001]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: reuse
+    behaviors:
+      - The Ops image includes every repository module imported by its entrypoint.
+      - Skill contributions keep their conflict checks and existing catalog resolution.
+    reason: Reuse the Ops whitelist and catalog regressions. The existing isolated image smoke checks service readiness and cleans up its own containers and network.
+    test_selectors:
+      - test/backend/deploy/test_ops_image_whitelist.py
+      - test/backend/agents/test_create_agent_info.py
+      - test/backend/app/test_agentos_workbench_tools.py
+  notes: >-
+    The knowledge scope requirements and formal acceptance remain in the
+    management-unify-knowledge-search-scope SPEC. Preserve the existing workflow
+    and smoke command. Refresh only the intentionally changed prompt hashes,
+    correct the isolated test fixtures, and remove duplicated unused preview
+    constants to restore the Skill service line budget.

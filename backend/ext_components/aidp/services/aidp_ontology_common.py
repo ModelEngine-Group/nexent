@@ -1,0 +1,194 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"""Transport, envelope and shared constants for the AIDP ontology proxy.
+
+All ontology resource modules build tenant-scoped requests through
+:func:`_ontology_request` so transport failures and list envelopes are handled
+identically. No state is persisted on the Nexent side."""
+
+from __future__ import annotations
+
+import logging
+from http import HTTPStatus
+from typing import Any
+from urllib.parse import urljoin
+
+import httpx
+from nexent.utils.http_client_manager import http_client_manager
+
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
+from ext_components.aidp.services.aidp_client import (
+    _aidp_headers,
+    _response_error,
+)
+from ext_components.aidp.services.aidp_service import (
+    _raise_aidp_http_error,
+    _request_with_retry,
+    _resolve_tenant_id,
+    _validate_params,
+)
+
+
+logger = logging.getLogger("aidp_ontology_service")
+
+
+_ONTOLOGY_TIMEOUT_SECONDS = 60.0
+
+
+_METADATA_FIELD_LIMIT = 20
+
+
+_METADATA_TYPES = ("string", "number", "date")
+
+
+# Entity/domain business codes documented by AIDP. They arrive with HTTP
+# statuses that would otherwise be classified as auth or parameter errors.
+_ONTOLOGY_BUSINESS_ERRORS = {
+    1002: ErrorCode.COMMON_PARAMETER_INVALID,
+    1025: ErrorCode.COMMON_RESOURCE_ALREADY_EXISTS,
+    1056: ErrorCode.COMMON_RESOURCE_NOT_FOUND,
+    1057: ErrorCode.COMMON_RESOURCE_ALREADY_EXISTS,
+    1058: ErrorCode.COMMON_FORBIDDEN,
+    1059: ErrorCode.COMMON_RESOURCE_NOT_FOUND,
+}
+
+
+def _get_ontology_path(tenant_id: str | None = None) -> str:
+    return f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}/OntologyDomain"
+
+
+def _domain_id_value(domain_id: Any) -> int:
+    """AIDP ontology domain IDs are integers.
+
+    The browser keeps a string identifier for routing stability, but every
+    upstream path segment, query parameter and request body uses the numeric
+    form confirmed by the AIDP contact. Route path validation already enforces
+    ``^\\d+$`` before service calls.
+    """
+    return int(domain_id)
+
+
+def _ontology_request(
+    server_url: str,
+    api_key: str,
+    method: str,
+    path: str,
+    *,
+    operation: str,
+    params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
+    timeout: float = _ONTOLOGY_TIMEOUT_SECONDS,
+    retry: bool = True,
+) -> Any:
+    """Execute one authenticated AIDP request and return its JSON body."""
+    base_url = _validate_params(server_url, api_key)
+    url = urljoin(f"{base_url}/", path)
+    headers = _aidp_headers(api_key)
+    client = http_client_manager.get_sync_client(
+        base_url=base_url, timeout=timeout, verify_ssl=False
+    )
+
+    def request_fn():
+        return client.request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            json=json_body,
+        )
+
+    try:
+        response = (
+            _request_with_retry(request_fn, context=operation)
+            if retry
+            else request_fn()
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        fields = _response_error(error.response)
+        upstream_code, upstream_reason = fields.code, fields.reason
+        reason = upstream_reason or (
+            f"AIDP rejected the request (HTTP {status})"
+        )
+        business_error = _ONTOLOGY_BUSINESS_ERRORS.get(upstream_code)
+        if business_error is not None:
+            logger.warning(
+                "AIDP %s rejected with status=%s code=%s reason=%s",
+                operation,
+                status,
+                upstream_code,
+                reason,
+            )
+            raise AppException(
+                business_error,
+                reason,
+                details={
+                    "upstream_status": status,
+                    "upstream_code": upstream_code,
+                    "operation": operation,
+                },
+            ) from error
+        if 400 <= status < 500 and status not in (401, 403, 429):
+            # Domain validation, conflicts and in-use fields are caller errors,
+            # not gateway failures. Preserve the readable upstream reason.
+            logger.warning(
+                "AIDP %s rejected with status=%s reason=%s",
+                operation,
+                status,
+                reason,
+            )
+            details = {"upstream_status": status, "operation": operation}
+            if upstream_code is not None:
+                details["upstream_code"] = upstream_code
+            raise AppException(
+                ErrorCode.COMMON_RESOURCE_NOT_FOUND
+                if status == 404
+                else ErrorCode.COMMON_PARAMETER_INVALID,
+                reason,
+                details=details,
+            ) from error
+        _raise_aidp_http_error(error, operation, fields=fields)
+    except httpx.RequestError as error:
+        logger.error(
+            "AIDP %s connection error: [%s] %s", operation, type(error).__name__, error
+        )
+        raise AppException(
+            ErrorCode.AIDP_CONNECTION_ERROR,
+            f"AIDP connection failed: {error}",
+            details={"operation": operation},
+        ) from error
+
+    if response.status_code == HTTPStatus.NO_CONTENT or not response.content:
+        return {}
+    try:
+        return response.json()
+    except ValueError as error:
+        logger.error("AIDP %s returned a non-JSON response", operation)
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            "AIDP returned a non-JSON response",
+            details={"operation": operation},
+        ) from error
+
+
+def _list_envelope(
+    payload: dict[str, Any],
+    *,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
+    """Use the requested page and the AIDP total to determine whether to continue."""
+    total = payload["total_count"]
+    return {
+        "value": payload["value"],
+        "total_count": total,
+        "has_more": page * page_size < total,
+    }
+
+
+METADATA_FIELD_LIMIT = _METADATA_FIELD_LIMIT
+
+
+METADATA_TYPES = _METADATA_TYPES

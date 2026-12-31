@@ -1,0 +1,11 @@
+schema_version: '1.0'
+case_id: OPS-CONTEXT-COMPACTION-D4-001
+preparation:
+  families: []
+notes: The case opens its own browser page with browser-local API routes and releases it at cleanup.
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: OPS-CONTEXT-COMPACTION-D4-001
+acceptance_bindings:
+  AC-01: [OPS-CONTEXT-COMPACTION-D4-001]

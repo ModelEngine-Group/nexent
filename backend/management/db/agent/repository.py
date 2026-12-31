@@ -1,40 +1,30 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure.rdb.orm import as_dict, filter_property
-from contracts.errors.exceptions import AgentNotFoundError, TenantResourceLimitError
 import logging
-from contextlib import contextmanager
 from typing import List, Optional, Sequence, Tuple
 from sqlalchemy import String, and_, cast, func, or_, text, tuple_, update
 from sqlalchemy.orm import aliased
 
+from infrastructure.rdb.agent_snapshot_records import read_child_agent_relations, resolve_child_agent_version
+from permission.authorization.agent_debug import agent_grant_summary, replace_agent_grant
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.nl2agent_drafts import agent_draft_operation_lock as _shared_agent_draft_operation_lock
 from infrastructure.rdb.orm import as_dict, filter_property
 from management.db.models import AgentInfo, ToolInstance, AgentRelation, AgentVersion
-from management.db.agent.version import query_current_version_no
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from management.db.tool.repository import query_tool_knowledge_references
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import MAX_AGENTS_PER_TENANT
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
 from contracts.errors.exceptions import AgentNotFoundError, TenantResourceLimitError
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.serialization import convert_list_to_string
 
 logger = logging.getLogger("agent_db")
 
 
-@contextmanager
 def agent_draft_operation_lock(agent_id: int, tenant_id: str, operation: str):
-    """Serialize recoverable draft operations across processes without waiting.
-
-    The owning transaction releases the advisory lock even after process failure.
-    This is separate from row locks so existing conditional update helpers can
-    commit on their own connections while the operation remains serialized.
-    """
-    with get_db_session() as session:
-        acquired = session.execute(
-            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
-            {"lock_key": f"agent-draft:{tenant_id}:{agent_id}:{operation}"},
-        ).scalar()
-        yield bool(acquired)
+    return _shared_agent_draft_operation_lock(agent_id, tenant_id, operation, sessions=get_db_session)
 
 
 def _enforce_tenant_agent_limit(session, tenant_id: str) -> None:
@@ -64,39 +54,6 @@ def _enforce_tenant_agent_limit(session, tenant_id: str) -> None:
             limit=MAX_AGENTS_PER_TENANT,
             current_count=agent_count,
         )
-
-
-def search_agent_info_by_agent_id(agent_id: int, tenant_id: str, version_no: int = 0):
-    """
-    Search agent info by agent_id.
-    Default version_no=0 queries the draft version.
-
-    Args:
-        agent_id: Agent ID
-        tenant_id: Tenant ID
-        version_no: Version number to filter. Default 0 = draft/editing state
-    """
-    with get_db_session() as session:
-        agent = (
-            session.query(AgentInfo)
-            .filter(
-                AgentInfo.agent_id == agent_id,
-                AgentInfo.version_no == version_no,
-                or_(
-                    AgentInfo.tenant_id == tenant_id,
-                    AgentInfo.tenant_id == ASSET_OWNER_TENANT_ID,
-                ),
-                AgentInfo.delete_flag != "Y",
-            )
-            .first()
-        )
-
-        if not agent:
-            raise AgentNotFoundError("agent not found")
-
-        agent_dict = as_dict(agent)
-
-        return agent_dict
 
 
 def search_agent_id_by_agent_name(agent_name: str, tenant_id: str, version_no: int = 0):
@@ -230,24 +187,9 @@ def query_sub_agents_id_list(main_agent_id: int, tenant_id: str, version_no: int
 
 
 def query_sub_agent_relations(main_agent_id: int, tenant_id: str, version_no: int = 0) -> List[dict]:
-    """
-    Query sub-agent relations by main agent id, including pinned version info.
-    Default version_no=0 queries the draft version.
-
-    Args:
-        main_agent_id: Parent agent ID
-        tenant_id: Tenant ID
-        version_no: Version number to filter. Default 0 = draft/editing state
-    """
-    with get_db_session() as session:
-        query = session.query(AgentRelation).filter(
-            AgentRelation.parent_agent_id == main_agent_id,
-            AgentRelation.tenant_id == tenant_id,
-            AgentRelation.version_no == version_no,
-            AgentRelation.delete_flag != "Y",
-        )
-        relations = query.all()
-        return [as_dict(relation) for relation in relations]
+    return read_child_agent_relations(
+        main_agent_id, tenant_id, version_no, relation=AgentRelation, sessions=get_db_session, serialize=as_dict,
+    )
 
 
 def resolve_sub_agent_version_no(
@@ -255,13 +197,9 @@ def resolve_sub_agent_version_no(
     selected_agent_version_no: Optional[int],
     tenant_id: str,
 ) -> int:
-    """
-    Resolve the effective version number for a sub-agent relation.
-    Uses pinned version when set; otherwise falls back to child's current published version.
-    """
-    if selected_agent_version_no is not None:
-        return selected_agent_version_no
-    return query_current_version_no(agent_id=selected_agent_id, tenant_id=tenant_id) or 0
+    return resolve_child_agent_version(
+        selected_agent_id, selected_agent_version_no, tenant_id, current_version=query_current_version_no,
+    )
 
 
 def clear_agent_new_mark(agent_id: int, tenant_id: str, user_id: str, version_no: int = 0):
@@ -307,12 +245,14 @@ def mark_agents_as_new(agent_ids: list[int], tenant_id: str, user_id: str, versi
         )
 
 
-def create_agent(agent_info, tenant_id: str, user_id: str):
+def create_agent(agent_info, tenant_id: str, user_id: str, *, grant_items=None):
     """
     Create a new agent in the database (draft version, version_no=0).
     :param agent_info: Dictionary containing agent information
     :param tenant_id:
     :param user_id:
+    :param grant_items: Optional ``(group_id, action)`` pairs saved as the Agent's
+        grants in the same transaction; ``None`` leaves the Agent without grants
     :return: Created agent object
     """
     info_with_metadata = dict(agent_info)
@@ -342,8 +282,15 @@ def create_agent(agent_info, tenant_id: str, user_id: str):
             _enforce_tenant_agent_limit(session, tenant_id)
         new_agent = AgentInfo(**filter_property(info_with_metadata, AgentInfo))
         new_agent.delete_flag = "N"
+        # The group columns are only a summary; access comes from the grant rows.
+        if grant_items is not None:
+            new_agent.group_ids, new_agent.ingroup_permission = agent_grant_summary(grant_items)
         session.add(new_agent)
         session.flush()
+        if grant_items is not None:
+            replace_agent_grant(
+                session, agent_id=new_agent.agent_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items,
+            )
 
         # Directly extract agent_id and return as dict
         result = {
@@ -422,6 +369,8 @@ def update_agent(
     user_id,
     version_no: int = 0,
     allow_system: bool = False,
+    *,
+    grant_items=None,
 ):
     """
     Update an existing agent in the database.
@@ -433,16 +382,20 @@ def update_agent(
         tenant_id: Tenant ID
         user_id: Optional user ID
         version_no: Version number to filter. Default 0 = draft/editing state
+        grant_items: Optional ``(group_id, action)`` pairs that replace the
+            Agent's grants in the same transaction; ``None`` leaves them untouched
     Returns:
         Updated agent object
     """
     with get_db_session() as session:
         # update ag_tenant_agent_t
-        agent = (
-            session.query(AgentInfo)
-            .filter(AgentInfo.agent_id == agent_id, AgentInfo.version_no == version_no, AgentInfo.delete_flag != "Y")
-            .first()
+        query = session.query(AgentInfo).filter(
+            AgentInfo.agent_id == agent_id, AgentInfo.version_no == version_no, AgentInfo.delete_flag != "Y"
         )
+        if grant_items is not None:
+            # Lock the row before the grant lock, the order every Agent grant writer keeps.
+            query = query.with_for_update()
+        agent = query.first()
         if not agent:
             raise ValueError("ag_tenant_agent_t Agent not found")
         if getattr(agent, "agent_origin", "USER") == "SYSTEM" and not allow_system:
@@ -460,6 +413,10 @@ def update_agent(
                 value = convert_list_to_string(value)
             setattr(agent, key, value)
         agent.updated_by = user_id
+        if grant_items is not None:
+            agent.group_ids, agent.ingroup_permission = replace_agent_grant(
+                session, agent_id=agent_id, tenant_id=agent.tenant_id, actor_id=user_id, items=grant_items,
+            )
 
 
 def update_agent_icon(agent_id: int, tenant_id: str, icon_url: str, user_id: str) -> None:
@@ -519,12 +476,19 @@ def update_agent_draft_fields(
     fields: dict,
     *,
     expected_fields: dict | None = None,
+    grant_items=None,
 ) -> int:
-    """Update only explicit AgentInfo draft fields within one tenant."""
+    """Update only explicit AgentInfo draft fields within one tenant.
+
+    ``grant_items`` also replaces the Agent's grants in the same transaction,
+    but only once the row matched; the group columns then hold the summary.
+    """
     if not fields:
         return 0
 
     values = filter_property(fields, AgentInfo)
+    if grant_items is not None:
+        values.update(zip(("group_ids", "ingroup_permission"), agent_grant_summary(grant_items)))
     with get_db_session() as session:
         result = session.execute(
             update(AgentInfo)
@@ -537,6 +501,12 @@ def update_agent_draft_fields(
             )
             .values(**values)
         )
+        if result.rowcount == 1 and grant_items is not None:
+            # The row lock is held first, the same order every Agent grant writer keeps.
+            replace_agent_grant(
+                session, agent_id=agent_id, tenant_id=tenant_id,
+                actor_id=fields.get("updated_by") or "", items=grant_items,
+            )
         return result.rowcount
 
 
@@ -561,6 +531,11 @@ def delete_agent_by_id(agent_id, tenant_id: str, user_id: str, *, protect_publis
             sqlalchemy_update(AgentInfo)
             .where(AgentInfo.agent_id == agent_id, AgentInfo.tenant_id == tenant_id)
             .values(delete_flag="Y", updated_by=user_id)
+        )
+        # The Agent's grants end with it.
+        grant_storage.delete(
+            session, tenant_id=tenant_id, resource_type=ResourceType.AGENT, resource_id=str(agent_id),
+            actor_id=user_id,
         )
         # Soft delete all tool instances (all versions)
         session.execute(
@@ -589,8 +564,10 @@ def query_all_agent_info_by_tenant_id(tenant_id: str, version_no: int = 0):
         return [as_dict(agent) for agent in agents]
 
 
-def query_agent_list_candidates_by_tenant_id(tenant_id: str, *, include_description: bool = False) -> list[dict]:
-    """Load only fields needed to filter and page visible draft agents."""
+def query_agent_list_candidates_by_tenant_id(
+    tenant_id: str, *, include_description: bool = False, include_disabled: bool = False,
+) -> list[dict]:
+    """Load list candidates, optionally including disabled Agents for inventory reads."""
     columns = [
         AgentInfo.agent_id,
         AgentInfo.tenant_id,
@@ -602,19 +579,25 @@ def query_agent_list_candidates_by_tenant_id(tenant_id: str, *, include_descript
         AgentInfo.ingroup_permission,
         AgentInfo.current_version_no,
     ]
+    if include_disabled:
+        columns.append(AgentInfo.enabled)
     if include_description:
         columns.append(AgentInfo.description)
+    conditions = [
+        AgentInfo.tenant_id == tenant_id,
+        AgentInfo.version_no == 0,
+        AgentInfo.delete_flag != "Y",
+    ]
+    if not include_disabled:
+        conditions.append(AgentInfo.enabled.is_(True))
+    conditions.extend([
+        or_(AgentInfo.agent_origin.is_(None), AgentInfo.agent_origin != "SYSTEM"),
+        or_(AgentInfo.system_key.is_(None), AgentInfo.system_key == ""),
+    ])
     with get_db_session() as session:
         rows = (
             session.query(*columns)
-            .filter(
-                AgentInfo.tenant_id == tenant_id,
-                AgentInfo.version_no == 0,
-                AgentInfo.delete_flag != "Y",
-                AgentInfo.enabled.is_(True),
-                or_(AgentInfo.agent_origin.is_(None), AgentInfo.agent_origin != "SYSTEM"),
-                or_(AgentInfo.system_key.is_(None), AgentInfo.system_key == ""),
-            )
+            .filter(*conditions)
             .order_by(AgentInfo.create_time.desc(), AgentInfo.agent_id.desc())
             .all()
         )
@@ -640,11 +623,15 @@ def query_agent_info_by_ids(tenant_id: str, agent_ids: list[int]) -> list[dict]:
 
 
 def query_published_discovery_candidates(tenant_id: str) -> list[dict]:
-    """Read visibility and version pointers without loading draft configuration."""
+    """Read visibility and version pointers without loading draft configuration.
+
+    ``tenant_id`` and ``created_by`` travel with every row: the Agent grant
+    resolver reads the grants of a row under the tenant it names.
+    """
     with get_db_session() as session:
         rows = (
             session.query(
-                AgentInfo.agent_id, AgentInfo.created_by, AgentInfo.group_ids,
+                AgentInfo.agent_id, AgentInfo.tenant_id, AgentInfo.created_by, AgentInfo.group_ids,
                 AgentInfo.enabled, AgentInfo.current_version_no,
             )
             .filter(
@@ -765,7 +752,8 @@ def insert_related_agent(
         selected_agent_version_no: Pinned child version. None selects its current published version.
     """
     _ensure_system_relation_mutation_allowed(parent_agent_id, tenant_id, allow_system)
-    from management.db.agent.version import lock_agent_versions, query_current_version_no, require_collaborator_snapshots
+    from management.db.agent.version import lock_agent_versions, require_collaborator_snapshots
+    from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 
     try:
         relation_info = {
@@ -902,7 +890,8 @@ def update_related_agents(
     """
     _ensure_system_relation_mutation_allowed(parent_agent_id, tenant_id, allow_system)
     from contracts.errors.exceptions import AgentRelationConflict, AgentRelationValidationError
-    from management.db.agent.version import query_current_version_no, require_collaborator_snapshots
+    from infrastructure.rdb.agent_snapshot_records import query_current_version_no
+    from management.db.agent.version import require_collaborator_snapshots
 
     new_related_ids, version_map = _parse_related_agents(related_agents)
 

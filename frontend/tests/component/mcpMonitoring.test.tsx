@@ -201,7 +201,6 @@ describe("MCP monitoring reads", () => {
               "tenant/a",
               { ...scope, toolName: null },
             ]}
-            registeredServices={{ count: 1, loading: false }}
             viewKey="docs"
             onViewStatistics={vi.fn()}
             scopeLoading={false}
@@ -215,6 +214,39 @@ describe("MCP monitoring reads", () => {
       expect(title.nextElementSibling?.textContent).toBe("1");
     }
   );
+
+  it("renders current services from the summary registered scope", async () => {
+    fetch.mockImplementation(async (input) => {
+      const path = String(input);
+      const data = path.includes("/summary?")
+        ? {
+            tool_count: 6,
+            request_count: 9,
+            current_service_count: 4,
+            current_active_services: 2,
+          }
+        : [];
+      return Response.json({ ...publication, data });
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <McpMonitoring
+          scope="all"
+          queryKey={["mcpMonitoring", "user", "tenant/a", scope]}
+          viewKey=""
+          onViewStatistics={vi.fn()}
+          scopeLoading={false}
+          hasRange
+        />
+      </QueryClientProvider>
+    );
+    const title = await screen.findByText("ops.monitoring.mcp.currentServices");
+    const value = await within(title.parentElement!).findByText("4");
+    expect(value).toBeVisible();
+  });
 
   it("reads the platform overview with tenant and dates only", async () => {
     const data = {

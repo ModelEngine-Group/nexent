@@ -17,7 +17,7 @@ change:
     WorkbenchSessionConfig now requires 4; create the tables, patch the trajectory
     repository session, and seed version 4. WB-SESSION-RECOVERY-D2-001: the creator
     stream endpoints moved from runtime.api.agent.execution / runtime.api.skill.creation
-    to management.api.agent.creator / management.api.skill.creation (router names,
+    to management.api.agent.creator.routes / management.api.skill.creation (router names,
     positional-arg async-generator streams, snapshot preparation boundaries, durable
     admission pin and the /agent/stop route in conversation_run); port imports, patches
     and app wiring while preserving every assertion.

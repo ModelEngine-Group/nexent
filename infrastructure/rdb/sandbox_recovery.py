@@ -4,7 +4,7 @@
 
 from sqlalchemy import exists, func, select, update
 
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage

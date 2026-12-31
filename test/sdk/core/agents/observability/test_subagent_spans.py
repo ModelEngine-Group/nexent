@@ -4,7 +4,7 @@
 from types import SimpleNamespace
 
 import pytest
-from nexent.core.agents.resources.a2a import ExternalA2AAgentWrapper
+from nexent.core.agents.resources.a2a import A2AAgentInfo, ExternalA2AAgentProxy, ExternalA2AAgentWrapper
 from nexent.core.agents.resources.subagents import SubAgentToolWrapper
 from nexent.monitor import (
     AgentRunMetadata,
@@ -67,6 +67,19 @@ def test_ut_sdk_trace_005_nested_agent_span_and_balanced_events(spans, mocker, e
     assert observer.add_subagent_start.call_count == observer.add_subagent_end.call_count == 1
 
 
+@pytest.mark.parametrize("core", ["jiuwen", None])
+def test_child_core_never_inherits_parent(spans, mocker, core):
+    wrapper = SubAgentToolWrapper(
+        lambda **kwargs: "answer", mocker.Mock(), agent_name="child", runtime_identity={"agent_core": core},
+    )
+    parent = AgentRunMetadata(extra_metadata={"core_type": "smolagents"})
+    with spans.manager.start_agent_run(parent):
+        assert wrapper(task="test") == "answer"
+    tree = by_name(spans)
+    assert tree["agent.run"].attributes["nexent.core_type"] == "smolagents"
+    assert tree["agent.subagent.child"].attributes.get("nexent.core_type") == core
+
+
 def test_ut_sdk_trace_005_forward_delegation_and_nested_children(spans, mocker):
     inner = SimpleNamespace(forward=lambda **kwargs: "nested-result")
     grandchild = SubAgentToolWrapper(inner, mocker.Mock(), agent_id=3, agent_name="grandchild")
@@ -96,11 +109,12 @@ def test_ut_sdk_trace_005_external_a2a_adapter_is_a_nested_agent(spans, mocker):
             assert context["user_context"] == {"user_id": "test-user"}
             return "remote answer"
 
-    remote = object.__new__(ExternalA2AAgentWrapper)
-    remote.name = "remote"
-    remote._runtime_metadata = {"attempt": "synthetic"}
-    remote._user_context = {"user_id": "test-user"}
-    remote._proxy = SimpleNamespace(sync_call=remote_call)
+    remote = ExternalA2AAgentWrapper(
+        A2AAgentInfo(agent_id="remote-id", name="remote", url="https://unused.invalid"),
+        user_context={"user_id": "test-user"},
+    )
+    remote.set_runtime_metadata({"attempt": "synthetic"})
+    mocker.patch.object(ExternalA2AAgentProxy, "sync_call", side_effect=remote_call)
     wrapper = SubAgentToolWrapper(remote, mocker.Mock(), agent_id="remote-id", agent_name="remote")
     with spans.manager.start_agent_run(AgentRunMetadata(agent_id=1)):
         assert wrapper(task="test") == "remote answer"

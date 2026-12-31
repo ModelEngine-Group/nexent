@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { loginCurrent, loginIsolated } from "../../infra/automation/d4/runner/sessions";
@@ -109,18 +111,18 @@ journey(ID, async (context) => {
         await new SkillPage(reviewer.page).approve(name);
       }
       const waiting = repositoryResponse();
-      await page.goto(appPath("/skill-space"));
+      await page.goto(appPath("/resource-space?tab=skill"));
       const response = await waiting; expect(response.ok()).toBe(true);
       total = (await response.json()).pagination.total;
       expect(total).toBeGreaterThanOrEqual(2);
       return "prepared two owned shared listings, one uniquely controlled tag and a proven existing local conflict name; all IDs registered for cleanup";
     }],
     steps: [
-      async () => { await expect(page.getByRole("tab", { name: /^仓库/ })).toHaveAttribute("data-state", "active"); return "fresh route selected Repository by default"; },
+      async () => { await expect(page.getByRole("tab", { name: "仓库", exact: true })).toHaveAttribute("aria-selected", "true"); return "fresh route selected Repository by default"; },
       async () => {
-        await expect(page.getByRole("tab", { name: /^仓库/ })).toContainText(total.toLocaleString());
+        await expect(page.getByText(`共 ${total} 条`, { exact: true })).toBeVisible();
         await expect(card(source)).toBeVisible(); await expect(card(second)).toBeVisible();
-        return "repository count badge matches unfiltered API pagination total and both prepared cards render";
+        return "repository pagination summary matches the unfiltered API total and both prepared cards render";
       },
       async () => {
         const waiting = repositoryResponse((url) => url.searchParams.get("search") === prefix);
@@ -131,20 +133,21 @@ journey(ID, async (context) => {
         return "keyword search returned exactly the two owned listings, not arbitrary shared records";
       },
       async () => {
-        await page.getByRole("button", { name: "标签筛选", exact: true }).click();
-        const popup = page.locator(".ant-popover:visible");
-        await popup.getByRole("combobox").first().click();
-        await page.locator(".ant-select-item-option:visible").filter({ hasText: tagName }).click();
         const waiting = repositoryResponse((url) => Boolean(url.searchParams.get("tag_predicates")));
-        await popup.getByRole("combobox").last().click();
-        await page.locator(".ant-select-item-option:visible").filter({ hasText: tagValue }).click();
+        await page.getByRole("button", { name: "按标签筛选", exact: true }).click();
+        const popup = page.locator(".ant-popover:visible");
+        // The grouped tag filter lists the values of its only dimension right away.
+        await popup.getByRole("checkbox", { name: tagValue, exact: true }).click();
         const response = await waiting; expect(response.ok()).toBe(true);
         predicates = JSON.parse(new URL(response.url()).searchParams.get("tag_predicates")!);
         filtered = (await response.json()).items;
         expect(predicates).toEqual([{ definition_id: definitionId, value_ids: [valueId] }]);
         expect(filtered.map((item) => item.name)).toEqual([source]);
         expect(filtered[0].tags).toContain(tagValue);
-        await page.getByRole("button", { name: "标签筛选", exact: true }).click();
+        // The trigger switches to the light brand-filled state and shows a count badge.
+        const trigger = page.getByRole("button", { name: /按标签筛选/ });
+        await expect(trigger).toHaveClass(/ant-btn-color-primary/);
+        await trigger.click();
         await expect(card(second)).toHaveCount(0);
         return "exact controlled tag_predicates filtered to the tagged source, with no downgrade when tags are missing";
       },

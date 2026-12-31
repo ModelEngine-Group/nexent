@@ -8,10 +8,10 @@ from unittest.mock import Mock
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentVersionReference
+from agentos.protocol import AgentVersionReference
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from infrastructure.rdb import system_agent_records
-from runtime.agentos import creator_definition
+from runtime.agentos.creator import definition as creator_definition
 
 
 @pytest.mark.parametrize("mode", ["nl2agent", "nl2skill"])

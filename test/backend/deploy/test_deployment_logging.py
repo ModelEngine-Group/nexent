@@ -8,8 +8,40 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 from .test_workbench_publication import BASH, REPO, run_shell, shell_function
+
+
+@pytest.mark.parametrize("setting", [
+    "", "LOG_DIR=\n", "LOG_DIR=logs\n", 'LOG_DIR="/mnt/nexent-data/logs"\n',
+    "LOG_DIR='/mnt/nexent-data/logs'\r\n", "LOG_DIR=/mnt/nexent-data/logs\n",
+])
+def test_docker_log_dir_is_fixed_and_silent(tmp_path, setting):
+    env_file = tmp_path / ".env"
+    original = ("KEEP=yes\n" + setting).encode()
+    env_file.write_bytes(original)
+    script = "\n".join(shell_function("docker", name) for name in ("update_env_var", "persist_log_dir"))
+    result = run_shell(script + r'''
+set -e
+persist_log_dir
+persist_log_dir
+test "$(deployment_get_env_var_file "$ROOT_ENV_FILE" LOG_DIR)" = /mnt/nexent-data/logs
+''', dict(os.environ, ROOT_ENV_FILE=str(env_file)))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == result.stderr == ""
+    expected = original if "/mnt/nexent-data/logs" in setting else b'KEEP=yes\nLOG_DIR="/mnt/nexent-data/logs"\n'
+    assert env_file.read_bytes() == expected
+
+
+@pytest.mark.parametrize("suffix", ["", ".prod", ".dev"])
+def test_compose_pins_docker_log_directory(suffix):
+    compose = REPO / f"deploy/docker/compose/docker-compose{suffix}.yml"
+    services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
+    names = ["nexent-management-dev"] if suffix == ".dev" else ["nexent-management", "nexent-runtime", "nexent-mcp"]
+    for name in names:
+        assert services[name]["environment"]["LOG_DIR"] == "/mnt/nexent-data/logs"
+        assert "${ROOT_DIR}/logs:/mnt/nexent-data/logs" in services[name]["volumes"]
 
 
 @pytest.mark.parametrize("target,status", [("docker", 0), ("k8s", 17)])
@@ -20,8 +52,13 @@ def test_entrypoint_keeps_offline_and_platform_output_in_one_private_log(tmp_pat
     root = tmp_path / "offline package"
     for path in ("common", "env", target):
         (root / "deploy" / path).mkdir(parents=True)
-    for source in ("deploy.sh", "deploy/deploy.sh", "deploy/common/common.sh"):
+    for source in ("deploy.sh", "deploy/deploy.sh", "deploy/common/common.sh", "deploy/common/upgrade.sh"):
         shutil.copyfile(REPO / source, root / source)
+    for tool in ("docker", "kubectl", "helm"):
+        (root / tool).write_text("#!/bin/sh\nexit 0\n")
+        (root / tool).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{root}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path))
     (root / "deploy/env/.env.example").write_text("", encoding="utf-8")
     (root / f"{image_action}-images.sh").write_text(
         f"printf 'image {image_action} details\\n'\n", encoding="utf-8"
@@ -196,7 +233,7 @@ def test_workbench_publication_output_stays_in_deploy_log(tmp_path, monkeypatch,
     monkeypatch.setenv("FIXTURE_COMPOSE_STATUS", str(compose_status))
     result = run_shell(shell_function("docker", "publish_shared_workbench") + r'''
 docker_compose_command='docker compose'
-DEPLOYMENT_SELECTED_DOCKER_SERVICES=nexent-config
+DEPLOYMENT_SELECTED_DOCKER_SERVICES=nexent-management
 ROOT_ENV_FILE=/deployment/.env
 COMPOSE_DIR=/deployment/compose
 COMPOSE_FILE_SUFFIX=.yml
@@ -219,31 +256,28 @@ publish_shared_workbench
         assert detail in contents and detail not in output
 
 
-def test_compose_cleanup_output_is_visible_after_stop_failure(tmp_path, monkeypatch):
+def test_legacy_northbound_cleanup_stop_failure_is_visible(tmp_path, monkeypatch):
     log = tmp_path / "deployment.log"
-    (tmp_path / "docker-compose.yml").write_text("", encoding="utf-8")
     monkeypatch.setenv("NEXENT_DEPLOY_LOG_FILE", log.as_posix())
-    monkeypatch.setenv("COMPOSE_DIR", tmp_path.as_posix())
-    result = run_shell(shell_function("docker", "stop_unselected_data_process_service") + r'''
-docker_compose_command='docker compose'
-DEPLOYMENT_COMPONENTS=infrastructure
-ROOT_ENV_FILE=/deployment/.env
-COMPOSE_FILE_SUFFIX=.yml
+    result = run_shell(shell_function("docker", "retire_legacy_northbound_container") + r'''
 docker() {
-  [ "$1" = compose ] || return 9
-  case "$8:${9:-}:${10:-}" in
-    stop:nexent-data-process:) echo 'Compose could not stop data-process' >&2; return 17 ;;
-    rm:-f:nexent-data-process) echo 'Compose removed data-process' ;;
+  case "$1" in
+    inspect) echo 'nexent/nexent-northbound' ;;
+    update) echo 'Disabled legacy restart policy' ;;
+    stop) echo 'Docker could not stop the legacy container' >&2; return 17 ;;
+    rm) echo 'Unexpected container removal' ;;
     *) return 9 ;;
   esac
 }
-stop_unselected_data_process_service
+retire_legacy_northbound_container
 ''')
 
     output = result.stdout + result.stderr
-    assert result.returncode == 0, output
+    assert result.returncode == 1, output
     for destination in (output, log.read_text(encoding="utf-8")):
-        assert destination.index("Compose could not stop data-process") < destination.index("Compose removed data-process")
+        assert "Disabled legacy restart policy" in destination
+        assert "Docker could not stop the legacy container" in destination
+        assert "Unexpected container removal" not in destination
 
 
 def test_rollout_diagnostics_are_visible_on_failure(tmp_path, monkeypatch):
@@ -289,6 +323,8 @@ INFRASTRUCTURE_CHART_DIR=/charts/nexent-infrastructure
 NAMESPACE=test-ns
 K8S_WAIT_TIMEOUT_SECONDS=7
 DIRECT_UPGRADE=true
+DEPLOYMENT_HTTPS_MODE=disabled
+kubectl() { printf "nexent-web:static:http"; }
 DEPLOYMENT_COMPONENTS=application
 RUNTIME_REPLICAS=1
 start_runtime_deploy_lock() { return 0; }
@@ -296,6 +332,7 @@ require_direct_upgrade_target() { return 0; }
 require_previous_deployment_jobs_stopped() { return 0; }
 require_runtime_deploy_lock() { return 0; }
 wait_for_nexent_ready() { return 0; }
+kubectl() { [[ "$1 $2 $3" == "get deployment nexent-elasticsearch" ]]; }
 helm() {
   if [ "$1" = template ]; then
     printf 'Rendered manifest with %s\n' "$SSH_PASSWORD"

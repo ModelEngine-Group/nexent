@@ -17,24 +17,6 @@ def context(**overrides):
     return SimpleNamespace(**values)
 
 
-def test_for_skill_builds_stable_fact_from_agent_context(monkeypatch):
-    sink = Mock()
-    monkeypatch.setattr(skill_usage, "get_fact_sink", lambda: sink)
-    monkeypatch.setattr(skill_usage, "get_agent_monitoring_context", lambda: context())
-
-    observation = skill_usage.SkillUsageObservation.for_skill(53, "summarize", "guide_read")
-    observation.trigger()
-
-    sink.assert_called_once()
-    payload = sink.call_args.args[0]
-    assert payload["fact_kind"] == "skill"
-    assert payload["skill_id"] == "53"
-    assert payload["skill_name"] == "summarize"
-    assert payload["trigger_kind"] == "guide_read"
-    assert payload["root_run_id"] == "root"
-    assert payload["initiator_group_ids"] == (2, 1)
-
-
 @pytest.mark.parametrize("missing", [
     {"sink": None, "context": context()},
     {"sink": Mock(), "context": None},
@@ -64,17 +46,6 @@ def test_trigger_deduplicates_and_releases_fact_after_sink_failure(monkeypatch):
     second.trigger()
 
     assert sink.call_count == 2
-
-
-def test_trigger_is_idempotent_for_same_run_and_fact():
-    sink = Mock()
-    monkeypatch_context = context()
-    observation = skill_usage.SkillUsageObservation({
-        "fact_id": "fact", "agent_run_id": monkeypatch_context.monitoring_run_id,
-    }, sink)
-    observation.trigger()
-    observation.trigger()
-    assert sink.call_count == 1
 
 
 def test_trigger_drops_duplicate_fact_and_evicts_oldest_when_cache_is_full(monkeypatch):

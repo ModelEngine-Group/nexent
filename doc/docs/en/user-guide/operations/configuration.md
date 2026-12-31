@@ -87,6 +87,7 @@ The defaults below come from the current system parameter catalog. The **Current
 | `MAX_TENANT_COUNT` | Maximum tenants that can be created on the platform; lowering it does not affect existing tenants | 100 tenants | Next tenant creation |
 | `MAX_USERS_PER_TENANT` | Maximum users allowed in one tenant | 10,000 users | Next user addition |
 | `MAX_GROUPS_PER_TENANT` | Maximum user groups that can be created in one tenant | 1,000 groups | Next user group creation |
+| `MAX_GROUP_MEMBERS` | Maximum direct members of one user group; lowering it does not remove existing members | 1,000 users | Next time a member is added to a group |
 | `MAX_ADMINS_PER_TENANT` | Maximum administrator role seats in one tenant | 1,000 people | Next role change |
 
 ### Resource capacity

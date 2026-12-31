@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: KB-SEARCH-SCOPE-D5-001
+  feature_id: F-110
+  requirement_ids: [KB-SEARCH-CONTRACT]
+  business_rule_ids: [F-110-RULE-01]
+  title: Runtime rejects revoked or tenant-mismatched knowledge scope before retrieval
+  type: SECURITY
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove an already prepared local binding cannot recover access after authorization changes.
+  preconditions:
+    - A backend test environment with two tenant fixture records sharing one index name.
+  test_data:
+    profile: mock
+  steps:
+    - order: 1
+      action: Materialize a prepared binding for its authorized actor and request an unbound index then the authorized index.
+      expected: The disjoint request produces a scope notice while the authorized control retrieves the prepared index.
+    - order: 2
+      action: Reuse the prepared binding after removing the actor's read access and then as a different tenant with the same index name.
+      expected: The original actor receives HTTP 403 after revocation and the different tenant receives HTTP 404.
+  expected_results:
+    - Only the authorized index in the control produces a vector retrieval.
+    - The rejected bindings never initialize an additional vector provider.
+  forbidden_side_effects:
+    - Never retrieve from the unbound, revoked or other tenant's index.
+  risk_type: SECURITY
+  risk: Cached bindings and reused index names may continue exposing knowledge after access changes.
+  condition:
+    - Real Runtime materialization and permission resolution using controlled catalog records.
+  metrics:
+    - HTTP rejection status, vector adapter initialization count and actual retrieval count.
+  thresholds:
+    - Zero additional adapter initializations or provider retrievals for the disjoint and rejected requests.
+  recovery_expectations:
+    - Release test-local actor, catalog and provider fixtures at the end of the case.
+  acceptance:
+    - id: AC-01
+      description: Prepared references cannot bypass the bound range or current permissions.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]

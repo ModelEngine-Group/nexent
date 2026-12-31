@@ -1,6 +1,6 @@
 {
   "productName": "Nexent",
-  "aboutConfig": "open",
+  "aboutConfig": "close",
   "pageSubtitle": "One prompt, infinite possibilities",
   "pageDescription": "No orchestration, no complex drag-and-drop required. Integrate data, models, and tools into one intelligent hub.",
   "FILE_UPLOAD_SIZE_LIMIT": 10,

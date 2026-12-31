@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-FIXED-BRANDING-20261209
+  change_type: refactor
+  title: 中英文品牌配置和图片直接使用项目卷固定文件
+  description: Management 在品牌读写、配置保存和重启时直接使用卷根的语言文件和图片。Web 以现有资源地址提供当前内容。
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-160, F-173]
+    added: []
+    modified: [F-184, NEXENT-SERVICE-REPLICAS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-AUTO-FB865AC656B0B645, WEB-STATIC-ENTRY-D3-001, NEXENT-WEB-CONFIG-D3-001, SYSTEM-BRANDING-D4-001, UT-FE-005]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [test/backend/services/test_web_branding.py, test/backend/app/test_web_branding.py, frontend/tests/component/projectConfigBranding.test.tsx]
+    behaviors:
+    - 检查固定路径、只读回退、部署上传大小、无效输入、存储失败及恢复，并发改动与重启持久化。
+    - 检查前端按固定资源 URL 加载两种语言和 Logo，保存后可读回当前内容。
+    reason: 单测覆盖文件及 HTTP 边界和前端品牌调用。正式用例另行验证实际 Web 代理、卷文件及浏览器显示。
+  notes: |
+    关联 deploy-nginx-static-web 的 AC-05。D2 使用真实 Nginx、Gateway 和 Management，覆盖空卷、既有文件、旧预览目录、并发保存和服务重建，结束后释放自建资源。
+    WEB-STATIC-ENTRY-D3-001 在独占部署上核对固定文件和故障恢复。NEXENT-WEB-CONFIG-D3-001 保留双副本设计，等待专用环境和固定脚本。
+    SYSTEM-BRANDING-D4-001 检查固定图片路径和内容，UT-FE-005 检查带部署前缀的语言请求。

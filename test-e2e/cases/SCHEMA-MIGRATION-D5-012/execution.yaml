@@ -1,0 +1,24 @@
+schema_version: '1.0'
+case_id: SCHEMA-MIGRATION-D5-012
+implementations:
+- framework: pytest
+  file: test_migration.py
+  selector: test_resource_grant_upgrade
+acceptance_bindings:
+  AC-01:
+  - test_resource_grant_upgrade
+  AC-02:
+  - test_resource_grant_upgrade
+  AC-03:
+  - test_resource_grant_upgrade
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Migration preparation and upgrade verification use the production entrypoint with init.sql and the complete
+  migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
+  or container and releases connections and resources in finally. Data seeds and database fault injection are
+  separate from migration execution; no selected file or merged source section is executed by this Case. Uses
+  the configured dedicated PostgreSQL database with a generated schema in one transaction. Teardown rolls back
+  the schema and closes the connection pool.

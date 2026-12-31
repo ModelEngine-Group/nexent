@@ -73,7 +73,10 @@ vi.mock('@/hooks/model/useInferenceFieldSpecs', () => ({
 }));
 
 vi.mock('@/components/providers/AuthorizationProvider', () => ({
-  useAuthorizationContext: () => ({ user: { role: authCtx.role } }),
+  useAuthorizationContext: () => ({
+    user: { role: authCtx.role },
+    hasPermission: (action: string) => authCtx.role === "ADMIN" && ["model:use", "model:edit"].includes(action),
+  }),
   AuthorizationProvider: ({ children }: any) => <>{children}</>,
 }));
 

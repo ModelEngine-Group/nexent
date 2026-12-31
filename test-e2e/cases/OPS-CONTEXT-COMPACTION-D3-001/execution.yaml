@@ -1,0 +1,13 @@
+schema_version: '1.0'
+case_id: OPS-CONTEXT-COMPACTION-D3-001
+timeout_seconds: 120
+preparation:
+  families: []
+notes: The isolated Ops runtime owns PostgreSQL and Elasticsearch. This case creates the turn and outbox tables in the owned business database and releases clients, indices and templates. The runtime removes the disposable databases and volumes.
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_confirmed_turns_retry_and_publish_with_root_attribution
+acceptance_bindings:
+  AC-01: [test_confirmed_turns_retry_and_publish_with_root_attribution]
+  AC-02: [test_confirmed_turns_retry_and_publish_with_root_attribution]

@@ -92,7 +92,7 @@ export const ModelConfigSection = forwardRef<
   // #4008: default-slot changes are an update operation; the slot selects
   // stay visible for read-only users but are disabled.
   const { can: canPermission } = usePermission();
-  const canUpdateModels = canPermission("model:update");
+  const canUpdateModels = canPermission("model:edit");
 
   const { confirm } = useConfirmModal();
 
@@ -1070,7 +1070,7 @@ export const ModelConfigSection = forwardRef<
                   })}
                 </Badge>
               </div>
-              <Can permission="model:update">
+              <Can permission="model:edit">
                 <div className="flex items-center gap-3">
                   <ModelCheckSummary
                     issues={checkIssues}
@@ -1167,7 +1167,7 @@ export const ModelConfigSection = forwardRef<
                       })}
                     </Button>
                   </Can>
-                  <Can permission="model:update">
+                  <Can permission="model:edit">
                     <Button
                       size="sm"
                       variant="outline"
@@ -1182,7 +1182,7 @@ export const ModelConfigSection = forwardRef<
                     </Button>
                   </Can>
                   {modelEngineEnable && (
-                    <Can permission="model:update">
+                    <Can permission="model:edit">
                       <Button
                         size="sm"
                         variant="outline"

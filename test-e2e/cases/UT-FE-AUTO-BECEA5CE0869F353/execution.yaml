@@ -4,4 +4,17 @@ implementations:
 - framework: vitest
   file: test.test.tsx
   selector: UT-FE-AUTO-BECEA5CE0869F353
+acceptance_bindings:
+  AC-01:
+  - KnowledgeBaseList tag filtering and assignment > UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes only the tag filter
+  - KnowledgeBaseList tag filtering and assignment > selecting a predicate switches the filter to primary, shows clear, and calls filterResourceIds
+  - KnowledgeBaseList tag filtering and assignment > matched_resource_ids filters the list and clearing restores the full list
+  AC-02:
+  - KnowledgeBaseList tag filtering and assignment > renders the projected tag values per row without extra tag requests
+  AC-03:
+  - KnowledgeBaseList tag filtering and assignment > opens the selected knowledge base without a card menu and reads its tags in detail
+  - KnowledgeBaseList tag filtering and assignment > opens editable resource tags from the detail view
+  - KnowledgeBaseList tag filtering and assignment > hides detail tag actions without edit permission
+  AC-04:
+  - KnowledgeBaseList tag filtering and assignment > opens and refreshes resource definitions from the shared picker header
 notes: V5 source binding migrated; runtime parity is not yet certified.

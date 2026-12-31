@@ -9,8 +9,8 @@ import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from management.services.model import outlet_legacy as service
-from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+from management.services.model.outlet import legacy as service
+from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 
 
 def legacy_row(**changes):
@@ -26,12 +26,12 @@ def saved_row():
 
 
 def test_create_saves_complete_outlet_without_migration_badge(monkeypatch):
-    database = ModuleType("management.db.model.outlets")
+    database = ModuleType("infrastructure.rdb.outlets")
     database.create_resolved_model_record = Mock(return_value=43)
-    catalog = ModuleType("configs.model_catalog_loader")
+    catalog = ModuleType("contracts.model.catalog")
     catalog.resolve_reasoning_capability = Mock(return_value=None)
-    monkeypatch.setitem(__import__("sys").modules, "management.db.model.outlets", database)
-    monkeypatch.setitem(__import__("sys").modules, "configs.model_catalog_loader", catalog)
+    monkeypatch.setitem(__import__("sys").modules, "infrastructure.rdb.outlets", database)
+    monkeypatch.setitem(__import__("sys").modules, "contracts.model.catalog", catalog)
     assert service.create_legacy_llm_outlet(legacy_row(api_key="controlled-key"), "user", "tenant") == 43
     profile = database.create_resolved_model_record.call_args.args[0]
     assert profile.outlet_id is None and profile.connection.credential_ref.model_id is None
@@ -53,6 +53,17 @@ def test_old_partial_update_uses_saved_rules_and_preserves_key_omission(monkeypa
     assert patch.expected_revision == 1
     assert patch.parameter_values == {"temperature": 0, "enable_thinking": False}
     assert "api_key" not in patch.model_fields_set and "connection" not in patch.model_fields_set
+
+
+def test_legacy_llm_update_preserves_grant_and_parameters(mocker, saved_row):
+    update = mocker.patch("management.services.model.profiles.update_model_outlet")
+    grant = {"scope": "groups", "items": [{"group_id": 7, "action": "use"}]}
+    service.update_legacy_llm_outlet(saved_row, {"temperature": 0.4, "grant": grant}, "user", "tenant")
+    model_id, patch, actor, tenant = update.call_args.args
+    assert (model_id, actor, tenant) == (42, "user", "tenant")
+    assert patch.grant.model_dump(mode="json") == grant
+    assert patch.parameter_values == {"temperature": 0.4}
+    assert patch.expected_revision == 1
 
 
 def test_old_output_cap_update_keeps_distinct_request_default_and_context(monkeypatch, saved_row):
@@ -90,7 +101,7 @@ def test_repair_keeps_record_identity_and_filters_foreign_tenant_fields(monkeypa
     import sys
     from copy import deepcopy
 
-    database = ModuleType('management.db.model.outlets')
+    database = ModuleType('infrastructure.rdb.outlets')
     captured = {}
 
     def repair(model_id, tenant_id, user_id, revision, construct, **kwargs):
@@ -98,7 +109,7 @@ def test_repair_keeps_record_identity_and_filters_foreign_tenant_fields(monkeypa
         return construct(deepcopy(original))
 
     database.repair_legacy_model_record = Mock(side_effect=repair)
-    catalog = ModuleType('configs.model_catalog_loader')
+    catalog = ModuleType('contracts.model.catalog')
     catalog.resolve_reasoning_capability = Mock(return_value=None)
     monkeypatch.setitem(sys.modules, database.__name__, database)
     monkeypatch.setitem(sys.modules, catalog.__name__, catalog)

@@ -1,9 +1,14 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState, type ComponentProps } from "react";
+import { useState, type ComponentProps, type ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { HistoryThreadTrigger } from "@/app/newchat/assistant-ui/history-thread-trigger";
+
+function renderHistory(ui: ReactElement) {
+  return render(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+}
 
 const state = vi.hoisted(() => ({
   threadListItem: { id: "saved-thread", custom: { agentId: 7 as unknown } },
@@ -49,7 +54,7 @@ test("reopens the same saved thread after returning to discovery repeatedly", ()
       </>
     );
   }
-  render(<Harness />);
+  renderHistory(<Harness />);
   for (let attempt = 0; attempt < 3; attempt++) {
     fireEvent.click(screen.getByText("History"));
     expect(screen.getByText("agent-7")).toBeInTheDocument();
@@ -63,7 +68,7 @@ test("uses the thread override when metadata is absent", () => {
   state.threadListItem.custom.agentId = undefined;
   state.overrides = { "saved-thread": 9 };
   const select = vi.fn();
-  render(
+  renderHistory(
     <>
       <HistoryThreadTrigger onAgentSelected={select}>
         History
@@ -71,13 +76,13 @@ test("uses the thread override when metadata is absent", () => {
     </>
   );
   fireEvent.click(screen.getByText("History"));
-  expect(select).toHaveBeenCalledWith(9);
+  expect(select).toHaveBeenCalledWith(9, undefined);
 });
 
 test("does not select an unrelated agent for invalid metadata", () => {
   state.threadListItem.custom.agentId = "invalid";
   const select = vi.fn();
-  render(
+  renderHistory(
     <>
       <HistoryThreadTrigger onAgentSelected={select}>
         History
@@ -90,7 +95,7 @@ test("does not select an unrelated agent for invalid metadata", () => {
 });
 
 test("preserves cancelled activation", () => {
-  render(
+  renderHistory(
     <HistoryThreadTrigger onClick={(event) => event.preventDefault()}>
       History
     </HistoryThreadTrigger>
@@ -100,7 +105,7 @@ test("preserves cancelled activation", () => {
 });
 
 test("retains ordinary thread switching without an Agent callback", () => {
-  render(<HistoryThreadTrigger>History</HistoryThreadTrigger>);
+  renderHistory(<HistoryThreadTrigger>History</HistoryThreadTrigger>);
   fireEvent.click(screen.getByText("History"));
   expect(state.switchTo).toHaveBeenCalledOnce();
 });

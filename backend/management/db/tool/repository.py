@@ -1,9 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure.rdb.orm import filter_property, as_dict
-from contracts.tool import ToolSourceEnum
-from contracts.constants.constants import BUILTIN_LABEL_MAP
-import json
 import logging
 import re
 from typing import Dict, List, Optional, Sequence, Set
@@ -12,16 +8,30 @@ from sqlalchemy import cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum, detect_tool_description_locale
 from contracts.constants.constants import BUILTIN_LABEL_MAP
 from infrastructure.rdb.orm import as_dict, filter_property
+from infrastructure.rdb.agent_tool_records import merge_tool_definition
 from infrastructure.rdb.client import get_db_session
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.models import ToolInfo, ToolInstance
-from management.services.tool.catalog import get_local_tools_description_zh
+from tools.local.catalog import get_local_tools_description_zh
 
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_instance_knowledge_params(session, values):
+    params = values.get("params") or {}
+    if "index_names" not in params:
+        return
+    definition = session.get(ToolInfo, values["tool_id"])
+    if definition is None or definition.source != "local":
+        return
+    from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
+
+    canonical = knowledge_tool_name(definition.name, definition.class_name)
+    values["params"] = storage_knowledge_params(canonical, params)
 
 
 def create_tool(tool_info, version_no: int = 0):
@@ -41,6 +51,7 @@ def create_tool(tool_info, version_no: int = 0):
 
     with get_db_session() as session:
         # Create a new ToolInstance
+        _normalize_instance_knowledge_params(session, tool_info_dict)
         new_tool_instance = ToolInstance(**filter_property(tool_info_dict, ToolInstance))
         session.add(new_tool_instance)
 
@@ -51,6 +62,7 @@ def create_or_update_tool_by_tool_info(
     user_id: str,
     version_no: int = 0,
     allow_system: bool = False,
+    *, db_session=None, is_skill_dependency_only: bool | None = None,
 ):
     """
     Create or update a ToolInstance in the database.
@@ -71,12 +83,15 @@ def create_or_update_tool_by_tool_info(
         raise ValueError("System Agent is managed by the platform")
 
     tool_info_dict = tool_info.__dict__ | {"tenant_id": tenant_id, "user_id": user_id, "version_no": version_no}
+    if is_skill_dependency_only is not None:
+        tool_info_dict["is_skill_dependency_only"] = is_skill_dependency_only
 
     # Filter out null values from params to avoid saving nulls to database
     if "params" in tool_info_dict and tool_info_dict["params"] is not None:
         tool_info_dict["params"] = {k: v for k, v in tool_info_dict["params"].items() if v is not None}
 
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        _normalize_instance_knowledge_params(session, tool_info_dict)
         # Query if there is an existing ToolInstance
         # Note: Do not filter by user_id to avoid creating duplicate instances
         # for the same agent_id and tool_id when different users save
@@ -91,7 +106,7 @@ def create_or_update_tool_by_tool_info(
         if not allow_system and version_no == 0 and tool_info_dict.get("enabled", True) and (
             tool_instance is None or not tool_instance.enabled
         ):
-            from management.services.configuration.resource_denylist import require_tool_allowed
+            from permission.authorization.tool_access import require_tool_allowed
 
             tool_name = session.scalar(select(ToolInfo.name).where(
                 ToolInfo.tool_id == tool_info.tool_id,
@@ -171,17 +186,26 @@ def query_tool_instances_by_id(agent_id: int, tool_id: int, tenant_id: str, vers
             return None
 
 
-def query_tools_by_ids(tool_id_list: List[int]):
-    """
-    Query ToolInfo in the database based on tool_id_list.
-    :param tool_id_list: List of tool IDs
-    :return: List of ToolInfo objects
-    """
+def query_tools_by_ids(tool_id_list: List[int], *, include_deleted: bool = False):
+    """Read active Tool definitions, including deleted rows for explicit bindings when requested."""
+    with get_db_session() as session:
+        query = session.query(ToolInfo).filter(ToolInfo.tool_id.in_(tool_id_list))
+        if not include_deleted:
+            query = query.filter(ToolInfo.delete_flag != "Y")
+        return [as_dict(tool) for tool in query.all()]
+
+
+def query_tools_by_source_and_usage(tenant_id: str, source: str, usage: str):
+    """Query active tenant tools of a given source and usage (MCP service name)."""
     with get_db_session() as session:
         tools = (
             session.query(ToolInfo)
-            .filter(ToolInfo.tool_id.in_(tool_id_list))
-            .filter(ToolInfo.delete_flag != "Y")
+            .filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == tenant_id,
+                ToolInfo.source == source,
+                ToolInfo.usage == usage,
+            )
             .all()
         )
         return [as_dict(tool) for tool in tools]
@@ -228,6 +252,31 @@ def update_tool_labels(tool_id: int, tenant_id: str, labels: List[str], user_id:
         if not tool:
             return False
         tool.labels = labels
+        tool.updated_by = user_id
+        session.flush()
+        return True
+
+
+def update_tool_localized_description(
+    *, tool_id: int, tenant_id: str, locale: str, description: Optional[str], user_id: str
+) -> bool:
+    """Write one localized description column for an already-authorized tool."""
+    column = {"zh": "description_zh", "en": "description_en"}.get(locale)
+    if column is None:
+        raise ValueError(f"Unsupported description locale: {locale}")
+    with get_db_session() as session:
+        tool = (
+            session.query(ToolInfo)
+            .filter(
+                ToolInfo.tool_id == tool_id,
+                ToolInfo.author == tenant_id,
+                ToolInfo.delete_flag != "Y",
+            )
+            .first()
+        )
+        if not tool:
+            return False
+        setattr(tool, column, description)
         tool.updated_by = user_id
         session.flush()
         return True
@@ -324,6 +373,14 @@ def update_tool_table_from_scan_tool_list(
         existing_tools = (
             session.query(ToolInfo).filter(ToolInfo.delete_flag != "Y", ToolInfo.author == tenant_id).all()
         )
+        local_seed_templates = {
+            row.name: row
+            for row in session.query(ToolInfo).filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == ASSET_OWNER_TENANT_ID,
+                ToolInfo.source == ToolSourceEnum.LOCAL.value,
+            ).all()
+        }
         # Build existing_tool_dict with different keys for MCP vs non-MCP tools
         existing_tool_dict = {}
         for tool in existing_tools:
@@ -362,7 +419,15 @@ def update_tool_table_from_scan_tool_list(
                     # Preserve user-set labels; only overwrite if new labels are explicitly provided
                     if key == "labels" and not value:
                         continue
+                    if key in {"description", "description_zh", "description_en"}:
+                        continue
                     setattr(existing_tool, key, value)
+                if tool.source == ToolSourceEnum.MCP.value:
+                    _apply_mcp_scan_descriptions(existing_tool, filtered_tool_data.get("description"))
+                elif tool.source == ToolSourceEnum.LOCAL.value:
+                    _apply_local_scan_descriptions(existing_tool, local_seed_templates.get(tool.name))
+                else:
+                    existing_tool.description = filtered_tool_data.get("description")
                 existing_tool.updated_by = user_id
                 existing_tool.is_available = is_available
             else:
@@ -370,6 +435,13 @@ def update_tool_table_from_scan_tool_list(
                 builtin_labels = BUILTIN_LABEL_MAP.get(tool.name, [])
                 if builtin_labels:
                     filtered_tool_data["labels"] = builtin_labels
+                if tool.source == ToolSourceEnum.MCP.value:
+                    _set_new_mcp_descriptions(filtered_tool_data)
+                elif tool.source == ToolSourceEnum.LOCAL.value:
+                    template = local_seed_templates.get(tool.name)
+                    filtered_tool_data["description"] = None
+                    filtered_tool_data["description_zh"] = template.description_zh if template else None
+                    filtered_tool_data["description_en"] = template.description_en if template else None
                 filtered_tool_data.update(
                     {"created_by": user_id, "updated_by": user_id, "author": tenant_id, "is_available": is_available}
                 )
@@ -381,6 +453,60 @@ def update_tool_table_from_scan_tool_list(
                     session.flush()
                     initialize_search_tool_tags(session, tenant_id, new_tool.tool_id, user_id)
     logger.info("Updated tool table in PG database")
+
+
+def _apply_mcp_scan_descriptions(tool: ToolInfo, protocol_description: Optional[str]) -> None:
+    """Track protocol changes in ``description`` and fill missing locale columns."""
+    text = (protocol_description or "").strip()
+    if not text:
+        return
+    locale = detect_tool_description_locale(text)
+    target = {"zh": "description_zh", "en": "description_en"}.get(locale)
+    description = (tool.description or "").strip()
+    if description:
+        if description != text:
+            tool.description = text
+        return
+    if tool.description is not None:
+        # Drop whitespace-only legacy values so they cannot mask a valid locale fallback.
+        tool.description = None
+    locale_values = {
+        value.strip()
+        for value in (tool.description_zh, tool.description_en)
+        if value and value.strip()
+    }
+    if text in locale_values:
+        return
+    if target is not None and not (getattr(tool, target) or "").strip():
+        setattr(tool, target, text)
+    else:
+        tool.description = text
+
+
+def _set_new_mcp_descriptions(values: Dict) -> None:
+    text = (values.get("description") or "").strip()
+    values["description"] = None
+    values["description_zh"] = None
+    values["description_en"] = None
+    if not text:
+        return
+    locale = detect_tool_description_locale(text)
+    if locale == "zh":
+        values["description_zh"] = text
+    elif locale == "en":
+        values["description_en"] = text
+    else:
+        values["description"] = text
+
+
+def _apply_local_scan_descriptions(tool: ToolInfo, template: Optional[ToolInfo]) -> None:
+    """Keep DB descriptions authoritative for built-in local tools."""
+    if template is None:
+        return
+    if not (tool.description_zh or "").strip() and (template.description_zh or "").strip():
+        tool.description_zh = template.description_zh
+    if not (tool.description_en or "").strip() and (template.description_en or "").strip():
+        tool.description_en = template.description_en
 
 
 def set_mcp_tools_unavailable(*, tenant_id: str, mcp_server_name: str, user_id: str) -> int:
@@ -437,58 +563,12 @@ def set_mcp_tools_unavailable(*, tenant_id: str, mcp_server_name: str, user_id: 
         return updated or 0
 
 
-def apply_local_tool_descriptions(tool: dict, sdk_info: dict) -> None:
-    """Apply the SDK localization used in Management's runtime catalog."""
-    tool["description_zh"] = sdk_info.get("description_zh")
-    raw_inputs = tool.get("inputs", "{}")
-    try:
-        inputs = json.loads(raw_inputs) if isinstance(raw_inputs, str) else raw_inputs
-        if isinstance(inputs, dict):
-            sdk_inputs = sdk_info.get("inputs", {})
-            for key, value in inputs.items():
-                if isinstance(value, dict) and not value.get("description_zh") and key in sdk_inputs:
-                    value["description_zh"] = sdk_inputs[key].get("description_zh")
-            tool["inputs"] = json.dumps(inputs, ensure_ascii=False)
-    except (json.JSONDecodeError, TypeError):
-        pass
-
-
 def add_tool_field(tool_info):
     with get_db_session() as session:
-        # Query if there is an existing ToolInstance
-        query = session.query(ToolInfo).filter(ToolInfo.tool_id == tool_info["tool_id"])
-        tool = query.first()
-        # add tool params
-        tool_params = tool.params
-        for ele in tool_params:
-            param_name = ele["name"]
-            instance_value = tool_info["params"].get(param_name)
-            # Only set default if instance value is not None
-            # This prevents null values from being saved to database and returned as defaults
-            if instance_value is not None:
-                ele["default"] = instance_value
-        tool_dict = as_dict(tool)
-        tool_dict["params"] = tool_params
-
-        # Merge description_zh from SDK for local tools
-        tool_name = tool_dict.get("name")
-        if tool_dict.get("source") == "local":
-            local_tool_descriptions = get_local_tools_description_zh()
-            if tool_name in local_tool_descriptions:
-                sdk_info = local_tool_descriptions[tool_name]
-                apply_local_tool_descriptions(tool_dict, sdk_info)
-
-                # Merge params description_zh from SDK
-                for param in tool_params:
-                    if not param.get("description_zh"):
-                        for sdk_param in sdk_info.get("params", []):
-                            if sdk_param.get("name") == param.get("name"):
-                                param["description_zh"] = sdk_param.get("description_zh")
-                                break
-
-        # combine tool_info and tool_dict
-        tool_info.update(tool_dict)
-        return tool_info
+        tool = session.query(ToolInfo).filter(ToolInfo.tool_id == tool_info["tool_id"]).first()
+        definition = as_dict(tool)
+        definition["params"] = tool.params
+        return merge_tool_definition(tool_info, definition, describe_local_tools=get_local_tools_description_zh)
 
 
 def search_tools_for_sub_agent(agent_id, tenant_id, version_no: int = 0):

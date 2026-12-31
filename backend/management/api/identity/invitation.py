@@ -18,16 +18,15 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from contracts.identity import (
+from contracts.access.identity import (
     InvitationCreateRequest,
     InvitationListRequest,
     InvitationUpdateRequest,
 )
-from management.services.permission.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 from management.utils.managed_read import managed_read
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.invitations import (
+from web.server.security_audit import record_security_event
+from management.services.identity.invitations import (
     check_invitation_available,
     create_invitation_code,
     delete_invitation_code,
@@ -37,8 +36,6 @@ from management.services.permission.identity.invitations import (
     update_invitation_code_status,
     use_invitation_code,
 )
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.permission.identity.session import get_current_user_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/invitations", tags=["invitations"])
@@ -209,7 +206,7 @@ async def update_invitation_endpoint(
         updates = {}
         if request.capacity is not None:
             updates["capacity"] = request.capacity
-        if request.expiry_date is not None:
+        if "expiry_date" in request.model_fields_set:
             updates["expiry_date"] = request.expiry_date
         if request.group_ids is not None:
             updates["group_ids"] = request.group_ids

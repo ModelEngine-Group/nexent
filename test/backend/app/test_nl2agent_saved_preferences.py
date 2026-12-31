@@ -9,10 +9,11 @@ import pytest
 
 from test.common.creator_runtime_boundary import isolate_creator_runtime
 
-from contracts.agent import NL2AgentRunRequest
-from infrastructure.agentos_identity import ServicePrincipal
-from management.api.agent import creator
-from management.services.conversation import creator_execution, model_preferences
+from contracts.agent.requests import NL2AgentRunRequest
+from agentos.identity import ServicePrincipal
+from management.api.agent.creator import routes as creator
+from management.services.conversation.creator import execution as creator_execution
+from management.services.conversation import model_preferences
 
 
 @pytest.mark.asyncio

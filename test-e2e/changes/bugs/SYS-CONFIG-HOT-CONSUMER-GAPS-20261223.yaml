@@ -1,0 +1,77 @@
+schema_version: '1.0'
+change:
+  change_id: SYS-CONFIG-HOT-CONSUMER-GAPS-20261223
+  change_type: bugfix
+  bug_id: SYS-CONFIG-HOT-CONSUMER-GAPS-20261223
+  title: Apply refreshed system configuration values in every hot consumer
+  description: >-
+    Size dreaming thread lanes for the catalog concurrency maximum, read the dreaming run
+    deadline and document tag projection retry switch from the current snapshot, honor
+    MMR_CANDIDATE_TOP_K when building the MMR pool, apply RECENCY_HALF_LIFE_DAYS to phase
+    boost recency, and correct the MMR_LAMBDA UI copy to match the scoring formula.
+  observed_behavior: >-
+    Raising DREAMING_SCHEDULER_MAX_CONCURRENCY above the startup environment rejected claimed
+    dreaming jobs and could exhaust model I/O capacity; the dreaming run deadline stayed at
+    the import-time lease value; MMR_CANDIDATE_TOP_K only changed a pipeline attribute while
+    dedupe always pooled up to mmr_candidate_max; document tag projection retries projected
+    documents while TAG_DOCUMENT_PROJECTION_ENABLED was false; phase boost recency stayed at
+    14 days; and the MMR_LAMBDA description reversed the 0/1 relevance and diversity weights.
+  expected_behavior: >-
+    Every consumer reads the current snapshot and applies the refreshed value at its next
+    job, retry, retrieval, scoring or UI render without restarting, while scheduler config
+    limits remain the authority for claimed dreaming concurrency.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      SYS-CONFIG-HOT-REFRESH-D3-001 asserted refreshed pipeline attributes and scheduler
+      config objects but not MMR pool output, dreaming lane capacity, the dreaming service
+      deadline or projection retry behavior; unit tests had no regressions for these paths.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SYSTEM-CONFIGURATION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-ENV-IMPORT-D3-001, SYS-CONFIG-JOURNEY-D4-001]
+    added: []
+    modified: [SYS-CONFIG-HOT-REFRESH-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/consts/test_runtime_thread_config.py
+      - test/backend/services/test_memory_dreaming_service.py
+      - test/backend/services/test_tag_document_projection.py
+      - test/sdk/memory/test_memory_retrieval_pipeline.py
+      - test/sdk/memory/retrieval/test_mmr_elastic.py
+      - test/sdk/memory/test_dreaming.py
+    behaviors:
+      - Size dreaming and dreaming-model-io lanes for the catalog concurrency maximum so refreshed scheduler concurrency never rejects claimed jobs.
+      - Read the dreaming run deadline from the current snapshot on each run while preserving validation and existing run outcomes.
+      - Bound MMR candidate pooling by min(MMR_CANDIDATE_TOP_K, mmr_candidate_max) so refreshed candidate counts change selected records.
+      - Skip pending document tag projection retries without database work when TAG_DOCUMENT_PROJECTION_ENABLED is false and keep enabled retries unchanged.
+      - Apply RECENCY_HALF_LIFE_DAYS to phase boost recency and keep MMR_LAMBDA copy aligned with the relevance/diversity formula.
+    reason: >-
+      Existing unit tests covered each component with default values only; strengthen them
+      with snapshot-driven, boundary and regression assertions, and strengthen the existing
+      D3 consumer probes instead of adding duplicate Cases.
+  notes: >-
+    E2E verification of PR #4656 on develop (8cfe0c9e27) identified the four functional
+    defects and two minor gaps recorded here. No sibling nexent-doc checkout exists, so this
+    lightweight bugfix design and verification evidence live in the Change record; the
+    existing SYSTEM-CONFIGURATION Feature rules already require hot consumer refresh, so no
+    feature contract change is needed. SYS-CONFIG-HOT-REFRESH-D3-001 is strengthened with
+    behavioral MMR, dreaming lane/deadline and projection retry probes; the other listed
+    Cases are selected unchanged for regression. No new Case is needed because the existing
+    D3 boundary owns shared snapshot consumption. Rebased onto target develop dd448a37cd and
+    revalidated the uncommitted patch on the combined tree: strict design and implementation
+    asset validation passed. Traditional UT on the combined tree: 174 focused backend tests
+    passed, 248 configuration tests passed with 2 skipped, 66 system-configuration ops tests
+    passed, and 60 SDK memory tests passed. Frontend: 5 i18n node tests and 31
+    systemConfiguration vitest tests passed. Formal Cases: SYS-CONFIG-HOT-REFRESH-D3-001
+    PASS, SYS-CONFIG-MANAGEMENT-D2-001 PASS, SYS-CONFIG-JOURNEY-D4-001 PASS, and
+    SYS-CONFIG-ENV-IMPORT-D3-001 ran 51 passed with 1 skipped because Docker is unavailable
+    locally (reported BLOCKED, not PASS). Generated registry and Excel views are gitignored
+    and were regenerated locally.

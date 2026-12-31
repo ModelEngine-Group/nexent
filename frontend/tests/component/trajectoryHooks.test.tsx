@@ -12,7 +12,7 @@ import type {
   RecordsPage,
   RecordsRequest,
 } from "@/types/trajectory";
-import { recordsPage } from "./trajectoryFixtures";
+import { record, recordsPage } from "./trajectoryFixtures";
 
 vi.mock("@/services/trajectoryService", () => ({
   trajectoryService: { records: vi.fn(), cleanup: vi.fn() },
@@ -47,6 +47,157 @@ beforeEach(() => {
 });
 
 describe("trajectory record queries", () => {
+  const oversized = Object.assign(new Error(), {
+    code: "record_page_budget_exceeded",
+  });
+  function subpage(params: RecordsRequest, total = 42): RecordsPage {
+    const { page = 1, page_size = 10 } = params;
+    const offset = (page - 1) * page_size;
+    return {
+      ...recordsPage(),
+      page,
+      page_size,
+      total,
+      items: Array.from(
+        { length: Math.min(page_size, Math.max(0, total - offset)) },
+        (_, i) => ({ ...record, conversation_id: String(offset + i) })
+      ),
+    };
+  }
+  it.each([
+    [2, 5, 42],
+    [3, 10, 27],
+    [2, 20, 40],
+  ])(
+    "reassembles oversized page %i of size %i in order with total %i",
+    async (page, page_size, total) => {
+      const params: RecordsRequest = {
+        page,
+        page_size,
+        view: "conversation",
+        sort_by: "duration_ms",
+        sort_order: "asc",
+        tenant_id: "tenant",
+        model: ["a", "b"],
+      };
+      const accepted: number[] = [];
+      api.records.mockImplementation(async (query) => {
+        if (query.page_size! > 2) throw oversized;
+        const result = subpage(query, total);
+        accepted.push(
+          ...result.items.map((item) => Number(item.conversation_id))
+        );
+        return result;
+      });
+      const hook = renderHook(() => useTrajectoryRecords("actor", params), {
+        wrapper,
+      });
+      await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
+      const expected = subpage(params, total);
+      expect(hook.result.current.data).toEqual(expected);
+      expect(accepted).toEqual(
+        expected.items.map((item) => Number(item.conversation_id))
+      );
+      for (const [query, signal] of api.records.mock.calls) {
+        expect(query).toMatchObject({
+          ...params,
+          page: expect.any(Number),
+          page_size: expect.any(Number),
+        });
+        expect(Number.isInteger(query.page)).toBe(true);
+        expect(signal).toBe(api.records.mock.calls[0][1]);
+      }
+    }
+  );
+  it("reports split progress and cancels before starting more reads", async () => {
+    const params: RecordsRequest = {
+      page: 2,
+      page_size: 12,
+      view: "conversation",
+    };
+    let finish!: () => void;
+    api.records
+      .mockRejectedValueOnce(oversized)
+      .mockRejectedValueOnce(oversized)
+      .mockImplementationOnce(async (part) => subpage(part))
+      .mockImplementationOnce(
+        (part) =>
+          new Promise((resolve) => {
+            finish = () => resolve(subpage(part));
+          })
+      );
+    const hook = renderHook(() => useTrajectoryRecords("actor", params), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(hook.result.current.progress).toEqual({ loaded: 3, total: 12 })
+    );
+    hook.unmount();
+    expect(api.records.mock.calls[3][1]?.aborted).toBe(true);
+    await act(async () => finish());
+    expect(api.records).toHaveBeenCalledTimes(4);
+  });
+  it.each(["duplicate", "count", "membership", "revision", "missing"])(
+    "rejects a changed page rather than mixing results (%s)",
+    async (change) => {
+      const params: RecordsRequest = {
+        page: 1,
+        page_size: 10,
+        view: "conversation",
+      };
+      api.records
+        .mockRejectedValueOnce(oversized)
+        .mockImplementationOnce(async (part) => subpage(part))
+        .mockImplementationOnce(async (part) => {
+          const result = subpage(part);
+          if (change === "duplicate") result.items[0].conversation_id = "4";
+          if (change === "count") result.total++;
+          if (change === "membership") result.summary.scope_id = "other";
+          if (change === "revision") result.summary.source_revision = 5;
+          if (change === "missing") result.items.pop();
+          return result;
+        });
+      const hook = renderHook(() => useTrajectoryRecords("actor", params), {
+        wrapper,
+      });
+      await waitFor(() => expect(hook.result.current.isError).toBe(true));
+      expect(hook.result.current.error).toMatchObject({
+        code: "snapshot_reset",
+      });
+      expect(hook.result.current.data).toBeUndefined();
+    }
+  );
+  it("never requests a split page beyond the server page limit", async () => {
+    api.records.mockRejectedValue(oversized);
+    const hook = renderHook(
+      () => useTrajectoryRecords("actor", { page: 1_000_000, page_size: 10 }),
+      { wrapper }
+    );
+    await waitFor(() => expect(hook.result.current.isError).toBe(true));
+    expect(hook.result.current.error).toMatchObject({
+      code: "record_page_budget_exceeded",
+    });
+    expect(api.records).toHaveBeenCalledOnce();
+  });
+  it("stops splitting at a single oversized row and propagates unrelated errors", async () => {
+    api.records.mockRejectedValue(oversized);
+    const hook = renderHook(
+      () => useTrajectoryRecords("actor", { page: 1, page_size: 2 }),
+      { wrapper }
+    );
+    await waitFor(() => expect(hook.result.current.isError).toBe(true));
+    expect(hook.result.current.error).toMatchObject({
+      code: "record_too_large",
+    });
+    expect(api.records.mock.calls.map(([p]) => p.page_size)).toEqual([2, 1]);
+    const denied = Object.assign(new Error(), {
+      code: "administrator_required",
+    });
+    api.records.mockRejectedValue(denied);
+    act(() => hook.result.current.refresh());
+    await waitFor(() => expect(hook.result.current.error).toBe(denied));
+    expect(api.records).toHaveBeenCalledTimes(3);
+  });
   it("requests records with the current page, sorting and filters on each change or refresh", async () => {
     const first: RecordsRequest = { page: 1, tenant_id: "t" };
     const next: RecordsRequest = {

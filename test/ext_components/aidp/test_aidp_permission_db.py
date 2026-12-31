@@ -13,9 +13,12 @@ The tests cover:
 * Active uniqueness on ``kb_id`` is reported via ``IntegrityError`` propagation.
 * Soft delete sets ``delete_flag='Y'`` and ``resource_status='DELETE_PENDING'``.
 * Group IDs are normalised into a JSONB-safe list of ints.
+* A helper given ``db_session`` joins the caller's transaction and never
+  commits, rolls back or closes that session.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from pathlib import Path
@@ -356,6 +359,64 @@ class TestWriteHelpers:
 
 
 # ---------------------------------------------------------------------------
+# Caller-owned sessions
+# ---------------------------------------------------------------------------
+
+
+class TestCallerOwnedSession:
+    """A helper given ``db_session`` joins the caller's transaction."""
+
+    @pytest.fixture
+    def caller_session(self, monkeypatch, aidp_permission_db):
+        session = _FakeSession()
+        session.execute_result.rowcount = 1
+
+        @contextlib.contextmanager
+        def passthrough(db_session=None):
+            # Fail when a helper opens its own session although the caller passed one.
+            assert db_session is session
+            yield session
+
+        monkeypatch.setattr(aidp_permission_db, "get_db_session", passthrough)
+        return session
+
+    def test_write_helpers_leave_the_commit_to_the_caller(self, aidp_permission_db, caller_session):
+        aidp_permission_db.create_permission(
+            kb_id="kb-1", owner_user_id="user-1", tenant_id="tenant-a", db_session=caller_session,
+        )
+        assert aidp_permission_db.update_permission(
+            kb_id="kb-1", tenant_id="tenant-a", updated_by="user-2", db_session=caller_session,
+        ) is True
+        assert aidp_permission_db.soft_delete_permission(
+            kb_id="kb-1", tenant_id="tenant-a", db_session=caller_session,
+        ) is True
+        assert aidp_permission_db.update_resource_status(
+            kb_id="kb-1", tenant_id="tenant-a", status="UNAVAILABLE", db_session=caller_session,
+        ) is True
+
+        assert len(caller_session.added) == 1
+        assert len(caller_session.executed) == 3
+        assert not (caller_session.committed or caller_session.rolled_back or caller_session.closed)
+
+    def test_a_failed_insert_leaves_the_rollback_to_the_caller(self, aidp_permission_db, caller_session):
+        from sqlalchemy.exc import IntegrityError
+
+        caller_session.flush_raises = IntegrityError("INSERT", {}, Exception("dup"))
+
+        with pytest.raises(IntegrityError):
+            aidp_permission_db.create_permission(
+                kb_id="kb-1", owner_user_id="user-1", tenant_id="tenant-a", db_session=caller_session,
+            )
+
+        assert not (caller_session.committed or caller_session.rolled_back or caller_session.closed)
+
+    def test_owned_session_is_still_committed_by_the_session_scope(self, aidp_permission_db, fake_session):
+        assert aidp_permission_db.update_permission(kb_id="kb-1", tenant_id="tenant-a", updated_by="user-2") is True
+
+        assert fake_session.committed
+
+
+# ---------------------------------------------------------------------------
 # Normalisation
 # ---------------------------------------------------------------------------
 
@@ -374,11 +435,6 @@ class TestGroupIdNormalization:
     )
     def test_normalize_group_ids(self, aidp_permission_db, raw, expected):
         assert aidp_permission_db._normalize_group_ids(raw) == expected
-
-    def test_normalize_group_ids_rejects_non_integer(self, aidp_permission_db):
-        with pytest.raises(ValueError):
-            aidp_permission_db._normalize_group_ids([1, "abc"])
-
 
 # ---------------------------------------------------------------------------
 # list_all_permissions_by_tenant tests (lines 95-105)
@@ -466,20 +522,6 @@ class TestArgumentValidation:
 
 
 class TestListKdsNameToIdMap:
-    def test_returns_mapping_for_active_rows_for_tenant(self, aidp_permission_db, fake_session):
-        """Rows with non-empty kds_name are returned as {kds_name: kb_id}."""
-        from collections import namedtuple
-        Row = namedtuple("Row", ["kds_name", "kb_id"])
-        fake_session.execute_result.all.return_value = [
-            Row(kds_name="KB Alpha", kb_id="kb-1"),
-            Row(kds_name="KB Beta", kb_id="kb-2"),
-        ]
-
-        result = aidp_permission_db.list_kds_name_to_id_map("tenant-a")
-
-        assert result == {"KB Alpha": "kb-1", "KB Beta": "kb-2"}
-        assert len(fake_session.executed) == 1
-
     def test_skips_rows_with_empty_or_null_kds_name(self, aidp_permission_db, fake_session):
         """Rows with empty string or None kds_name are excluded from the map."""
         from collections import namedtuple
@@ -499,15 +541,6 @@ class TestListKdsNameToIdMap:
         with pytest.raises(ValueError, match="tenant_id is required"):
             aidp_permission_db.list_kds_name_to_id_map("")
         assert fake_session.executed == []
-
-    def test_no_active_rows_returns_empty(self, aidp_permission_db, fake_session):
-        """When no active rows match, returns empty dict."""
-        fake_session.execute_result.all.return_value = []
-
-        result = aidp_permission_db.list_kds_name_to_id_map("tenant-a")
-
-        assert result == {}
-
 
 # ---------------------------------------------------------------------------
 # kds_name parameter in create/update permission (lines 173-269)

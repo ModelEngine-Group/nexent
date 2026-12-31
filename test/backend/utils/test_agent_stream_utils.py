@@ -1,30 +1,26 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.services.agent import artifacts as agent_artifacts_backend
-"""Unit tests for agent stream skill-file helpers."""
+"""Unit tests for Agent stream and skill-file helpers."""
 
+from contracts.conversation.artifacts import enrich_file_uploads_with_presigned_urls
+from contracts.conversation.artifacts import transform_skill_files_to_standard_format
 import json
-import os
-import sys
-import types
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Keep these utility tests isolated from database and file-service import chains.
-# The functions are patched at their import site by individual tests below.
-attachment_db = types.ModuleType("management.db.file.attachment")
-attachment_db._build_mcp_presigned_url = MagicMock(side_effect=lambda url: f"/proxy?url={url}")
-attachment_db.get_file_url = MagicMock()
-attachment_db.upload_fileobj = MagicMock()
-sys.modules["management.db.file.attachment"] = attachment_db
+from contracts.conversation import artifacts as artifact_signing
+from web.server import message_stream as agent_stream_utils
+from management.services.agent import artifacts as agent_artifacts_backend
 
-file_management_service = types.ModuleType("management.services.file.service")
-file_management_service.is_allowed_skill_upload_path = MagicMock(return_value=True)
-sys.modules["management.services.file.service"] = file_management_service
 
-from management.services.agent import stream as agent_stream_utils
-from management.services.agent import artifacts as agent_artifacts
+@pytest.fixture(autouse=True)
+def run_skill_upload_without_live_manager():
+    async def invoke(_name, fn, *args, lane, owner, **kwargs):
+        assert lane == "file-upload"
+        return fn(*args, **kwargs)
+    with patch.object(agent_artifacts_backend, "run_blocking", side_effect=invoke):
+        yield
 
 
 def test_rollback_removes_only_failed_attempt_and_preserves_list_identity():
@@ -54,9 +50,9 @@ def test_answer_fragments_do_not_merge_across_type_attempt_invocation_or_step(ch
 
 def test_failed_presigned_url_lookup_keeps_uploaded_file_metadata(mocker):
     uploads = [{"object_name": "outputs/result.txt", "url": "stored", "size": 10}]
-    mocker.patch.object(agent_artifacts_backend, "get_file_url", side_effect=RuntimeError("Storage unavailable"))
-    log = mocker.patch.object(agent_artifacts_backend.logger, "exception")
-    result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+    mocker.patch.object(artifact_signing, "issue_download_url", side_effect=artifact_signing.InvalidObjectTicket)
+    log = mocker.patch.object(artifact_signing.logger, "warning")
+    result = enrich_file_uploads_with_presigned_urls(uploads)
     assert result == uploads and result[0] is not uploads[0]
     assert "presigned_url" not in result[0]
     log.assert_called_once()
@@ -109,7 +105,7 @@ class TestSerialization:
         }
 
     def test_transforms_only_permanent_file_fields(self):
-        assert agent_artifacts_backend.transform_skill_files_to_standard_format(
+        assert transform_skill_files_to_standard_format(
             [{"name": "a.txt", "size": 3, "preview_url": "/preview"}]
         ) == [
             {
@@ -126,15 +122,11 @@ class TestSerialization:
         uploads = [{"object_name": "outputs/chart.png", "url": "s3://nexent/outputs/chart.png"}]
 
         with patch.object(
-            agent_artifacts_backend,
-            "get_file_url",
-            return_value={"success": True, "url": "https://minio/signed"},
-        ), patch.object(
-            agent_artifacts_backend,
-            "_build_mcp_presigned_url",
+            artifact_signing,
+            "issue_download_url",
             return_value="https://api/file/fetch?signed",
         ):
-            result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+            result = enrich_file_uploads_with_presigned_urls(uploads)
 
         assert "presigned_url" not in uploads[0]
         assert result[0]["presigned_url"] == "https://api/file/fetch?signed"
@@ -142,8 +134,8 @@ class TestSerialization:
     def test_preserves_existing_presigned_url(self):
         uploads = [{"object_name": "outputs/chart.png", "presigned_url": "existing"}]
 
-        with patch.object(agent_artifacts_backend, "get_file_url") as get_file_url:
-            result = agent_artifacts_backend.enrich_file_uploads_with_presigned_urls(uploads)
+        with patch.object(artifact_signing, "issue_download_url") as get_file_url:
+            result = enrich_file_uploads_with_presigned_urls(uploads)
 
         assert result[0]["presigned_url"] == "existing"
         get_file_url.assert_not_called()
@@ -266,38 +258,3 @@ async def test_process_uploads_recovers_empty_derived_file_name(tmp_path):
         )
 
     assert upload.call_args.kwargs["file_name"] == "fallback.txt"
-
-
-def test_safe_agent_stream_error_chunk_is_sanitized():
-    chunk = agent_stream_utils.safe_agent_stream_error_chunk()
-    assert chunk.startswith("data: ")
-    assert chunk.endswith("\n\n")
-    assert json.loads(chunk[6:].strip()) == {
-        "type": "error",
-        "content": agent_stream_utils.SAFE_AGENT_STREAM_ERROR_MESSAGE,
-    }
-
-
-def test_safe_agent_stream_error_chunk_exposes_reasoning_configuration_error():
-    error = RuntimeError("provider rejected reasoning_effort")
-    error.is_reasoning_configuration_error = True
-
-    chunk = agent_stream_utils.safe_agent_stream_error_chunk(error)
-    payload = json.loads(chunk[6:].strip())
-
-    assert payload["type"] == "error"
-    assert payload["code"] == "MODEL_REASONING_CONFIG_INVALID"
-    assert "思考挡位参数配置错误" in payload["content"]
-
-
-def test_safe_agent_stream_error_chunk_follows_exception_chain():
-    cause = RuntimeError("provider rejected reasoning_effort")
-    cause.is_reasoning_configuration_error = True
-    error = RuntimeError("request failed")
-    error.__cause__ = cause
-
-    payload = json.loads(
-        agent_stream_utils.safe_agent_stream_error_chunk(error)[6:].strip()
-    )
-
-    assert payload["code"] == "MODEL_REASONING_CONFIG_INVALID"

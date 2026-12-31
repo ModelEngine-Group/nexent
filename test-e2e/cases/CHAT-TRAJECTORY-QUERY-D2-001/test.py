@@ -6,8 +6,9 @@ import os
 from datetime import timedelta
 
 import pytest
-from infrastructure.trace.trajectory_store import parse_time
 from ops.services.trajectory.primitives import QueryError
+
+from nexent.monitor.trajectory.store import parse_time
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-QUERY-D2-001"),
@@ -90,6 +91,26 @@ def test_trj_query_complete_subtree_and_static_node_paging(harness):
         ).status_code
         == 422
     )
+
+
+def test_trj_query_multiple_statuses_and_models(harness):
+    path = "/trajectory/records"
+    harness.add_run(agent="8", model="model,b", status="failed")
+    harness.add_conversation("124")
+    harness.add_run("124", model="model-c")
+    harness.add_conversation("125")
+    harness.add_run("125", model="other")
+    filters = {"view": "conversation", "status": ["error", "success"], "model": ["model-a", "model-c", "model-a"]}
+    pages = [data(get(harness, path, **filters, page_size=1, page=page)) for page in (1, 2)]
+    assert all(page["total"] == 2 and len(page["items"]) == 1 for page in pages)
+    rows = {page["items"][0]["conversation_id"]: page["items"][0] for page in pages}
+    assert set(rows) == {"123", "124"}
+    assert rows["123"]["status"] == "error" and rows["123"]["matching_execution_count"] == 1
+    assert rows["123"]["round_count"] == 2
+    assert data(get(harness, path, **filters, agent_id="8"))["total"] == 0
+    assert data(get(harness, path, model=["model,b", "absent"], status=["error", "cancelled"]))["total"] == 1
+    assert get(harness, path, status=["bad", "success"]).status_code == 422
+    assert get(harness, path, status=["expired", "error"]).status_code == 422
 
 
 def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
@@ -213,6 +234,10 @@ def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
     assert missing["items"][0]["duration_ms"] is None
     assert missing["summary"]["duration"]["sample_count"] == 0
     harness.now[0] += timedelta(days=40)
+    cleaned = data(harness.client.post(
+        "/trajectory/cleanup", json={"before_days": 30}, headers={"Authorization": "admin"}
+    ))
+    assert cleaned["deleted_runs"] > 0
     expired = data(
         get(harness, "/trajectory/records", view="conversation", status="expired")
     )
@@ -227,8 +252,9 @@ def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
 def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness, writer_locked):
     from contextlib import nullcontext
 
-    from infrastructure.trace.trajectory_store import CaptureIdentity
     from ops.services.trajectory.primitives import ReferenceStore
+
+    from nexent.monitor.trajectory.store import CaptureIdentity
 
     owner = CaptureIdentity("t1", "u1", "123", "7")
     guard = harness.store._session(owner) if writer_locked else nullcontext()
@@ -258,10 +284,10 @@ def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness
 
 def test_trj_query_shared_references_survive_service_switch(harness, monkeypatch):
     import fakeredis
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
     from ops.services.trajectory.primitives import ReferenceStore
     from ops.services.trajectory.redis_cache import RedisByteCache
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     server = fakeredis.FakeServer()
     clients = [fakeredis.FakeRedis(server=server) for _ in range(2)]
@@ -327,6 +353,44 @@ def test_trj_query_large_unicode_content_roundtrip_and_reference_scope(
     assert (
         get(harness, "/trajectory/conversations/123/contents/" + bad).status_code == 422
     )
+
+
+def test_trj_query_message_byte_pages_keep_original_bounds(harness):
+    path = "/trajectory/conversations/123"
+    original = {i: f"{i}:" + "😀" * 4096 for i in range(1, 201)}
+    harness.catalog.chat["123"] = dict(original)
+    params = {"include": "messages", "limit": len(original)}
+    received = []
+    for index in range(4):
+        response = get(harness, path, **params)
+        page = data(response)
+        assert len(response.content) <= 2 * 1024 * 1024
+        assert [run["trajectory_id"] for run in page["executions"]] == [harness.run.id]
+        assert page["coverage"]["retention_window"]["execution_count"] == 1
+        assert page["next_cursor"] is None
+        assert page["messages"]
+        chat = page["coverage"]["chat"]
+        assert chat["message_id_upper"] == "200"
+        assert chat["has_more"] is bool(page["message_cursor"])
+        for message in page["messages"]:
+            message_id = int(message["message_id"])
+            assert message["preview"] == original[message_id][:4096]
+            assert not message["complete"]
+            received.append(message_id)
+        if index == 0:
+            assert len(received) < len(original) and page["message_cursor"]
+            harness.catalog.chat["123"][201] = "Later message"
+            harness.add_run()
+        if not page["message_cursor"]:
+            break
+        params["message_cursor"] = page["message_cursor"]
+    assert page["message_cursor"] is None
+    assert received == list(original)
+    content = data(get(harness, path + "/contents/" + page["messages"][-1]["content_id"]))
+    assert content["complete"] and content["text"] == original[200]
+    fresh = data(get(harness, path, include="messages", limit=1))
+    assert fresh["coverage"]["chat"]["message_id_upper"] == "201"
+    assert fresh["coverage"]["retention_window"]["execution_count"] == 2
 
 
 def test_trj_query_conversation_and_message_snapshot_bounds(harness, monkeypatch):
@@ -398,7 +462,8 @@ def test_trj_query_conversation_and_message_snapshot_bounds(harness, monkeypatch
     assert fresh["coverage"]["chat"]["complete"] is None
     assert fresh["coverage"]["chat"]["reasons"] == ["not_requested"]
     assert len(fresh["executions"]) == 2
-    harness.add_run(age_days=31)
+    old = harness.add_run(age_days=31)
+    assert harness.store.cleanup(old.identity, before_days=30)["deleted_runs"] == 1
     hidden_expiry = data(get(harness, "/trajectory/conversations/123", limit=1))
     assert hidden_expiry["executions"][0]["availability"] == "available"
     assert "expired" in hidden_expiry["coverage"]["conversation"]["reasons"]
@@ -407,7 +472,7 @@ def test_trj_query_conversation_and_message_snapshot_bounds(harness, monkeypatch
 
 
 def test_trj_query_cleanup_fixed_cutoff_revocation_and_expiry(harness, caplog):
-    caplog.set_level("INFO", logger="infrastructure.trace.trajectory_audit")
+    caplog.set_level("INFO", logger="nexent.monitor.trajectory.audit")
     harness.run = harness.add_run(age_days=10)
     view = snapshot(harness)
     body = next(n for n in view["nodes"] if n["kind"] == "tool")["output"]["content_id"]
@@ -444,7 +509,7 @@ def test_trj_query_cleanup_fixed_cutoff_revocation_and_expiry(harness, caplog):
         ).status_code
         == 409
     )
-    for days in [0, -1, 1.5, True, 31]:
+    for days in [0, -1, 1.5, True, 366]:
         assert (
             harness.client.post(
                 "/trajectory/cleanup",
@@ -722,17 +787,42 @@ def test_trj_query_cleanup_batches_and_cursor_scope(harness):
     )
     assert last["cutoff_at"] == first["cutoff_at"]
     assert last["deleted_runs"] == 3 and last["done"]
-    for days in [1, 30]:
+    for days in [1, 30, 31, 365]:
         assert data(harness.client.post(
             "/trajectory/cleanup", json={"before_days": days}, headers={"Authorization": "admin"},
         ))["deleted_runs"] == 0
 
 
-def test_trj_query_expiry_rechecks_records_and_content(harness):
+def test_trj_query_manual_year_cutoff_keeps_newer_archives(harness):
+    older = harness.add_run(age_days=365)
+    newer = harness.add_run(age_days=364)
+    harness.run = older
+    assert snapshot(harness)["nodes"]
+    cleaned = data(harness.client.post(
+        "/trajectory/cleanup", json={"before_days": 365}, headers={"Authorization": "admin"}
+    ))
+    assert parse_time(cleaned["cutoff_at"]) == harness.now[0] - timedelta(days=365)
+    assert cleaned["done"] and cleaned["deleted_runs"] == 1
+    runs = {run["trajectory_id"]: run for run in harness.store.manifest(older.identity)["runs"]}
+    assert runs[older.id]["cleanup_reason"] == "manual" and runs[older.id]["file_deleted_at"]
+    assert runs[newer.id]["cleanup_reason"] is None
+    harness.run = newer
+    assert snapshot(harness)["nodes"]
+
+
+def test_trj_query_age_preserves_records_and_content_until_cleanup(harness):
     view = snapshot(harness)
     body = next(n for n in view["nodes"] if n["kind"] == "tool")["output"]["content_id"]
     assert data(get(harness, "/trajectory/records"))["items"][0]["trajectory_id"]
+    previous = harness.store.manifest(harness.run.identity)
     harness.now[0] += timedelta(days=31)
+    assert data(get(harness, "/trajectory/conversations/123/contents/" + body))["text"]
+    assert data(get(harness, "/trajectory/records"))["items"][0]["trajectory_id"] == harness.run.id
+    assert harness.store.manifest(harness.run.identity) == previous
+    cleaned = data(harness.client.post(
+        "/trajectory/cleanup", json={"before_days": 30}, headers={"Authorization": "admin"}
+    ))
+    assert cleaned["deleted_runs"] == 1
     assert (
         get(harness, "/trajectory/conversations/123/contents/" + body).status_code
         == 410
@@ -745,14 +835,14 @@ def test_trj_query_expiry_rechecks_records_and_content(harness):
 
 
 @pytest.mark.parametrize(
-    "transition", ["expiry", "manual_cleanup", "membership_revoked"]
+    "transition", ["age_threshold", "manual_cleanup", "membership_revoked"]
 )
 def test_trj_query_content_chunk_rechecks_state_after_physical_read(
     harness,
     monkeypatch,
     transition,
 ):
-    from ops.services.trajectory import service as service_module
+    from ops.services.trajectory import inspection as service_module
 
     secret = "私有正文😀" * 4096
     harness.run = harness.add_run(body=secret, age_days=10)
@@ -776,7 +866,7 @@ def test_trj_query_content_chunk_rechecks_state_after_physical_read(
         result = read_text(*args, **kwargs)
         observed.append(result["text"])
         assert result["text"]
-        if transition == "expiry":
+        if transition == "age_threshold":
             harness.now[0] = expires
         elif transition == "manual_cleanup":
             removed = harness.store.cleanup(harness.run.identity, before_days=7)
@@ -787,12 +877,16 @@ def test_trj_query_content_chunk_rechecks_state_after_physical_read(
 
     monkeypatch.setattr(service_module, "read_text", read_then_transition)
     response = get(harness, path, offset=first["next_offset"], limit=12)
+    assert len(observed) == 1
+    if transition == "age_threshold":
+        assert data(response)["text"] == observed[0]
+        assert harness.store.manifest(harness.run.identity)["runs"][-1]["cleanup_reason"] is None
+        return
     expected_status, expected_code = (
         (404, "trajectory_not_found")
         if transition == "membership_revoked"
         else (410, "content_expired")
     )
-    assert len(observed) == 1
     assert response.status_code == expected_status
     assert response.json() == {"detail": {"code": expected_code}}
     assert observed[0] not in response.text and "text" not in response.json()
@@ -830,18 +924,15 @@ def test_trj_query_incremental_parser_memory_and_source_boundaries(
     assert harness.service.summaries.size <= 32 * 1024 * 1024
 
 
-def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property):
-    import time
+def _write_model_batches(harness, *, model_count, batch_size):
     from uuid import uuid4
 
     run_id = str(uuid4())
     root_id = str(uuid4())
     identity = harness.run.identity
     response_body = 'x' * 19_999 + '中😀\\"\n'
-    response_bytes = response_body.encode()
     started = harness.now[0] - timedelta(seconds=2)
     start_ns = int(started.timestamp() * 1_000_000_000)
-    model_count = 170
     model_ids = [str(uuid4()) for _ in range(model_count)]
 
     def span(index, record_id, **fields):
@@ -890,12 +981,157 @@ def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property)
     with harness.store.start(
         identity, run_id, str(uuid4()), core_type="jiuwen", started_at=started
     ) as writer:
-        for start in range(0, len(records), 20):
-            spans = records[start : start + 20]
+        for start in range(0, len(records), batch_size):
+            spans = records[start : start + batch_size]
             request = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
             receipt = writer.append([request], batch_id=str(uuid4()), expected_offset=offset)
             offset = receipt["confirmed_bytes"]
         writer.finish("completed", finished_at=harness.now[0])
+    return run_id, root_id, model_ids, response_body, offset
+
+
+@pytest.mark.parametrize("spill", [False, True], ids=["memory", "temporary-index"])
+def test_trj_query_progressive_snapshot_resumes_authorized_batches(harness, monkeypatch, spill):
+    from ops.services.trajectory import progressive, span_index
+
+    endpoint = "/trajectory/conversations/123/snapshot"
+    run_id, root_id, model_ids, body, size = _write_model_batches(
+        harness, model_count=8, batch_size=2
+    )
+    if spill:
+        monkeypatch.setattr(span_index, "MEMORY_SPANS", 1)
+    monkeypatch.setattr(progressive, "STEP_BYTES", size // 5)
+    params = {"trajectory_id": run_id, "progressive": True, "limit": 3}
+    page = data(get(harness, endpoint, **params))
+    assert page["preparing"] is True
+    resume = page["resume_cursor"]
+    assert resume
+    continuation = {**params, "resume_cursor": resume}
+    for change in (
+        {"actor": "su"},
+        {"resume_cursor": resume + "x"},
+        {"trajectory_id": harness.run.id},
+        {"limit": 2},
+        {"cursor": resume},
+    ):
+        rejected = get(harness, endpoint, **{**continuation, **change})
+        assert rejected.status_code == 422
+        assert root_id not in rejected.text and resume not in rejected.text
+
+    processed = 0
+    for _ in range(16):
+        if not page.get("preparing"):
+            break
+        assert set(page) == {"preparing", "processed_bytes", "total_bytes", "resume_cursor"}
+        assert page["total_bytes"] == size
+        assert processed < page["processed_bytes"] < size
+        processed = page["processed_bytes"]
+        page = data(get(harness, endpoint, resume_cursor=page["resume_cursor"], **params))
+    assert page["snapshot_id"] and page["root_node_id"] == root_id
+    snapshot_id = page["snapshot_id"]
+    root = page["nodes"][0]
+    assert root["model_call_count"] == len(model_ids)
+    assert root["usage"]["total"] == len(model_ids) * 6
+    assert root["direct_child_count"] == len(model_ids)
+    ids = [node["id"] for node in page["nodes"]]
+    assert page["next_cursor"]
+    for _ in range(len(model_ids)):
+        if not page["next_cursor"]:
+            break
+        page = data(get(harness, endpoint, cursor=page["next_cursor"], **params))
+        assert [node["id"] for node in page["context_nodes"]] == [root_id]
+        assert all(node["parent_id"] == root_id for node in page["nodes"])
+        ids.extend(node["id"] for node in page["nodes"])
+    assert page["next_cursor"] is None
+    assert ids == [root_id, *model_ids]
+    target = {**params, "snapshot_id": snapshot_id, "node_id": model_ids[-1]}
+    located = data(get(harness, endpoint, **target))
+    assert located["next_cursor"] is None
+    assert [node["id"] for node in located["nodes"]] == [model_ids[-1]]
+    assert located["nodes"][0]["parent_id"] == root_id
+    (ancestor,) = located["context_nodes"]
+    assert ancestor["id"] == root_id
+    assert ancestor["model_call_count"] == len(model_ids)
+    assert ancestor["usage"] == root["usage"]
+    denied = get(harness, endpoint, actor="su", **target)
+    assert denied.status_code == 422 and model_ids[-1] not in denied.text
+    missing = get(harness, endpoint, **{**target, "node_id": "absent"})
+    assert missing.status_code == 404 and root_id not in missing.text
+
+    first = page["nodes"][-1]["output"]["content_id"]
+    second = located["nodes"][0]["output"]["content_id"]
+    prefix = "/trajectory/conversations/123/contents/"
+    expected = data(get(harness, prefix + first))
+    assert expected["complete"] and expected["text"] == body
+    assert expected["next_offset"] == expected["byte_count"] == len(body.encode())
+    assert data(get(harness, prefix + second)) == expected
+    tail = {"offset": len(body.encode()) - len('中😀\\"\n'.encode()), "limit": 32}
+    last = data(get(harness, prefix + second, **tail))
+    assert last["complete"] and last["text"] == '中😀\\"\n'
+    assert last["offset"] == tail["offset"] and last["next_offset"] == len(body.encode())
+    assert data(get(harness, prefix + second, **tail)) == last
+
+
+def test_trj_query_cold_content_verification_pins_original_range(harness, monkeypatch):
+    from ops.api.trajectory import routes as api
+    from ops.services.trajectory import progressive
+    from ops.services.trajectory.inspection import TrajectoryService
+
+    # Obtain a real snapshot preparation cursor and a separate verified body reference.
+    archive = harness.root / "t1/u1/7/123" / f"{harness.run.id}.otlp.jsonl"
+    original = archive.read_bytes()
+    step = len(original) // 4
+    monkeypatch.setattr(progressive, "STEP_BYTES", step)
+    pending = snapshot(harness, progressive=True)
+    assert pending["preparing"]
+    tool = next(n for n in snapshot(harness)["nodes"] if n["kind"] == "tool")
+    prefix = "/trajectory/conversations/123/contents/"
+    path = prefix + tool["output"]["content_id"]
+    params = {"offset": 3, "limit": 6, "progressive": True}
+    expected = data(get(harness, path, **params))
+    assert expected["offset"] == 3 and expected["next_offset"] == 9
+    assert expected["text"] == "具结" and not expected["complete"]
+
+    # A separate mount may expose a different file identity for the same bytes.
+    replacement = archive.with_suffix(".new")
+    replacement.write_bytes(original)
+    replacement.replace(archive)
+    cold = TrajectoryService(harness.store, harness.catalog, harness.service.references, max_bytes=step)
+    monkeypatch.setattr(api, "get_service", lambda: cold)
+    page = data(get(harness, path, **params))
+    assert page["preparing"] is True
+    resume = {**params, "resume_cursor": page["resume_cursor"]}
+    for target, change in (
+        (path, {"resume_cursor": pending["resume_cursor"]}),
+        (path, {"offset": 0}),
+        (path, {"limit": 9}),
+        (prefix + tool["input"]["content_id"], {}),
+    ):
+        rejected = get(harness, target, **{**resume, **change})
+        assert rejected.status_code == 422
+        assert rejected.json() == {"detail": {"code": "invalid_reference"}}
+    processed = 0
+    for _ in range(8):
+        if not page.get("preparing"):
+            break
+        assert set(page) == {"preparing", "processed_bytes", "total_bytes", "resume_cursor"}
+        assert page["total_bytes"] == len(original)
+        assert 0 < page["processed_bytes"] - processed <= step
+        processed = page["processed_bytes"]
+        page = data(get(harness, path, resume_cursor=page["resume_cursor"], **params))
+    assert page == expected
+    assert data(get(harness, path, **params)) == expected
+    assert archive.read_bytes() == original
+
+
+def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property):
+    import time
+
+    model_count = 170
+    run_id, root_id, model_ids, response_body, offset = _write_model_batches(
+        harness, model_count=model_count, batch_size=20
+    )
+    response_bytes = response_body.encode()
     record_property("archived_bytes", offset)
 
     endpoint = "/trajectory/conversations/123/snapshot"
@@ -1057,7 +1293,7 @@ def test_trj_query_managed_lane_capacity_rejection(harness):
 
 def test_trj_query_unauthorized_identity_is_401_and_private(harness, monkeypatch):
     from contracts.errors.exceptions import UnauthorizedError
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
 
     def denied(_):
         raise UnauthorizedError("Internal credential reason must remain private")
@@ -1074,7 +1310,7 @@ def test_trj_query_unauthorized_identity_is_401_and_private(harness, monkeypatch
     ((), False), (("SU", "OPS"), False),
 ])
 def test_trj_query_effective_operations_roles(harness, monkeypatch, roles, allowed):
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
 
     actor = "su" if roles == ("SU",) else "admin"
     monkeypatch.setattr(api, "get_current_user_context", lambda _: (actor, "t1", roles))
@@ -1411,7 +1647,8 @@ def test_trj_query_pg_paginates_before_enriching_matches(harness, monkeypatch, v
     }
     search = {
         "view": view,
-        "model": "fixture-model",
+        "model": ["fixture-model", "model,b"],
+        "status": ["error", "cancelled"],
         "sort_by": "total_tokens",
         "sort_order": "asc",
         "page_size": 1,
@@ -1437,7 +1674,8 @@ def test_trj_query_pg_paginates_before_enriching_matches(harness, monkeypatch, v
     assert item["root_agent_name"] == "Page Agent" and item["root_agent_version_no"] == 1
     assert item["usage"] == {"total": 0} and "_runs" not in item
     tenants, filters = catalog.list_records.call_args.args
-    assert tenants == ["t1", "t2"] and filters["model"] == "fixture-model"
+    assert tenants == ["t1", "t2"] and filters["model"] == search["model"]
+    assert filters["status"] == search["status"]
     assert catalog.list_records.call_args.kwargs == {
         "view": view, "limit": 1, "offset": 1, "sort_by": "total_tokens", "sort_order": "asc",
     }
@@ -1469,27 +1707,27 @@ def test_trj_query_tenant_cleanup_schedule_persists_and_rejects_other_scopes(har
     monkeypatch.setattr(settings.config, "TRAJECTORY_CLEANUP_ENABLED", True)
     monkeypatch.setattr(settings.config, "TRAJECTORY_RETENTION_DAYS", 30)
     # Settings must remain available even when the trajectory file mount is unavailable.
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
     monkeypatch.setattr(api, "get_service", lambda: (_ for _ in ()).throw(OSError("unmounted")))
     path = "/trajectory/cleanup/schedule"
     assert data(get(harness, path)) == {
         "tenant_id": "t1", "enabled": True, "retention_days": 30,
         "cleanup_time": "00:00", "timezone": "Asia/Shanghai",
     }
-    for actor, tenant, enabled, days in [("admin", "t1", True, 1), ("su", "t2", False, 30)]:
+    for actor, tenant, enabled, days in [("admin", "t1", True, 1), ("su", "t2", False, 30), ("su", "t2", False, 365)]:
         policy = {"enabled": enabled, "retention_days": days}
         saved = harness.client.put(path, json={"tenant_id": tenant, **policy}, headers={"Authorization": actor})
         assert data(saved) == {"tenant_id": tenant, **policy, "cleanup_time": "00:00", "timezone": "Asia/Shanghai"}
         assert saved.headers["cache-control"] == "private,no-store"
         assert data(get(harness, path, actor=actor, tenant_id=tenant)) == data(saved)
-    expected = {"t1": {"enabled": True, "retention_days": 1}, "t2": {"enabled": False, "retention_days": 30}}
+    expected = {"t1": {"enabled": True, "retention_days": 1}, "t2": {"enabled": False, "retention_days": 365}}
     assert values == expected
     policy = {"enabled": True, "retention_days": 7}
     assert get(harness, path, actor="admin", tenant_id="t2").status_code == 404
     assert harness.client.put(path, json={"tenant_id": "t2", **policy}, headers={"Authorization": "admin"}).status_code == 404
     assert get(harness, path, actor="user").status_code == 403
     assert harness.client.put(path, json=policy, headers={"Authorization": "user"}).status_code == 403
-    for field, invalid_values in [("retention_days", [0, 31, 1.5, "7", True]), ("enabled", [1, "true", None])]:
+    for field, invalid_values in [("retention_days", [0, 366, 1.5, "7", True]), ("enabled", [1, "true", None])]:
         for value in invalid_values:
             invalid = harness.client.put(path, json={**policy, field: value}, headers={"Authorization": "admin"})
             assert invalid.status_code == 422 and invalid.headers["cache-control"] == "private,no-store"

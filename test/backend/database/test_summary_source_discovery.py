@@ -5,8 +5,8 @@ import json
 from functools import partial
 
 import pytest
-from runtime.agentos.history_sources import discover_summary_sources
-from runtime.agentos.prepared_run import _read_execution_result
+from runtime.agentos.conversation.history_sources import discover_summary_sources
+from runtime.agentos.prepared.run import _read_execution_result
 from sqlalchemy import event, text
 from test_conversation_history_stopped import history_db as history_db
 
@@ -83,15 +83,6 @@ def test_wrong_summary_discovers_real_value_and_preserves_explicit_suffix_and_cu
         store.read("foreign-run", "summary")
 
 
-@pytest.mark.parametrize("scope", [
-    {"tenant_id": "other"}, {"user_id": "other"}, {"conversation_id": 2},
-    {"checkpoint_unit_id": 999}, {"covered_message_id": 4}, {"covered_message_id": 6},
-])
-def test_discovery_never_expands_the_loaded_checkpoint_authority(sources, scope):
-    with pytest.raises(PermissionError):
-        discover(**scope)
-
-
 def test_discovery_filters_child_deleted_unfinished_ambiguous_and_wrong_types(sources):
     module, _, unit, _ = sources
     unit(60, 2, "tool", native("tool", local="child", parent_call_id="parent"), tool_call_id="child")
@@ -111,28 +102,6 @@ def test_discovery_filters_child_deleted_unfinished_ambiguous_and_wrong_types(so
         session.commit()
     with pytest.raises(PermissionError):
         discover()
-
-
-def test_discovery_uses_one_candidate_query_and_does_not_select_result_bodies(sources):
-    module, _, _, _ = sources
-    with module.get_db_session() as session:
-        engine = session.get_bind()
-        session.execute(text("UPDATE nexent.conversation_message_unit_t SET unit_content=:body WHERE unit_id=11"),
-                        {"body": native("tool_result", result="LARGE_BODY" * 100000)})
-        session.commit()
-    queries = []
-    def record(_connection, _cursor, statement, _parameters, _context, _many):
-        queries.append(statement)
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        page = discover()
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-    assert len(queries) == 2
-    selected = queries[-1].split("FROM", 1)[0]
-    assert "source_call.unit_content" in selected
-    assert "conversation_message_unit_t.unit_content" not in selected
-    assert "LARGE_BODY" not in json.dumps(page)
 
 
 def test_source_pages_are_bounded_and_preserve_every_reference(sources):

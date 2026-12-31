@@ -14,7 +14,7 @@ from contracts.errors.exceptions import (
     UnauthorizedError,
 )
 from management.db.models import TenantInvitationCode, TenantInvitationRecord
-from management.services.permission.identity import invitations, registration
+from management.services.identity import invitations, registration
 
 
 @pytest.fixture
@@ -70,6 +70,28 @@ def test_metadata_edit_recomputes_status_without_changing_roles(invitation, mock
     session.expire.assert_called_once_with(row)
     assert row.status == expected
     assert row.roles == ["DEV", "OPS"]
+
+
+@pytest.mark.parametrize(
+    "initial,usage,expected",
+    [
+        ("EXPIRE", 1, "IN_USE"),
+        ("EXPIRE", 2, "RUN_OUT"),
+        ("DISABLE", 0, "DISABLE"),
+    ],
+)
+def test_clearing_expiry_recomputes_status(invitation, mocker, initial, usage, expected):
+    row, session, _ = invitation
+    row.status = initial
+    row.expiry_date = datetime(2000, 1, 1)
+    session.scalar.return_value = usage
+    session.expire.side_effect = lambda invitation_row: setattr(invitation_row, "expiry_date", None)
+    modify = mocker.patch.object(invitations, "modify_invitation", return_value=True)
+
+    assert invitations.update_invitation_code(42, {"expiry_date": None}, "actor") is True
+
+    modify.assert_called_once_with(42, {"expiry_date": None}, "actor", db_session=session)
+    assert row.status == expected
 
 
 @pytest.mark.parametrize("operation", ["update", "delete"])

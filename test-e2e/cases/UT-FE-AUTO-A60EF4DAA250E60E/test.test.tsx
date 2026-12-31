@@ -99,7 +99,7 @@ vi.mock('@/lib/auth', async (importOriginal) => ({
   canManageModels: () => true,
 }));
 vi.mock('@/components/providers/AuthorizationProvider', () => ({
-  useAuthorizationContext: () => ({ user: { role: 'admin' } }),
+  useAuthorizationContext: () => ({ user: { role: 'admin' }, hasPermission: (action: string) => ['model:use', 'model:edit'].includes(action) }),
 }));
 vi.mock('@/components/providers/deploymentProvider', () => ({
   useDeployment: () => ({ isSpeedMode: false }),
@@ -194,7 +194,7 @@ vi.mock('@/components/ui/dialog', () => ({
 
 vi.mock('@assistant-ui/react', () => ({
   AssistantRuntimeProvider: (p: any) => p.children,
-  useLocalRuntime: () => ({ thread: { composer: { setRunConfig: () => {} } } }),
+  useLocalRuntime: () => ({ threads: { getState: () => h.auiState.threads }, thread: { composer: { setRunConfig: () => {} } } }),
   useAui: () => ({ composer: () => ({ setText: () => {} }) }),
   useAuiState: (selector: any) => selector(h.auiState),
   ThreadPrimitive: {
@@ -245,8 +245,7 @@ vi.mock('@/app/[locale]/newchat/ui/directive-text', () => ({ DirectiveText: () =
 vi.mock('@/app/[locale]/newchat/ui/quote', () => ({ QuoteBlock: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/branch-picker', () => ({ BranchPicker: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/dot-matrix', () => ({ DotMatrix: () => null }));
-vi.mock('@/app/[locale]/newchat/ui/message-timing', () => ({ MessageTiming: () => null }));
-vi.mock('@/app/[locale]/newchat/ui/token-usage', () => ({ SingleTurnTokenUsage: () => null }));
+vi.mock('@/app/[locale]/newchat/ui/turn-metrics', () => ({ TurnMetrics: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/tool-fallback', () => ({ ToolFallback: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/tool-recommendations', () => ({ ToolRecommendations: () => null }));
 vi.mock('@/app/[locale]/newchat/ui/agent-draft-card', () => ({ AgentDraftCard: () => null }));
@@ -258,7 +257,8 @@ vi.mock('@/app/[locale]/newchat/ui/tool-group', () => ({
   ToolGroupRoot: (p: any) => p.children,
   ToolGroupTrigger: () => null,
 }));
-vi.mock('@/app/[locale]/newchat/adapter/remote-chat-model-adapter', () => ({
+vi.mock('@/app/[locale]/newchat/adapter/remote-chat-model-adapter', async () => ({
+  planRegistry: (await import('@/lib/planStore')).createPlanStore(),
   searchSourcesRegistry: new Map(),
   conversationSourcesRegistry: new Map(),
   skillFileUploadsRegistry: new Map(),

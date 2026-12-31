@@ -7,19 +7,19 @@ from uuid import uuid4
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import (
+from nexent.monitor.trajectory.reader import (
     PREVIEW_BYTES,
     TrajectoryReadBudgetExceeded,
     read_text,
 )
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.nodes import build_nodes
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 ACTOR = Actor("admin", "t", "OPS")
 BODY = '中文😀\n"\\' * 2048
@@ -37,7 +37,7 @@ def captured(tmp_path):
     )
 
 
-def capture(tmp_path, records, *, core_type="smolagents"):
+def capture(tmp_path, records, *, core_type="smolagents", root_end_ns=None):
     store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
     owner = CaptureIdentity("t", "u", "1", "7")
     run_id = str(uuid4())
@@ -68,6 +68,8 @@ def capture(tmp_path, records, *, core_type="smolagents"):
                 ],
             }
         )
+    if root_end_ns is not None:
+        spans[0]["endTimeUnixNano"] = str(root_end_ns)
     with store.start(owner, run_id, str(uuid4()), core_type=core_type) as writer:
         writer.append(
             [{"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]} for span in spans],
@@ -93,7 +95,7 @@ def capture(tmp_path, records, *, core_type="smolagents"):
 def test_pages_return_ancestors_once_and_reuse_parsed_archive(captured, mocker):
     service, run_id = captured
     build = mocker.patch(
-        "ops.services.trajectory.service.build_nodes",
+        "ops.services.trajectory.inspection.build_nodes",
         wraps=build_nodes,
     )
     first = service.snapshot(ACTOR, "1", run_id, limit=1)
@@ -154,8 +156,8 @@ def test_large_cold_snapshot_reads_previews_only_for_selected_nodes(tmp_path, mo
         ],
         core_type="jiuwen",
     )
-    build = mocker.patch("ops.services.trajectory.service.build_nodes", wraps=build_nodes)
-    read = mocker.patch("ops.services.trajectory.service.read_text", wraps=read_text)
+    build = mocker.patch("ops.services.trajectory.inspection.build_nodes", wraps=build_nodes)
+    read = mocker.patch("ops.services.trajectory.inspection.read_text", wraps=read_text)
 
     first = service.snapshot(ACTOR, "1", run_id, limit=1)
 
@@ -224,7 +226,7 @@ def test_cleanup_invalidates_issued_snapshot(captured):
 )
 def test_load_converts_parser_failures_without_caching(captured, mocker, failure):
     service, run_id = captured
-    mocker.patch("ops.services.trajectory.service.build_nodes", side_effect=failure)
+    mocker.patch("ops.services.trajectory.inspection.build_nodes", side_effect=failure)
     code = (
         "query_budget_exceeded"
         if isinstance(failure, TrajectoryReadBudgetExceeded)
@@ -284,3 +286,28 @@ def test_unsupported_body_encoding_is_explicit(captured):
         "complete": False,
         "content_id": None,
     }
+
+
+@pytest.mark.parametrize("root_end_ns", [None, 1_109_000_000])
+def test_preparation_uses_the_full_execution_before_pagination(tmp_path, root_end_ns):
+    service, run_id = capture(tmp_path, [
+        ("root", "AGENT", {"nexent.trajectory.root": "true"}),
+        ("model", "LLM", {"input.value": "question"}),
+    ], root_end_ns=root_end_ns)
+    page = service.snapshot(ACTOR, "1", run_id, limit=1)
+    root, = page["nodes"]
+    assert root["id"] == "root" and root["model_call_count"] == 1
+    page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+    step, = page["nodes"]
+    assert step["name"] == "agent.before_first_call" and step["duration_ms"] == 1
+    assert page["context_nodes"] == [root]
+    page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+    model, = page["nodes"]
+    assert model["parent_id"] == root["id"] and step["finished_at"] == model["started_at"]
+    if root_end_ns is not None:
+        page = service.snapshot(ACTOR, "1", run_id, limit=1, cursor=page["next_cursor"])
+        after, = page["nodes"]
+        assert after["name"] == "agent.after_last_call" and after["duration_ms"] == 7
+        assert after["started_at"] == model["finished_at"] and after["finished_at"] == root["finished_at"]
+        assert page["context_nodes"] == [root] and root["direct_child_count"] == 3
+    assert page["next_cursor"] is None

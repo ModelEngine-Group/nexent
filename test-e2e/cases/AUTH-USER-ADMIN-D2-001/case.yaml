@@ -1,0 +1,60 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: AUTH-USER-ADMIN-D2-001
+  feature_id: AUTH-USER-ADMIN
+  business_rule_ids:
+  - AUTH-USER-ADMIN-RULE-02
+  title: Administrator password reset
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: A local administrator reauthenticates before resetting one eligible user's
+    password. A successful reset rotates credentials, revokes prior sessions and requires
+    password change.
+  preconditions:
+  - Owned synthetic accounts in isolated PostgreSQL with user management schema applied.
+  test_data:
+    profile: Local isolated PostgreSQL with unique synthetic identities.
+  steps:
+  - order: 1
+    action: Verify the administrator password for a single eligible target.
+    expected: Verification succeeds only for the correct actor and eligible target.
+  - order: 2
+    action: Apply a new password and check old and new credentials.
+    expected: The old password and session are rejected and the new login requires
+      password change.
+  - order: 3
+    action: Try an incorrect password and disallowed targets.
+    expected: Invalid credentials, disallowed roles, and enterprise-only accounts
+      cannot reset passwords.
+  expected_results: &id001
+  - Verification succeeds only for the correct actor and eligible target.
+  - The old password and session are rejected and the new login requires password
+    change.
+  - Invalid credentials, disallowed roles, and enterprise-only accounts cannot reset
+    passwords.
+  forbidden_side_effects:
+  - Existing data outside the synthetic fixture must stay untouched.
+  acceptance:
+  - id: AC-01
+    description: Administrator password reset
+    steps:
+    - 1
+    - 2
+    - 3
+    expected_results:
+    - 1
+    - 2
+    - 3
+    forbidden_side_effects:
+    - 1
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - Verify the administrator password for a single eligible target.
+    - Apply a new password and check old and new credentials.
+    - Try an incorrect password and disallowed targets.
+    response_expectations: *id001

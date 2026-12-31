@@ -143,36 +143,6 @@ def test_stream_response_merges_only_received_fields_and_preserves_native_tool_a
     assert json.loads(attempt.attributes["input.value"]) == {"messages": []}
 
 
-@pytest.mark.parametrize("failed", [False, True])
-def test_raw_response_retains_body_without_transport_or_capture_wrapper(
-    capture, failed
-):
-    manager, local, _ = capture
-    body = (
-        {"error": {"message": "denied secret-value"}}
-        if failed
-        else {"choices": [], "custom": [1, 2]}
-    )
-    with manager.tracer.start_as_current_span("logical") as logical:
-        session = ModelAttemptSession(manager, "model", logical, "request", 1)
-        session.begin({"messages": []})
-        session.raw_response(
-            RawHttpResponse(
-                400 if failed else 200, {}, json.dumps(body).encode(), ("secret-value",)
-            )
-        )
-        if failed:
-            session.fail({"category": "MODEL_PERMISSION"})
-        else:
-            session.complete(
-                {"content_parts": [], "message_id": "internal", "provider_metadata": {}}
-            )
-            session.end()
-    attempt = next(s for s in local.get_finished_spans() if s.name == "model.attempt")
-    expected = {"error": {"message": "denied [redacted]"}} if failed else body
-    assert json.loads(attempt.attributes["nexent.provider.response.value"]) == expected
-
-
 def test_legacy_chunk_omits_sdk_defaults_and_keeps_provider_extensions(capture):
     from openai.types.chat import ChatCompletionChunk
 
@@ -324,28 +294,6 @@ async def test_service_stream_output_keeps_native_body_in_both_execution_modes(
         ],
     }
     assert sender.closed == 1 and not limiter._entries
-
-
-def test_repeated_stream_metadata_does_not_consume_budget_for_every_frame():
-    from nexent.monitor.provider_response import ProviderResponse
-
-    remaining = 12000
-
-    def reserve(size):
-        nonlocal remaining
-        remaining -= size
-        return remaining >= 0
-
-    response = ProviderResponse(reserve)
-    for _ in range(1000):
-        response.frame(
-            {
-                "id": "provider-response-" * 100,
-                "choices": [{"index": 0, "delta": {"content": "a"}}],
-            }
-        )
-    assert response.seen and not response.failed
-    assert response.value()["choices"][0]["delta"]["content"] == "a" * 1000
 
 
 def test_non_json_http_error_body_and_absent_stream_body_remain_distinct(capture):

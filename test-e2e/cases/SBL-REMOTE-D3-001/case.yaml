@@ -1,0 +1,48 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SANDBOX
+case:
+  case_id: SBL-REMOTE-D3-001
+  feature_id: SBL-001
+  business_rule_ids: [SBL-R01, SBL-R05]
+  title: Authorized MCP preserves identity and unverified isolation stops dispatch
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Compare actual MCP transport under default and isolation-required Runtime policy.
+  preconditions:
+    - An owned loopback MCP server exposes a bounded fixture tool over streamable HTTP.
+  test_data:
+    binding: The same authorized MCP tool and authenticated caller in both modes
+    claims: Server and call data do not constitute isolation proof
+  steps:
+    - order: 1
+      action: Register and call the native MCP tool under default policy.
+      expected: Registration makes no request. Invocation preserves the trusted caller identity and returns the wire result without a local sandbox.
+    - order: 2
+      action: Register and attempt the same call with isolation required by trusted Runtime policy.
+      expected: The tool reports that remote isolation could not be verified. No MCP connection, tool request, local sandbox or fallback occurs.
+  expected_results:
+    - Wire result and caller identity agree with the authorized binding under default policy.
+    - Isolation refusal is observable before transport and remains independent of local sandbox availability.
+  forbidden_side_effects:
+    - No caller override, dispatch before invocation, or sandbox fallback.
+  integration_boundary:
+    - Native Jiuwen MCP resource binding and real streamable HTTP transport
+    - Controlled loopback server with HTTP request and effect counters
+  observations:
+    - Server requests and accepted tool invocations, result content and local sandbox allocation calls.
+  cleanup:
+    - Close the owned MCP session and worker, and stop the loopback server.
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 120
+  acceptance:
+    - id: AC-01
+      description: Authorized native MCP preserves identity while isolation-required requests are denied before transport.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]

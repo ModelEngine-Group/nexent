@@ -17,6 +17,24 @@ def is_parent_preparation_action(code, collaborator_names):
     )
 
 
+def is_file_preparation_action(code, collaborator_names):
+    """Recognize file preparation for ordering only. Execution still requires isolation."""
+    if not is_parent_preparation_action(code, collaborator_names):
+        return False
+    for node in ast.walk(ast.parse(code)):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr in {"write_text", "write_bytes", "to_csv"}:
+            return True
+        if isinstance(node.func, ast.Name) and node.func.id == "open":
+            mode = node.args[1] if len(node.args) > 1 else next(
+                (kw.value for kw in node.keywords if kw.arg == "mode"), None
+            )
+            if isinstance(mode, ast.Constant) and mode.value in ("w", "wb", "wt", "x", "xb", "xt"):
+                return True
+    return False
+
+
 def is_delegation_action(code, names):
     """Accept direct collaborator calls and optional result assignment/printing only."""
     try:

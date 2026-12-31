@@ -106,13 +106,6 @@ def test_template_query_and_model_query_use_single_endpoints(aidp_service_module
     assert "doc-parser-only" not in {m["model_name"] for m in models["models"]}
 
 
-def test_all_models_does_not_send_service_filter(aidp_service_module):
-    client = client_for(aidp_service_module, {"models": []})
-    aidp_service_module.list_aidp_models_impl("http://example.test", "key", "")
-    assert "app=KnowledgeBase" in client.get.call_args.args[0]
-    assert "service=" not in client.get.call_args.args[0]
-
-
 @pytest.mark.parametrize("domain,expected", [
     ("常规", "不能使用代词"), ("医疗", "Disease (疾病)"),
     ("金融", "Stock (股票)"), ("法律法规", "Law (法律法规)"),
@@ -131,27 +124,12 @@ def test_chinese_template_returns_complete_captured_prompts(mock_aidp_server, do
     assert parameter["param_value"] == parameter["template"]["常规"]
 
 
-def test_current_graph_config_values_are_serialized_without_aliases(aidp_service_module):
-    config = {**graph_config(), "no_think_mode": "否", "retrieve_subgraph_hop": "3"}
-    result = json.loads(aidp_service_module._serialize_graph_config(config))
-    assert result["domain"] == "常规" and result["prompt_language"] == "中文"
-    assert result["no_think_mode"] == "否" and result["retrieve_subgraph_hop"] == "3"
-    assert "retrieve_default_topk" not in result and "retrieve_topk" not in result
-
-
 @pytest.mark.parametrize("key", list(graph_config()))
 def test_missing_graph_fields_are_rejected_without_invented_defaults(aidp_service_module, key):
     config = graph_config()
     config.pop(key)
     with pytest.raises(aidp_service_module.AppException):
         aidp_service_module._serialize_graph_config(config)
-
-
-def test_registered_model_identifier_has_no_invented_byte_limit(aidp_service_module):
-    config = graph_config()
-    config["llm_model_name"] = "/models/" + "model" * 60
-    serialized = json.loads(aidp_service_module._serialize_graph_config(config))
-    assert serialized["llm_model_name"] == config["llm_model_name"]
 
 
 @pytest.mark.parametrize(

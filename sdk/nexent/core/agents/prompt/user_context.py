@@ -63,3 +63,10 @@ CURRENT_TIME_MARKER = re.compile(
 def has_current_time_marker(message: str) -> bool:
     """Detect the runtime marker after the request and before its workspace."""
     return bool(CURRENT_TIME_MARKER.search(message))
+
+
+def strip_current_time_prefix(query: str | None) -> str | None:
+    """Remove only the current runtime marker appended after the request."""
+    if query:
+        return CURRENT_TIME_MARKER.sub("", query, count=1)
+    return query

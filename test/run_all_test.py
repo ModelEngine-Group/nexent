@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import argparse
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -9,6 +11,7 @@ import sysconfig
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 
 logger = logging.getLogger("run_all_test")
@@ -65,8 +68,8 @@ def _file_timeout_seconds() -> int:
         return 600
 
 
-def _target_paths(project_root: Path) -> list[Path]:
-    raw_targets = os.environ.get("NEXENT_PYTEST_TARGETS")
+def _target_paths(project_root: Path, *, allow_override: bool) -> list[Path]:
+    raw_targets = os.environ.get("NEXENT_PYTEST_TARGETS") if allow_override else None
     if raw_targets:
         return [(project_root / target).resolve() for target in raw_targets.split()]
     return [
@@ -76,9 +79,9 @@ def _target_paths(project_root: Path) -> list[Path]:
     ]
 
 
-def _collect_test_files(project_root: Path) -> list[Path]:
+def _collect_test_files(project_root: Path, *, allow_override: bool = True) -> list[Path]:
     test_files: list[Path] = []
-    for target in _target_paths(project_root):
+    for target in _target_paths(project_root, allow_override=allow_override):
         if target.is_file():
             test_files.append(target)
             continue
@@ -87,6 +90,168 @@ def _collect_test_files(project_root: Path) -> list[Path]:
         else:
             logger.warning("Test target not found: %s", target)
     return sorted({path.resolve() for path in test_files})
+
+
+def _module_registry(project_root: Path) -> dict:
+    return json.loads((project_root / "test" / "ut_modules.json").read_text(encoding="utf-8"))
+
+
+def _module_test_files(project_root: Path) -> dict[str, list[Path]]:
+    """Partition the complete traditional UT inventory using the CI module registry."""
+    registry = _module_registry(project_root)["modules"]
+    remaining = set(_collect_test_files(project_root, allow_override=False))
+    inventory = remaining.copy()
+    modules = {}
+    for module, targets in registry.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", module):
+            raise ValueError(f"Invalid UT module name: {module}")
+        files = set()
+        for target in targets:
+            path = (project_root / target).resolve()
+            candidates = {path} if path.is_file() else {entry.resolve() for entry in path.rglob("test_*.py")}
+            if not candidates or not candidates <= inventory:
+                raise ValueError(f"UT module {module} has an empty or invalid target: {target}")
+            duplicates = candidates - remaining
+            if duplicates:
+                repeated = ", ".join(str(path.relative_to(project_root)) for path in sorted(duplicates))
+                raise ValueError(f"UT files assigned more than once: {repeated}")
+            remaining.difference_update(candidates)
+            files.update(candidates)
+        if not files:
+            raise ValueError(f"UT module {module} has no test files")
+        modules[module] = sorted(files)
+    if remaining or not modules:
+        unassigned = ", ".join(str(path.relative_to(project_root)) for path in sorted(remaining))
+        raise ValueError(f"UT module registry has unassigned test files or no jobs: {unassigned}")
+    return modules
+
+
+def _impacted_modules(changed_paths: list[str], registry: dict) -> set[str]:
+    all_modules = set(registry["modules"])
+    for source, modules in registry["source_paths"].items():
+        if not modules or not set(modules) <= all_modules:
+            raise ValueError(f"UT impact rule for {source} has an invalid module list")
+
+    selected = set()
+    for name in changed_paths:
+        path = Path(name)
+        if path.parent.as_posix() == ".github/workflows" and path.name != "auto-unit-test.yml" and not (
+            path.name.startswith("docker-build-push-")
+        ):
+            continue
+        # Browser component test scripts are separate from Python UT. Other frontend files can be Python UT inputs.
+        if path.is_relative_to("frontend/tests/component") and path.suffix in {".mjs", ".ts", ".tsx"}:
+            continue
+
+        affected = set()
+        if path.name != "conftest.py":
+            for source, modules in registry["source_paths"].items():
+                if path.is_relative_to(source):
+                    affected.update(modules)
+            if path.match("test_*.py"):
+                for module, targets in registry["modules"].items():
+                    if any(path.is_relative_to(target) for target in targets):
+                        affected.add(module)
+        if not affected:
+            logger.info("Running full UT because no isolated rule covers %s", name)
+            return all_modules
+        selected.update(affected)
+    return selected
+
+
+def _pr_changes(project_root: Path) -> list[str]:
+    changed = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"], cwd=project_root,
+    )
+    return [os.fsdecode(path) for path in changed.split(b"\0") if path]
+
+
+def _ci_plan(
+    project_root: Path, *, pr_diff: bool, single_job: bool, baseline: Path | None = None,
+) -> dict:
+    if single_job:
+        return {"mode": "full", "modules": ["all"], "artifact_name": "ut-module-all"}
+
+    modules = _module_test_files(project_root)
+    selected = set(modules)
+    if pr_diff:
+        try:
+            paths = _pr_changes(project_root)
+        except subprocess.CalledProcessError:
+            logger.warning("Running full UT because the pull request diff is unavailable")
+        else:
+            selected = _impacted_modules(paths, _module_registry(project_root))
+            if selected and selected != set(modules):
+                try:
+                    snapshot = json.loads(baseline.read_text(encoding="utf-8")) if baseline else None
+                except (OSError, ValueError):
+                    snapshot = None
+                if not isinstance(snapshot, dict) or set(snapshot) != set(modules) or any(
+                    not isinstance(sources, list) or not all(isinstance(source, str) for source in sources)
+                    for sources in snapshot.values()
+                ):
+                    logger.info("Running full UT because the tested base has no complete per-module snapshot")
+                    selected = set(modules)
+                else:
+                    changed = set(paths)
+                    for module, sources in snapshot.items():
+                        if changed.intersection(sources):
+                            selected.add(module)
+
+    ordered = sorted((module for module in modules if module in selected), key=lambda module: -len(modules[module]))
+    mode = "skip" if not ordered else "full" if selected == set(modules) else "selected"
+    logger.info("UT plan (%s): %s", mode, ", ".join(ordered) or "no modules")
+    return {
+        "mode": mode,
+        "modules": ordered,
+        "artifact_name": f"ut-module-{ordered[0]}" if len(ordered) == 1 else "",
+    }
+
+
+def _module_receipts(artifacts: Path, modules: dict[str, list[Path]]) -> dict[str, dict]:
+    expected = {f"ut-module-{module}" for module in modules}
+    actual = {path.name for path in artifacts.glob("ut-module-*") if path.is_dir()}
+    if actual != expected:
+        raise ValueError(
+            f"UT module artifacts differ: missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+        )
+    return {
+        module: json.loads((artifacts / f"ut-module-{module}" / "receipt.json").read_text(encoding="utf-8"))
+        for module in modules
+    }
+
+
+def _common_coverage_version(receipts: dict[str, dict]) -> str:
+    versions = {receipt["coverage_version"] for receipt in receipts.values()}
+    if len(versions) != 1:
+        raise ValueError(f"UT modules used different coverage versions: {sorted(versions)}")
+    version = versions.pop()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError(f"Invalid coverage version: {version}")
+    return version
+
+
+def _test_batches(project_root: Path, test_files: list[Path]) -> list[tuple[Path, ...]]:
+    if os.environ.get("NEXENT_PYTEST_BATCHES") != "1" or os.environ.get("PYTEST_ADDOPTS"):
+        return [(path,) for path in test_files]
+
+    manifest = project_root / "test" / "ut_batches.json"
+    approved = json.loads(manifest.read_text(encoding="utf-8"))
+    remaining = set(test_files)
+    batches = []
+    for directory, groups in approved.items():
+        for names in groups:
+            compatible = []
+            for name in names:
+                path = project_root / directory / name
+                if path in remaining:
+                    compatible.append(path)
+                    remaining.remove(path)
+            if compatible:
+                batches.append(tuple(compatible))
+
+    batches.extend((path,) for path in remaining)
+    return sorted(batches, key=lambda batch: batch[0])
 
 
 def _coverage_command(*args: str) -> list[str]:
@@ -103,7 +268,9 @@ def _coverage_env(project_root: Path) -> dict[str, str]:
     return env
 
 
-def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None, set[str]]:
+def _prepare_coverage(
+    project_root: Path, config_dir: Path, *, include_unexecuted: bool = True,
+) -> tuple[Path | None, set[str]]:
     # Keep user-supplied coverage and pytest configuration on the original path.
     config_names = ("test/.coveragerc", ".coveragerc", ".coveragerc.toml", "setup.cfg", "tox.ini", "pyproject.toml")
     config_variables = ("COVERAGE_RCFILE", "COVERAGE_PROCESS_START", "COVERAGE_FORCE_CONFIG", "PYTEST_ADDOPTS")
@@ -125,15 +292,16 @@ def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None
     if any(any(char in str(path) for char in "*?[]$,\n\r") for path in (*sources, *omit_dirs)):
         return None, set()
 
-    # Source-based collection discovers zero-hit files. Use it once without
-    # executing source code, then let pytest record only the paths it executes.
-    census = coverage.Coverage(data_file=None, config_file=False, source=list(map(str, sources)), branch=True)
-    census.set_option("run:disable_warnings", ["no-data-collected"])
-    with census.collect():
-        pass
-    unexecuted_files = census.get_data().measured_files()
-    if not unexecuted_files:
-        return None, set()
+    unexecuted_files = set()
+    if include_unexecuted:
+        # Only the final report needs the source census to include zero-hit files.
+        census = coverage.Coverage(data_file=None, config_file=False, source=list(map(str, sources)), branch=True)
+        census.set_option("run:disable_warnings", ["no-data-collected"])
+        with census.collect():
+            pass
+        unexecuted_files = census.get_data().measured_files()
+        if not unexecuted_files:
+            return None, set()
 
     config_path = config_dir / "coverage.ini"
     includes = "".join(f"    {path.as_posix()}/*\n" for path in sources)
@@ -142,10 +310,10 @@ def _prepare_coverage(project_root: Path, config_dir: Path) -> tuple[Path | None
     return config_path, unexecuted_files
 
 
-def _run_test_file(
+def _run_test_batch(
     *,
     index: int,
-    test_file: Path,
+    test_files: tuple[Path, ...],
     project_root: Path,
     backend_source: Path,
     sdk_source: Path,
@@ -153,14 +321,14 @@ def _run_test_file(
     timeout_seconds: int,
     coverage_config: Path | None = None,
 ) -> dict:
-    rel_path = test_file.relative_to(project_root).as_posix()
+    rel_paths = [path.relative_to(project_root).as_posix() for path in test_files]
     coverage_file = coverage_dir / f".coverage.{index}"
     cov_config = project_root / "test" / ".coveragerc"
     cmd = [
         sys.executable,
         "-m",
         "pytest",
-        rel_path,
+        *rel_paths,
         "-q",
         "--disable-plugin-autoload",
         "--cov-report=",
@@ -169,6 +337,8 @@ def _run_test_file(
     ]
     for plugin in _PYTEST_PLUGINS:
         cmd.extend(("-p", plugin))
+    if len(test_files) > 1:
+        cmd.extend(("-p", "test.ut_batch_plugin", "--continue-on-collection-errors"))
     if coverage_config is None:
         cmd.extend((f"--cov={backend_source}", f"--cov={sdk_source}"))
         if cov_config.exists():
@@ -183,6 +353,7 @@ def _run_test_file(
     if cov_config.exists():
         env["COVERAGE_PROCESS_START"] = str(cov_config)
 
+    started = perf_counter()
     try:
         result = subprocess.run(
             cmd,
@@ -201,13 +372,17 @@ def _run_test_file(
         if isinstance(stderr, bytes):
             stderr = stderr.decode(errors="replace")
         return {
-            "file": rel_path,
+            "file": ", ".join(rel_paths),
+            "files": rel_paths,
+            "seconds": perf_counter() - started,
             "returncode": 124,
             "stdout": stdout,
             "stderr": stderr + f"\nTimed out after {timeout_seconds} seconds\n",
         }
     return {
-        "file": rel_path,
+        "file": ", ".join(rel_paths),
+        "files": rel_paths,
+        "seconds": perf_counter() - started,
         "returncode": result.returncode,
         "stdout": result.stdout,
         "stderr": result.stderr,
@@ -247,7 +422,9 @@ def _print_file_result(result: dict) -> None:
     counts = _parse_test_counts(result)
     if result["returncode"] == 0 and counts["skipped"] and not counts["passed"]:
         status = "SKIP"
-    logger.info("%-60s %s | %s", result["file"], status, summary)
+    logger.info(
+        "%-60s %s | %s | process %.2fs", result["file"], status, summary, result["seconds"],
+    )
 
 
 def _print_test_summary(results: list[dict]) -> None:
@@ -325,7 +502,7 @@ def generate_error_report(results: list[dict]) -> None:
             logger.info(line)
 
     logger.info("\n%s", "=" * 60)
-    logger.info("Total failed test files: %s", len(failed_results))
+    logger.info("Total failed pytest processes: %s", len(failed_results))
     logger.info("=" * 60)
 
 
@@ -385,16 +562,120 @@ def _report_coverage(current_dir: Path, unexecuted_files: set[str] | None = None
     return True
 
 
-def run_tests() -> bool:
+def _write_module_results(output: Path, current_dir: Path, project_root: Path, results: list[dict]) -> None:
+    import coverage
+
+    output.mkdir(parents=True, exist_ok=True)
+    source = coverage.CoverageData(basename=str(current_dir / ".coverage"))
+    source.read()
+    portable = coverage.CoverageData(basename=str(output / "coverage.data"))
+    portable.erase()
+    portable.update(source, map_path=lambda name: (project_root / name).relative_to(project_root).as_posix())
+    portable.write()
+    counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
+    files = []
+    for result in results:
+        files.extend(result["files"])
+        for key, value in _parse_test_counts(result).items():
+            counts[key] += value
+    receipt = {
+        "files": sorted(files), "processes": len(results), "counts": counts,
+        "coverage_version": coverage.__version__,
+        "sources": sorted(portable.measured_files()),
+    }
+    (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+
+
+def _validate_module_results(
+    artifacts: Path, project_root: Path, modules: dict[str, list[Path]],
+) -> tuple[list[Path], str]:
+    receipts = _module_receipts(artifacts, modules)
+    counts = {key: 0 for key in ("total", "passed", "failed", "skipped")}
+    processes = 0
+    data_files = []
+    for module, receipt in receipts.items():
+        expected = [path.relative_to(project_root).as_posix() for path in modules[module]]
+        if receipt["files"] != expected or receipt["counts"]["failed"]:
+            raise ValueError(f"UT module {module} did not report its complete, unique and passing file inventory")
+        processes += receipt["processes"]
+        for key in counts:
+            counts[key] += receipt["counts"][key]
+        data = artifacts / f"ut-module-{module}" / "coverage.data"
+        if not data.is_file():
+            raise ValueError(f"Missing coverage data for UT module {module}")
+        data_files.append(data)
+
+    logger.info("Verified %s test files across %s pytest processes", sum(map(len, modules.values())), processes)
+    logger.info(
+        "Total Tests: %(total)s | Passed: %(passed)s | Failed: %(failed)s | Skipped: %(skipped)s", counts,
+    )
+    return data_files, _common_coverage_version(receipts)
+
+
+def _merge_modules(
+    artifacts: Path, current_dir: Path, project_root: Path, *,
+    selected: list[str] | None = None, baseline: Path | None = None, snapshot_output: Path | None = None,
+    pr_diff: bool = False,
+) -> bool:
+    import coverage
+
+    os.chdir(project_root)
+    modules = _module_test_files(project_root)
+    current = modules if selected is None else {name: modules[name] for name in selected}
+    data_files, version = _validate_module_results(artifacts, project_root, current)
+    if version != coverage.__version__:
+        logger.error("Aggregate coverage version does not match module jobs")
+        return False
+
+    merged = coverage.CoverageData(basename=str(current_dir / ".coverage"))
+    merged.erase()
+    changed = set(_pr_changes(project_root)) if pr_diff or baseline is not None else set()
+    if baseline is not None:
+        _module_receipts(baseline, modules)
+        data_files += [baseline / f"ut-module-{name}" / "coverage.data" for name in modules if name not in current]
+
+    for data in data_files:
+        if not data.is_file():
+            raise ValueError(f"Missing baseline coverage data: {data.parent.name}")
+        source = coverage.CoverageData(basename=str(data))
+        source.read()
+        if baseline is not None and data.is_relative_to(baseline) and changed.intersection(source.measured_files()):
+            raise ValueError(f"Baseline coverage for {data.parent.name} includes changed source files")
+        merged.update(source, map_path=lambda name: str(project_root / name))
+    merged.write()
+
+    if snapshot_output is not None:
+        receipts = _module_receipts(artifacts, modules)
+        sources = {module: receipt["sources"] for module, receipt in receipts.items()}
+        snapshot_output.write_text(json.dumps(sources) + "\n", encoding="utf-8")
+
+    with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir:
+        _, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
+        for name in changed:
+            path = project_root / name
+            if path.suffix == ".py" and path.is_file() and Path(name).parts[0] in {"backend", "sdk"}:
+                unexecuted_files.add(str(path))
+        return _report_coverage(current_dir, unexecuted_files)
+
+
+def run_tests(module: str | None = None, module_output: Path | None = None) -> bool:
     current_dir = Path(__file__).resolve().parent
     project_root = current_dir.parent
     backend_source = project_root / "backend"
     sdk_source = project_root / "sdk"
 
+    started = perf_counter()
     os.chdir(project_root)
     check_required_packages()
 
-    test_files = _collect_test_files(project_root)
+    if module is None:
+        test_files = _collect_test_files(project_root)
+    else:
+        modules = _module_test_files(project_root)
+        if module not in modules:
+            raise ValueError(f"Unknown UT module: {module}")
+        test_files = modules[module]
+        logger.info("Running UT module %s", module)
     if not test_files:
         logger.error("No test files found")
         return False
@@ -406,21 +687,24 @@ def run_tests() -> bool:
     if coverage_xml.exists():
         coverage_xml.unlink()
 
-    workers = _worker_count(len(test_files))
+    batches = _test_batches(project_root, test_files)
+    workers = _worker_count(len(batches))
     timeout_seconds = _file_timeout_seconds()
     logger.info("Found %s test files", len(test_files))
-    logger.info("Running with %s file worker(s)", workers)
+    logger.info("Running %s pytest processes with %s worker(s)", len(batches), workers)
     if timeout_seconds:
-        logger.info("Per-file timeout: %s seconds", timeout_seconds)
+        logger.info("Timeout per pytest process: %s seconds", timeout_seconds)
 
     results: list[dict] = []
     with TemporaryDirectory(prefix="nexent-ut-coverage-") as config_dir, ThreadPoolExecutor(max_workers=workers) as executor:
-        coverage_config, unexecuted_files = _prepare_coverage(project_root, Path(config_dir))
+        coverage_config, unexecuted_files = _prepare_coverage(
+            project_root, Path(config_dir), include_unexecuted=module is None,
+        )
         futures = [
             executor.submit(
-                _run_test_file,
+                _run_test_batch,
                 index=index,
-                test_file=test_file,
+                test_files=batch,
                 project_root=project_root,
                 backend_source=backend_source,
                 sdk_source=sdk_source,
@@ -428,26 +712,84 @@ def run_tests() -> bool:
                 timeout_seconds=timeout_seconds,
                 coverage_config=coverage_config,
             )
-            for index, test_file in enumerate(test_files)
+            for index, batch in enumerate(batches)
         ]
         for future in as_completed(futures):
             result = future.result()
             results.append(result)
             _print_file_result(result)
 
+    logger.info("Sum of pytest process durations: %.2fs", sum(result["seconds"] for result in results))
     _print_test_summary(results)
     failed = [result for result in results if result["returncode"] != 0]
     if failed:
-        logger.error("\nFailed test files: %s", len(failed))
+        logger.error("\nFailed pytest processes: %s", len(failed))
         for result in failed[:10]:
             logger.error("\n%s\n%s\n%s", result["file"], result["stdout"][-4000:], result["stderr"][-2000:])
         generate_error_report(results)
 
     coverage_ok = _combine_coverage(current_dir, project_root)
-    if coverage_ok:
+    if coverage_ok and not failed and module_output is not None:
+        _write_module_results(module_output, current_dir, project_root, results)
+    elif coverage_ok and module_output is None:
         coverage_ok = _report_coverage(current_dir, unexecuted_files)
+    logger.info("UT and coverage elapsed: %.2fs", perf_counter() - started)
     return not failed and coverage_ok
 
 
 if __name__ == "__main__":
-    sys.exit(0 if run_tests() else 1)
+    parser = argparse.ArgumentParser(description="Run the Nexent Python unit test suite.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--module")
+    mode.add_argument("--list-modules", action="store_true")
+    mode.add_argument("--plan-ci", action="store_true")
+    parser.add_argument("--pr-diff", action="store_true")
+    parser.add_argument("--single-job", action="store_true")
+    parser.add_argument("--selected-modules", type=json.loads)
+    parser.add_argument("--baseline-index", type=Path)
+    parser.add_argument("--baseline-artifacts", type=Path)
+    parser.add_argument("--write-baseline-index", type=Path)
+    mode.add_argument("--merge-modules", type=Path)
+    mode.add_argument("--coverage-version", type=Path, metavar="ARTIFACTS")
+    parser.add_argument("--module-output", type=Path)
+    args = parser.parse_args()
+    if (args.module is None) != (args.module_output is None):
+        parser.error("--module and --module-output must be provided together")
+    if args.single_job and not args.plan_ci:
+        parser.error("--single-job requires --plan-ci")
+    if args.pr_diff and not (args.plan_ci or args.merge_modules):
+        parser.error("--pr-diff requires --plan-ci or --merge-modules")
+    if (args.baseline_artifacts is None) != (args.selected_modules is None):
+        parser.error("--baseline-artifacts and --selected-modules must be provided together")
+    if args.selected_modules is not None and not (args.merge_modules or args.coverage_version):
+        parser.error("--selected-modules requires a coverage merge or version check")
+    test_dir = Path(__file__).resolve().parent
+    project_root = test_dir.parent
+    try:
+        if args.plan_ci:
+            plan = _ci_plan(project_root, pr_diff=args.pr_diff, single_job=args.single_job, baseline=args.baseline_index)
+            print(f"mode={plan['mode']}")
+            print(f"modules={json.dumps(plan['modules'])}")
+            print(f"artifact_name={plan['artifact_name']}")
+            sys.exit(0)
+        if args.list_modules:
+            modules = _module_test_files(project_root)
+            print(json.dumps(sorted(modules, key=lambda module: -len(modules[module]))))
+            sys.exit(0)
+        if args.coverage_version is not None:
+            modules = _module_test_files(project_root)
+            selected = {name: modules[name] for name in args.selected_modules} if args.selected_modules else modules
+            receipts = _module_receipts(args.coverage_version, selected)
+            print(_common_coverage_version(receipts))
+            sys.exit(0)
+        if args.merge_modules is not None:
+            success = _merge_modules(
+                args.merge_modules.resolve(), test_dir, project_root, selected=args.selected_modules,
+                baseline=args.baseline_artifacts, snapshot_output=args.write_baseline_index, pr_diff=args.pr_diff,
+            )
+        else:
+            success = run_tests(args.module, args.module_output.resolve() if args.module_output else None)
+    except (OSError, ValueError, KeyError) as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
+    sys.exit(0 if success else 1)

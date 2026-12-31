@@ -16,9 +16,9 @@ from pydantic import Field
 from pydantic.fields import FieldInfo
 from smolagents.tools import Tool
 
+from ...utils.http_client_manager import http_client_manager
 from ..ext_components.aidp.constants import INDEPENDENT_AIDP_SEARCH_TOOL_NAME
-
-from ..ext_components.aidp.retrieval_client import AidpRetrievalError, post_retrieval
+from ..ext_components.aidp.retrieval_client import AidpRetrievalError, FusionSearchResponse, post_fusion_search
 from ..ext_components.aidp.retrieval_config import (
     ALL_CHANNELS,
     CONFIG_KEYS,
@@ -26,15 +26,19 @@ from ..ext_components.aidp.retrieval_config import (
     build_payload,
     validate_config,
 )
+from ..ext_components.aidp.trace_graph import compact_trace_graph, emit_trace_graph
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.tools_common_message import (
     SearchResultTextMessage,
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    accept_legacy_knowledge_arguments,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
-from ...utils.http_client_manager import http_client_manager
 
 
 logger = logging.getLogger("ind_aidp_search_tool")
@@ -83,32 +87,8 @@ class IndependentAidpSearchTool(Tool):
 
     name = INDEPENDENT_AIDP_SEARCH_TOOL_NAME
     is_user_selectable = True
-    description = (
-        "Searches independently configured AIDP knowledge bases using configured vector, full-text, graph or combined retrieval. "
-        "The configured knowledge bases are the default scope; callers may provide a "
-        "different kds_list for one invocation. Image results include safe image markers; copy a relevant marker "
-        "unchanged into the final answer and never invent or expose an AIDP image URL."
-    )
-    description_zh = (
-        "按已配置的向量、全文、图谱或组合方式检索独立 AIDP 知识库。工具配置提供默认知识库范围，"
-        "每次调用也可以传入不同的 kds_list。相关图片需原样引用结果中的安全图片标记。"
-    )
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query string.",
-            "description_zh": "搜索查询词",
-        },
-        "kds_list": {
-            "type": "array",
-            "description": (
-                "Optional knowledge base IDs for this call. When omitted, the "
-                "knowledge bases configured on the tool are used."
-            ),
-            "description_zh": "本次调用使用的知识库 ID；不传时使用工具配置中的知识库",
-            "nullable": True,
-        },
-    }
+    description = ""
+    inputs = knowledge_search_inputs()
     init_param_descriptions = {
         "server_url": {
             "description": "Independent AIDP API base URL",
@@ -129,6 +109,10 @@ class IndependentAidpSearchTool(Tool):
         "search_method": {"description": "FusionSearch method", "description_zh": "检索方式：向量、全文、图谱或使用竖线分隔的组合"},
         "reranking_enable": {"description": "Enable reranking", "description_zh": "是否启用重排"},
         "reranking_mode": {"description": "Reranking mode", "description_zh": "重排策略：性能优先、精度优先或术语覆盖"},
+        "rerank_method": {
+            "description": "Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance",
+            "description_zh": "本体增强检索方式：文件名、实体、规则，可用竖线分隔组合",
+        },
         "rewrite_enable": {"description": "Enable query rewrite", "description_zh": "是否启用查询改写"},
         "related_search_enable": {"description": "Enable related search", "description_zh": "是否启用关联检索"},
         "score_threshold": {"description": "Similarity threshold (0-1)", "description_zh": "相似度阈值（0-1）"},
@@ -142,6 +126,7 @@ class IndependentAidpSearchTool(Tool):
         "full_text_score_threshold": {"description_zh": "全文检索分数阈值，范围 0–1"},
         "graph_score_threshold": {"description_zh": "图谱检索分数阈值，范围 0–1"},
         "graph_reranking_enable": {"description_zh": "图谱是否参与统一重排；固定布尔值"},
+        "with_logic_chain": {"description_zh": "返回检索溯源子图"},
         "query_expansion_enable": {"description_zh": "是否启用查询扩展"},
     }
     output_type = "string"
@@ -157,6 +142,7 @@ class IndependentAidpSearchTool(Tool):
         search_method: str = Field(default=ALL_CHANNELS, description="Retrieval channels: vector_search, full_text_search, graph_search or a pipe-separated combination"),
         reranking_enable: bool = Field(default=True, description="Enable reranking"),
         reranking_mode: str = Field(default="performance", description="Reranking strategy: performance, high_accuracy or jargon_coverage"),
+        rerank_method: str = Field(default="", description="Fusion rerank methods: doc_name, ontology_entity_enhance, ontology_rule_enhance, pipe-separated"),
         rewrite_enable: bool = Field(default=False, description="Enable query rewrite"),
         related_search_enable: bool = Field(default=False, description="Enable related search"),
         score_threshold: float = Field(default=0.0, description="Score threshold", ge=0.0, le=1.0),
@@ -170,6 +156,7 @@ class IndependentAidpSearchTool(Tool):
         full_text_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Full-text threshold"),
         graph_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Graph threshold"),
         graph_reranking_enable: bool = Field(default=True, description="Include graph results in unified reranking"),
+        with_logic_chain: bool = Field(default=False, description="Return the retrieval trace graph"),
         query_expansion_enable: bool = Field(default=False, description="Enable query expansion"),
         observer: MessageObserver = Field(default=None, exclude=True),
         image_url_builder: Optional[Callable[[str], str]] = Field(default=None, exclude=True),
@@ -190,6 +177,7 @@ class IndependentAidpSearchTool(Tool):
             "search_method": search_method,
             "reranking_mode": reranking_mode,
             "reranking_enable": reranking_enable,
+            "rerank_method": rerank_method,
             "rewrite_enable": rewrite_enable,
             "related_search_enable": related_search_enable,
             "score_threshold": score_threshold,
@@ -203,6 +191,7 @@ class IndependentAidpSearchTool(Tool):
             "full_text_score_threshold": full_text_score_threshold,
             "graph_score_threshold": graph_score_threshold,
             "graph_reranking_enable": graph_reranking_enable,
+            "with_logic_chain": with_logic_chain,
             "query_expansion_enable": query_expansion_enable,
         }
         config = {key: _field_default(value, DEFAULTS[key]) for key, value in config.items()}
@@ -236,8 +225,8 @@ class IndependentAidpSearchTool(Tool):
 
     def _execute_request(
         self, query: str, kds_list: Optional[List[str]] = None
-    ) -> List[Dict[str, Any]]:
-        return post_retrieval(
+    ) -> FusionSearchResponse:
+        return post_fusion_search(
             self._http_client, self._retrieve_url(), self.api_key, self._payload(query, kds_list),
         )
 
@@ -250,7 +239,7 @@ class IndependentAidpSearchTool(Tool):
         ui_results: List[Dict[str, Any]] = []
         model_results: List[Dict[str, Any]] = []
         image_urls: List[str] = []
-        for idx, chunk in enumerate(records[: self.top_k]):
+        for idx, chunk in enumerate(records):
             chunk_type = str(chunk.get("chunk_type") or "text")
             title = str(chunk.get("title") or "")
             file_url = str(chunk.get("file_url") or "")
@@ -262,7 +251,7 @@ class IndependentAidpSearchTool(Tool):
                 filename=title,
                 score=str(chunk.get("score")) if chunk.get("score") is not None else None,
                 score_details={
-                    "chunk_id": chunk.get("id") if chunk.get("id") is not None else chunk.get("text_id"),
+                    "chunk_id": chunk.get("id"),
                     "retrieval_source": chunk.get("retrieval_source"),
                     "chunk_type": chunk_type,
                     "pages": chunk.get("pages", []),
@@ -323,10 +312,14 @@ class IndependentAidpSearchTool(Tool):
             permission_tracking_enabled=False,
         )
 
-    def forward(self, query: str, kds_list: Optional[List[str]] = None) -> str:
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("query is required and must be a non-empty string")
-        scope = self._resolve_search_scope(kds_list)
+    @accept_legacy_knowledge_arguments(scope_alias="kds_list", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
+            if len(index_names) > _MAX_KDS:
+                raise ValueError(f"index_names supports up to {_MAX_KDS} knowledge bases")
+        scope = self._resolve_search_scope(index_names)
         search_kds_list = scope.used_scope
         normalized_query = query.strip()
         if not search_kds_list:
@@ -339,20 +332,14 @@ class IndependentAidpSearchTool(Tool):
                 scope.scope_was_specified,
             )
         self._emit_running_prompt(normalized_query)
-        records = self._execute_request(normalized_query, search_kds_list)
-
-        if not records:
-            return build_knowledge_search_response(
-                [],
-                search_kds_list,
-                scope.permission_denied_scope,
-                scope.unavailable_scope,
-                scope.fallback_to_all,
-                scope.scope_was_specified,
-            )
-        ui_results, model_results, image_urls = self._process_records(records)
-        self.record_ops += len(model_results)
-        self._emit_results(ui_results, image_urls)
+        response = self._execute_request(normalized_query, search_kds_list)
+        trace_graph = compact_trace_graph(response.trace_graph)
+        model_results = []
+        if response.records:
+            ui_results, model_results, image_urls = self._process_records(response.records)
+            self.record_ops += len(model_results)
+            self._emit_results(ui_results, image_urls)
+        emit_trace_graph(self.observer, trace_graph, model_results, query.strip())
         return build_knowledge_search_response(
             model_results,
             search_kds_list,
@@ -360,4 +347,5 @@ class IndependentAidpSearchTool(Tool):
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
+            trace_graph=trace_graph,
         )

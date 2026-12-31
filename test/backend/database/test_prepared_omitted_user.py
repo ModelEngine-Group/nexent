@@ -4,11 +4,11 @@
 import pytest
 from sqlalchemy import delete, select
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from infrastructure.rdb.agent_execution import AgentExecution
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from management.db.conversation import prepared_turn as store
-from test.backend.database.test_prepared_saved_user import database
+from test.backend.database.test_prepared_saved_user import database as database
 
 
 def empty_conversation(database, mocker):
@@ -43,6 +43,7 @@ def test_only_assistant_is_confirmed_at_the_original_history_index(database, moc
     first = store.confirm_turn(restored)
     again = store.confirm_turn(turn)
     assert first.assistant_message_id == again.assistant_message_id == 61
+    assert first.source_user_message_id is again.source_user_message_id is None
     assert first.message_index == prior_users * 2 + 1
     with database.sessions() as session:
         rows = session.scalars(select(ConversationMessage)).all()
@@ -65,8 +66,8 @@ def test_memory_source_survives_projection_close_without_a_user_message(database
     from sqlalchemy import JSON, MetaData
     from sqlalchemy.dialects.postgresql import JSONB
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
-    from management.db.conversation import memory_completion as queue
-    from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+    from infrastructure.rdb import conversation_memory_completion as queue
+    from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 
     if background:
         turn = store.stage_turn("scope", AgentRunReference(conversation_id=42, run_id="a" * 32), "actor", "tenant", 8,

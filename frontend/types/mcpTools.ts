@@ -9,6 +9,7 @@ import {
   type McpServiceStatus,
   type McpTransportType,
 } from "@/const/mcpTools";
+import type { GrantDraft, GrantPayload } from "@/types/resourceGrant";
 
 export type FilterAll = typeof FILTER_ALL;
 
@@ -124,6 +125,7 @@ export interface RegistryQuickAddOption {
 }
 
 export interface CommunityMcpCard {
+  publishedAt?: string | null;
   communityId?: number;
   marketId?: number;
   reviewId?: number;
@@ -155,6 +157,7 @@ export interface CommunityMcpCard {
   pendingVersion?: string;
   groupIds?: string;
   ingroupPermission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  canTakeDown?: boolean;
   sharedFields?: Record<string, boolean>;
   authorizationToken?: string;
   customHeaders?: Record<string, string>;
@@ -162,10 +165,15 @@ export interface CommunityMcpCard {
 }
 
 export interface McpServiceItem {
+  latest_review?: {
+    review_id: string;
+    status: "pending_review" | "approved" | "rejected";
+  } | null;
   mcpId: number;
   containerId?: string;
   containerPort?: number;
   name: string;
+  authorDisplayName?: string;
   description: string;
   source: McpSource;
   enabled: McpServiceStatus;
@@ -195,9 +203,38 @@ export interface McpServiceItem {
   sslVerify?: boolean;
 }
 
-export interface McpTagStat {
-  tag: string;
-  count: number;
+/** Wire shape returned by the existing MCP server-list adapter. */
+export interface McpServerListRecord {
+  latest_review?: {
+    review_id: string;
+    status: "pending_review" | "approved" | "rejected";
+  } | null;
+  mcp_id: number;
+  service_name: string;
+  author_display_name?: string | null;
+  mcp_url: string;
+  ssl_verify?: boolean;
+  description: string;
+  source: McpSource;
+  enabled: boolean;
+  status: boolean;
+  update_time: string;
+  create_time: string;
+  container_id?: string | null;
+  container_port?: number | null;
+  tags?: string[];
+  registry_json?: (Record<string, unknown> & { _toolNames?: string[] }) | null;
+  config_json?: Record<string, unknown> | null;
+  container_status?: McpContainerStatus;
+  authorization_token?: string;
+  custom_headers?: Record<string, string> | null;
+  version?: string | null;
+  market_id?: number | null;
+  is_listed_in_repository?: boolean;
+  permission?: McpServiceItem["permission"];
+  group_ids?: string;
+  ingroup_permission?: McpServiceItem["ingroupPermission"];
+  shared_fields?: Record<string, boolean>;
 }
 
 export interface AddMcpServicePayload {
@@ -216,8 +253,7 @@ export interface AddMcpServicePayload {
   registry_json?: Record<string, unknown>;
   enabled?: boolean;
   market_id?: number;
-  group_ids?: string;
-  ingroup_permission?: string;
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
   skip_health_check?: boolean;
   ssl_verify?: boolean;
@@ -234,8 +270,11 @@ export interface UpdateMcpServicePayload {
   config_json?: Record<string, unknown>;
   version?: string;
   community_id?: number;
-  group_ids?: string;
-  ingroup_permission?: string;
+  /**
+   * The grants the editor confirmed. Left out when the caller did not change
+   * them, so the service keeps its stored grants.
+   */
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
   ssl_verify?: boolean;
 }
@@ -283,8 +322,8 @@ export interface LocalAddMcpDraft {
   uploadImageFile?: File | null;
   tags: string[];
   version?: string;
-  groupIds?: number[];
-  ingroupPermission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  /** The grant confirmed in the shared grant dialog; absent when none was set. */
+  grant?: GrantDraft;
   sharedFields?: Record<string, boolean>;
   sslVerify?: boolean;
 }

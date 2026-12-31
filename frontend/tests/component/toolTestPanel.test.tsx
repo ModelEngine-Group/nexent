@@ -91,8 +91,8 @@ describe("bound knowledge in the shared tool test panel", () => {
           name,
           "local",
           "",
-          { query: "receipts", [selectionParam]: ["policy"] },
-          { top_k: 5, [selectionParam]: ["policy"] },
+          { query: "receipts", index_names: ["policy"] },
+          { top_k: 5, index_names: ["policy", "other"] },
           "zh"
         )
       );
@@ -167,7 +167,7 @@ describe("bound knowledge in the shared tool test panel", () => {
       const editScope = (ids: string[]) =>
         fireEvent.change(screen.getByRole("textbox"), {
           target: {
-            value: JSON.stringify({ query: "travel", [scopeParam]: ids }),
+            value: JSON.stringify({ query: "travel", index_names: ids }),
           },
         });
       const switchToForm = () =>
@@ -196,8 +196,8 @@ describe("bound knowledge in the shared tool test panel", () => {
           name,
           "local",
           "",
-          { query: "travel", [scopeParam]: ["handbook"] },
-          { [scopeParam]: ["handbook"] },
+          { query: "travel", index_names: ["handbook"] },
+          { index_names: boundIds },
           "zh"
         )
       );
@@ -244,6 +244,33 @@ describe("tool testing in the split configuration dialog", () => {
       )
     );
     expect(await screen.findByText(/"ok": true/)).toBeInTheDocument();
+  });
+
+  it("passes the draft binding without overwriting a masked credential", async () => {
+    const savedBinding = { agentId: 1, toolId: 42 };
+    vi.mocked(parseToolInputs).mockReturnValue({
+      query: { type: "string", description: "Search query", required: true },
+    });
+    render(
+      <ToolTestPanel
+        {...props}
+        tool={{ ...tool, name: "tavily_search" }}
+        savedBinding={savedBinding}
+        configParams={[
+          { name: "tavily_api_key", type: "string", configured: true, value: "", required: false },
+          { name: "max_results", type: "number", value: 8, required: false },
+        ]}
+      />
+    );
+    fireEvent.change(await screen.findByPlaceholderText("Search query"), {
+      target: { value: "a new query" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ui.localization.runTest" }));
+    await waitFor(() =>
+      expect(validateTool).toHaveBeenCalledExactlyOnceWith(
+        "tavily_search", "local", "", { query: "a new query" }, { max_results: 8 }, "zh", savedBinding
+      )
+    );
   });
 
   it("preserves input when switching between the form and JSON", async () => {

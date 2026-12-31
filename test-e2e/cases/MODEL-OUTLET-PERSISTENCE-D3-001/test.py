@@ -70,8 +70,8 @@ def database(monkeypatch):
     apply_product_postgres_env()
     from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletDatabaseError
     from infrastructure.rdb import client
-    from management.db.model import outlets as model_outlet_db
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb import outlets as model_outlet_db
+    from infrastructure.rdb.model_record import ModelRecord
 
     with isolated_product_database():
         yield client, model_outlet_db, ModelRecord, ModelOutletConflictError, ModelOutletDatabaseError
@@ -174,7 +174,7 @@ def test_rollback_and_sanitized_actual_database_failure(database, caplog):
 def test_conversation_preferences_commit_lock_ownership_and_outlet_independence(database):
     client, db, _, conflict, _ = database
     from management.db.conversation import model_preferences as preferences
-    from management.db.conversation.models import ConversationRecord
+    from infrastructure.rdb.conversation_record import ConversationRecord
     from contracts.errors.exceptions import ConversationNotFoundError
 
     first, second = create(db), create(db)
@@ -217,7 +217,8 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
     """AC-05: draft status and config CAS share the actual commit."""
     import asyncio
     from unittest.mock import AsyncMock
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest, ModelOutletValidationRequest
+    from contracts.model.requests import ModelOutletCreateRequest, ModelOutletValidationRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
     client, db, model, _, _ = database
@@ -257,7 +258,11 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
 def test_explicit_profile_reselection_commits_one_identity_and_preserves_credentials(database):
     """AEU-01/04/05: actual service, compiler and SQL CAS agree on profile replacement."""
     client, db, model, conflict, _ = database
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest, ModelProfileSelection
+    from contracts.model.requests import ModelOutletCreateRequest
+    from nexent.core.model_service.profiles.configuration_inputs import (
+        ModelOutletPatchRequest,
+        ModelProfileSelection,
+    )
     from management.services.model import profiles as service
     from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
 
@@ -317,7 +322,8 @@ def test_explicit_profile_reselection_commits_one_identity_and_preserves_credent
 
 
 def test_custom_other_tool_status_round_trips_after_create_and_patch(database):
-    from contracts.model import ModelOutletCreateRequest, ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletCreateRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
     client, db, model, conflict, _ = database
@@ -348,3 +354,54 @@ def test_custom_other_tool_status_round_trips_after_create_and_patch(database):
     assert saved_status() is False
     restored = read(db, identifier)
     assert restored.config_revision == 2 and restored.capabilities.tools.status == "unsupported"
+
+
+@pytest.mark.parametrize("race", ["none", "edit", "manual", "failed_probe"])
+def test_automatic_migration_review_preserves_saved_outlet(database, race):
+    client, db, model, _, _ = database
+    draft = profile()
+    tenant = "db-tenant-a"
+    draft.provenance.provider_metadata["migration"] = {
+        "origin": "legacy_model_record", "version": "legacy_llm_outlet_v2", "reviewed_revision": None,
+        "defaulted_fields": [], "unmatched_atoms": ["provider"], "unbound_legacy_parameters": [],
+    }
+    identifier = db.create_resolved_model_record(draft, "creator", tenant, registered_references=REGISTRY,
+                                                 api_key=DUMMY, http_headers={"x-gateway": DUMMY})
+    # A second-precision timestamp could otherwise hide a configuration timestamp rewrite.
+    with client.get_db_session() as session:
+        session.execute(update(model).where(model.model_id == identifier)
+                        .values(update_time=text("CURRENT_TIMESTAMP - INTERVAL '1 day'")))
+
+    def stored():
+        with client.get_db_session() as session:
+            return dict(session.execute(select(model.__table__).where(model.model_id == identifier)).mappings().one())
+
+    before = stored()
+    assert (identifier, tenant, 1) in db.pending_migration_reviews()
+    assert not db.claim_migration_review(identifier, "other", 1, "gateway_probe")
+    claim = db.claim_migration_review(identifier, tenant, 1, "gateway_probe")
+    assert claim and not db.claim_migration_review(identifier, tenant, 1, "gateway_probe")
+    if race == "edit":
+        assert change(db, read(db, identifier)) == 2
+    if race == "manual":
+        db.confirm_model_outlet_migration(identifier, tenant, "admin", 1, registered_references=REGISTRY)
+    winner = stored()
+    saved = db.finish_migration_review(identifier, tenant, 1, claim, passed=race != "failed_probe")
+    assert saved is (race in {"none", "failed_probe"})
+    after = stored()
+    if not saved:
+        assert after == winner
+    else:
+        migration = after["resolved_profile"]["provenance"]["provider_metadata"]["migration"]
+        if race == "failed_probe":
+            assert migration["reviewed_revision"] is None and "reviewed_by" not in migration
+            assert migration["automatic_review"]["status"] == "failed"
+        else:
+            assert migration["reviewed_revision"] == 1 and migration["reviewed_by"] == "system"
+            assert migration["automatic_review"]["status"] == "passed"
+        assert migration["automatic_review"]["method"] == "gateway_probe"
+        assert not db.claim_migration_review(identifier, tenant, 1, "gateway_probe")
+        assert (identifier, tenant, 1) not in db.pending_migration_reviews()
+        for record in (before, after):
+            record["resolved_profile"]["provenance"]["provider_metadata"].pop("migration")
+        assert after == before

@@ -102,6 +102,15 @@ assert_common_package_files() {
   [ -f "$package_dir/push-images.sh" ] || fail "push-images.sh should be packaged"
   [ -f "$package_dir/manifest.yaml" ] || fail "manifest.yaml should be packaged"
   [ -f "$package_dir/checksums.txt" ] || fail "checksums.txt should be packaged"
+  [ -f "$package_dir/deploy/common/postgresql-backup.sh" ] || fail "PostgreSQL backup helper should be packaged"
+  [ -f "$package_dir/deploy/common/upgrade_lock.py" ] || fail "Docker upgrade lock helper should be packaged"
+  [ -f "$package_dir/deploy/common/rollback.py" ] || fail "rollback entrypoint should be packaged"
+  for platform in docker k8s; do
+    if [ -f "$package_dir/deploy/$platform/backup.sh" ]; then
+      [ -f "$package_dir/deploy/$platform/rollback_$platform.py" ] || fail "missing $platform rollback adapter"
+    fi
+  done
+  [ -f "$package_dir/deploy/common/upgrade.sh" ] || fail "shared upgrade script should be packaged"
   [ -f "$package_dir/deploy/deploy.sh" ] || fail "deploy/deploy.sh should be packaged"
   [ -f "$package_dir/deploy/uninstall.sh" ] || fail "deploy/uninstall.sh should be packaged"
   [ -f "$package_dir/VERSION" ] || fail "root VERSION should be packaged"
@@ -159,7 +168,7 @@ echo "$WORKFLOW_CONTENT" | grep -q "obs_file_path: 'nexent/\${{ steps.set-vars.o
 echo "$WORKFLOW_CONTENT" | grep -q 'uses: actions/upload-artifact@v7' || fail "offline package workflow should use upload-artifact v7 for unarchived uploads"
 echo "$WORKFLOW_CONTENT" | grep -q "^[[:space:]]*path: './\${{ steps.set-vars.outputs.package-name }}.zip'" || fail "offline package workflow should upload the named zip artifact"
 echo "$WORKFLOW_CONTENT" | grep -q '^[[:space:]]*archive: false' || fail "offline package workflow should upload the zip without adding another archive layer"
-echo "$WORKFLOW_CONTENT" | grep -q 'COMPONENTS="infrastructure,application,data-process,terminal"' || fail "offline package workflow should select all packageable components"
+echo "$WORKFLOW_CONTENT" | grep -q 'COMPONENTS="infrastructure,application,terminal"' || fail "offline package workflow should select all packageable components"
 echo "$WORKFLOW_CONTENT" | grep -A4 '^      include_full_sandbox:$' | grep -q 'default: false' || fail "offline packages should keep the full sandbox opt-in"
 echo "$WORKFLOW_CONTENT" | grep -q -- '--include-sandbox-full "${{ steps.set-vars.outputs.include-full-sandbox }}"' || fail "offline package workflow should forward the full sandbox switch"
 
@@ -169,6 +178,10 @@ echo "$OFFLINE_HELP" | grep -q -- '--include-sandbox-full BOOL' || fail "offline
 echo "$OFFLINE_HELP" | grep -q -- '--package-name NAME' || fail "offline package help should document --package-name"
 
 SANDBOX_DRY_RUN="$(DEPLOYMENT_LANG=en bash "$PROJECT_ROOT/deploy/offline/build_offline_package.sh" --version v2.2.0 --platform amd64 --components infrastructure,application --image-source general --target docker --dry-run)"
+echo "$SANDBOX_DRY_RUN" | grep -Fxq 'nexent/nexent-web:v2.2.0' || fail "the application package should include its Web image"
+if echo "$SANDBOX_DRY_RUN" | grep -Eq '(^|/)nginx:'; then
+  fail "the application package should use the Web image for TLS"
+fi
 echo "$SANDBOX_DRY_RUN" | grep -q 'Include Sandbox image: true' || fail "offline dry-run should show that the Sandbox image is enabled by default"
 echo "$SANDBOX_DRY_RUN" | grep -q 'nexent/nexent-sandbox:v2.2.0' || fail "offline packages should include the Sandbox image by default"
 ! echo "$SANDBOX_DRY_RUN" | grep -q 'nexent/nexent-sandbox-full:v2.2.0' || fail "offline packages should exclude the full Sandbox image by default"
@@ -282,10 +295,18 @@ grep -q 'nexent/nexent-sandbox:v2.2.0' "$full_sandbox_package_dir/manifest.yaml"
 grep -q 'nexent/nexent-sandbox-full:v2.2.0' "$full_sandbox_package_dir/manifest.yaml" || fail "manifest should include the full Sandbox image"
 [ -f "$full_sandbox_package_dir/images/nexent-sandbox-full-v2-2-0.tar" ] || fail "the full Sandbox image should be saved in the offline package"
 
+# Isolate all wrapper discovery from the operator's Docker and Kubernetes contexts.
+export HOME="$TMP_DIR/home"
+mkdir -p "$HOME"
+for tool in kubectl helm; do
+  printf '#!/bin/sh\nexit 0\n' > "$BIN_DIR/$tool"
+  chmod +x "$BIN_DIR/$tool"
+done
+export PATH="$BIN_DIR:$PATH"
 deploy_wrapper_dir="$OUT_DIR/deploy-wrapper"
 mkdir -p "$deploy_wrapper_dir/deploy/common" "$deploy_wrapper_dir/deploy/env"
 cp "$PROJECT_ROOT/deploy.sh" "$deploy_wrapper_dir/deploy.sh"
-cp "$PROJECT_ROOT/deploy/common/common.sh" "$deploy_wrapper_dir/deploy/common/common.sh"
+cp "$PROJECT_ROOT/deploy/common/common.sh" "$PROJECT_ROOT/deploy/common/upgrade.sh" "$deploy_wrapper_dir/deploy/common/"
 printf 'WRAPPER_OLD_VALUE=preserved\n' > "$deploy_wrapper_dir/deploy/env/.env"
 printf 'WRAPPER_NEW_DEFAULT=merged-before-actions\n' > "$deploy_wrapper_dir/deploy/env/.env.example"
 cat > "$deploy_wrapper_dir/load-images.sh" <<'SH'
@@ -359,13 +380,21 @@ grep -q '^deploy:defaults:false:docker --foo bar$' "$deploy_wrapper_log" || fail
 DEPLOY_WRAPPER_LOG="$deploy_wrapper_log" bash "$deploy_wrapper_dir/deploy.sh" docker --config --foo bar
 grep -q '^deploy:tui:false:docker --foo bar$' "$deploy_wrapper_log" || fail "online deploy.sh --config should enable TUI mode without the offline marker"
 
-online_reuse_source="$TMP_DIR/online-reuse-source"
-mkdir -p "$online_reuse_source/deploy/env"
+online_reuse_source="$TMP_DIR/online reuse source"
+mkdir -p "$online_reuse_source/deploy/"{env,docker,k8s}
 printf 'ONLINE_REUSE_TEST=yes\n' > "$online_reuse_source/deploy/env/.env"
-if DEPLOY_WRAPPER_LOG="$deploy_wrapper_log" bash "$deploy_wrapper_dir/deploy.sh" --reuse-from "$online_reuse_source" docker --foo bar >"$TMP_DIR/online-reuse.log" 2>&1; then
-  fail "online deploy.sh should reject --reuse-from"
-fi
-grep -q 'offline package entrypoint' "$TMP_DIR/online-reuse.log" || fail "online --reuse-from error should explain that the option is offline-only"
+printf 'MONITORING_PROVIDER=phoenix\n' > "$online_reuse_source/deploy/env/monitoring.env"
+for target in docker k8s; do
+  printf 'target=%s\n' "$target" > "$online_reuse_source/deploy/$target/deploy.options"
+  : > "$deploy_wrapper_log"
+  DEPLOY_WRAPPER_LOG="$deploy_wrapper_log" DEPLOY_WRAPPER_EXPECT_ENV='ONLINE_REUSE_TEST=yes' \
+    bash "$deploy_wrapper_dir/deploy.sh" --reuse-from "$online_reuse_source" "$target" --foo bar >"$TMP_DIR/online-reuse.log" 2>&1
+  [ "$(cat "$deploy_wrapper_log")" = "deploy::false:$target --foo bar" ] || fail "reuse should preserve online mode without loading images"
+  grep -Fqx 'WRAPPER_NEW_DEFAULT=merged-before-actions' "$deploy_wrapper_dir/deploy/env/.env" || fail "reuse should merge new defaults"
+  cmp "$online_reuse_source/deploy/env/monitoring.env" "$deploy_wrapper_dir/deploy/env/monitoring.env" || fail "reuse should import monitoring settings"
+  cmp "$online_reuse_source/deploy/$target/deploy.options" "$deploy_wrapper_dir/deploy/$target/deploy.options" || fail "reuse should import $target options"
+done
+[ "$(cat "$online_reuse_source/deploy/env/.env")" = 'ONLINE_REUSE_TEST=yes' ] || fail "reuse must leave the original .env unchanged"
 
 : > "$deploy_wrapper_log"
 DEPLOY_WRAPPER_LOG="$deploy_wrapper_log" REGISTRY_USERNAME=user REGISTRY_PASSWORD=secret bash "$deploy_wrapper_dir/deploy.sh" --push-images --image-registry-prefix registry.local/nexent docker --foo bar
@@ -418,7 +447,7 @@ push_log="$TMP_DIR/push-images.log"
 : > "$push_log"
 PATH="$BIN_DIR:$PATH" \
   FAKE_DOCKER_LOG="$push_log" \
-  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:alpine" \
+  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:stable-alpine" \
   REGISTRY_PASSWORD=secret \
   bash "$latest_package_dir/push-images.sh" \
     --image-registry-prefix https://registry.local/nexent/ \
@@ -434,7 +463,7 @@ grep -q '^push registry.local/nexent/nexent/minio:RELEASE.2023-12-20T01-00-02Z$'
 : > "$push_log"
 PATH="$BIN_DIR:$PATH" \
   FAKE_DOCKER_LOG="$push_log" \
-  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:alpine" \
+  FAKE_DOCKER_LOCAL_IMAGES="nexent/nexent-management:latest,nexent/nexent-runtime:latest,nexent/nexent-ops:latest,nexent/nexent-gateway:latest,nexent/nexent-web:latest,nexent/nexent-mcp:latest,nexent/nexent-sandbox:latest,docker.elastic.co/elasticsearch/elasticsearch:8.17.4,postgres:15-alpine,redis:alpine,nexent/minio:RELEASE.2023-12-20T01-00-02Z,nginx:stable-alpine" \
   REGISTRY_PASSWORD=secret \
   bash "$latest_package_dir/push-images.sh" \
     --load-images \
@@ -578,9 +607,9 @@ fi
 grep -q 'does not exist or is not a directory' "$TMP_DIR/reuse-missing-dir.log" || fail "missing reuse directory error should be explicit"
 
 if DEPLOY_WRAPPER_LOG="$offline_deploy_log" bash "$latest_package_dir/deploy.sh" --reuse-from "$latest_package_dir" docker --foo bar >"$TMP_DIR/reuse-same-dir.log" 2>&1; then
-  fail "--reuse-from should reject the current package directory"
+  fail "--reuse-from should reject the current deployment directory"
 fi
-grep -q 'must differ from the current package directory' "$TMP_DIR/reuse-same-dir.log" || fail "same-directory reuse error should be explicit"
+grep -q 'must differ from the current deployment directory' "$TMP_DIR/reuse-same-dir.log" || fail "same-directory reuse error should be explicit"
 
 if DEPLOY_WRAPPER_LOG="$offline_deploy_log" bash "$latest_package_dir/deploy.sh" --reuse-from "$reuse_source" >"$TMP_DIR/reuse-missing-target.log" 2>&1; then
   fail "--reuse-from should require a deployment target"

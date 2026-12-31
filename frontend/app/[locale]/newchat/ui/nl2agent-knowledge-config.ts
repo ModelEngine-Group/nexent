@@ -6,6 +6,8 @@ import {
   AIDP_NON_PERSISTED_PARAM_NAMES,
   getSemanticToolName,
   isManagedKnowledgeTool,
+  knowledgeScopeParam,
+  KNOWLEDGE_SCOPE_FIELDS,
   type ManagedKnowledgeToolName,
 } from "@/lib/managedKnowledgeTools";
 import type { Nl2aResourceCandidate } from "../adapter/remote-chat-model-adapter";
@@ -24,12 +26,9 @@ export function knowledgeToolName(
 
 export function knowledgeSelectionIds(
   params: Nl2AgentResourceParam[],
-  toolName: ManagedKnowledgeToolName
+  _toolName: ManagedKnowledgeToolName
 ): string[] {
-  let value: unknown = params.find(
-    (param) =>
-      param.name === (toolName === "aidp_search" ? "kds_list" : "index_names")
-  )?.value;
+  let value: unknown = knowledgeScopeParam(params)?.value;
   if (typeof value === "string") {
     const text = value.trim();
     if (!text) return [];
@@ -56,7 +55,7 @@ export function withKnowledgeSelection(
   knowledgeBases: KnowledgeBase[]
 ): Nl2AgentResourceParam[] {
   const aidp = toolName === "aidp_search";
-  const name = aidp ? "kds_list" : "index_names";
+  const name = "index_names";
   const ids = [
     ...new Set(
       knowledgeBases.map((kb) =>
@@ -64,19 +63,19 @@ export function withKnowledgeSelection(
       )
     ),
   ];
-  const existing = params.find((param) => param.name === name);
+  const existing = knowledgeScopeParam(params);
   return [
     ...params.filter(
       (param) =>
-        param.name !== name &&
+        !KNOWLEDGE_SCOPE_FIELDS.has(param.name) &&
         (!aidp || !AIDP_NON_PERSISTED_PARAM_NAMES.has(param.name))
     ),
     {
       ...existing,
       name,
-      type: aidp ? "string" : "array",
+      type: "array",
       required: true,
-      value: aidp ? JSON.stringify(ids) : ids,
+      value: ids,
     },
   ];
 }
@@ -86,30 +85,30 @@ export function mergeKnowledgeConfig(
   toolName: ManagedKnowledgeToolName,
   values: Record<string, unknown>
 ): Nl2AgentResourceParam[] {
-  const name = toolName === "aidp_search" ? "kds_list" : "index_names";
-  // The selection can be a runtime input and absent from the tool config schema.
-  const schema = params.some((param) => param.name === name)
-    ? params
-    : [
-        ...params,
-        {
-          name,
-          type:
-            toolName === "aidp_search"
-              ? ("string" as const)
-              : ("array" as const),
-          required: true,
-        },
-      ];
-  return schema
-    .filter(
-      (param) =>
-        toolName !== "aidp_search" ||
-        !AIDP_NON_PERSISTED_PARAM_NAMES.has(param.name)
-    )
-    .map((param) =>
-      Object.prototype.hasOwnProperty.call(values, param.name)
-        ? { ...param, value: values[param.name] }
-        : { ...param }
-    );
+  const selection = knowledgeScopeParam(params);
+  const scope = values.index_names ?? values.kds_list ?? selection?.value;
+  return [
+    ...params
+      .filter(
+        (param) =>
+          !KNOWLEDGE_SCOPE_FIELDS.has(param.name) &&
+          (toolName !== "aidp_search" ||
+            !AIDP_NON_PERSISTED_PARAM_NAMES.has(param.name))
+      )
+      .map((param) =>
+        Object.prototype.hasOwnProperty.call(values, param.name)
+          ? { ...param, value: values[param.name] }
+          : { ...param }
+      ),
+    {
+      ...selection,
+      name: "index_names",
+      type: "array",
+      required: true,
+      value: knowledgeSelectionIds(
+        [{ name: "index_names", type: "array", required: true, value: scope }],
+        toolName
+      ),
+    },
+  ];
 }

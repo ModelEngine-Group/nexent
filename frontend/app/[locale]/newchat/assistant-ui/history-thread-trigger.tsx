@@ -2,7 +2,7 @@
 
 "use client";
 
-import { type ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 import { ThreadListItemPrimitive, useAuiState } from "@assistant-ui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +13,11 @@ import {
   findCachedHistoryAgentMeta,
   type HistoryAgentSelectionMeta,
 } from "../deletedAgentHistory";
+
+export const HistoryThreadSelectionContext = createContext<{
+  select: (threadId: string, selected?: () => void) => Promise<void>;
+  blocksSubmit: () => boolean;
+} | null>(null);
 
 export function HistoryThreadTrigger({
   onAgentSelected,
@@ -28,6 +33,7 @@ export function HistoryThreadTrigger({
   );
   const overrides = useThreadAgentOverrides();
   const queryClient = useQueryClient();
+  const selection = useContext(HistoryThreadSelectionContext);
   return (
     <ThreadListItemPrimitive.Trigger
       {...props}
@@ -38,12 +44,17 @@ export function HistoryThreadTrigger({
           metadataAgentId,
           overrides[thread.id]
         );
-        // composeEventHandlers runs this onClick before the primitive's switchTo,
-        // so the selection (live Agent or deleted placeholder) is set first. Carry
-        // the cached group meta; the page keeps its own fallback when unavailable.
-        if (agentId !== null) {
-          onAgentSelected?.(agentId, findCachedHistoryAgentMeta(queryClient, agentId));
+        const selectAgent = () => {
+          if (agentId !== null) {
+            return onAgentSelected?.(agentId, findCachedHistoryAgentMeta(queryClient, agentId));
+          }
+        };
+        if (selection) {
+          event.preventDefault();
+          void selection.select(thread.id, selectAgent);
+          return;
         }
+        selectAgent();
       }}
     />
   );

@@ -6,8 +6,8 @@ import pytest
 from contracts.constants.constants import PERMISSION_READ
 from management.services.knowledge_base.listing import (
     _merge_ordered_info,
-    _sort_key,
     apply_read_only_to_asset_indices_info,
+    knowledge_list_sort_key,
     merge_indices_results,
     merge_list_indices_results,
     merge_paginated_list_indices_results,
@@ -127,10 +127,10 @@ def test_knowledge_base_listing_merge_contract():
     assert merge_list_indices_results(primary_page, asset_page) == merge_indices_results(primary_page, asset_page)
     assert merge_paginated_list_indices_results(primary_page, asset_page, 1, 2) == merge_indices_results(primary_page, asset_page, offset=1, limit=2)
 
-    assert _sort_key({'update_time': 't', 'knowledge_id': '5', 'name': 'b'}) == ('t', '00000000000000000005', 'b')
-    assert _sort_key({'update_time': None, 'knowledge_id': None, 'name': None}) == ('', '00000000000000000000', '')
-    assert _sort_key({}) == ('', '00000000000000000000', '')
-    assert _sort_key({'knowledge_id': '10', 'update_time': 't', 'name': 'x'})[1] > _sort_key({'knowledge_id': '2', 'update_time': 't', 'name': 'x'})[1]
+    assert knowledge_list_sort_key({'update_time': 't', 'knowledge_id': '5', 'name': 'b'}) == ('t', '00000000000000000005', 'b')
+    assert knowledge_list_sort_key({'update_time': None, 'knowledge_id': None, 'name': None}) == ('', '00000000000000000000', '')
+    assert knowledge_list_sort_key({}) == ('', '00000000000000000000', '')
+    assert knowledge_list_sort_key({'knowledge_id': '10', 'update_time': 't', 'name': 'x'})[1] > knowledge_list_sort_key({'knowledge_id': '2', 'update_time': 't', 'name': 'x'})[1]
 
     ordered = _merge_ordered_info(
         [

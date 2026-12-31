@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Executable Management launcher retained for deployment command compatibility."""
+"""Launch the Management HTTP service."""
 
 import logging
 import logging.config
@@ -17,8 +17,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from management.api.application import app
-from backend.http.logging import (
+from management.api.system.application import app
+from web.logging import (
     configure_elasticsearch_logging,
     get_uvicorn_logging_config,
 )

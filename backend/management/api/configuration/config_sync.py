@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.model import GlobalConfig
+from contracts.model.requests import GlobalConfig
 from contracts.errors.exceptions import TokenExpiredError
 import logging
 from http import HTTPStatus
@@ -8,11 +8,9 @@ from typing import Optional
 from fastapi import APIRouter, Header, Request, HTTPException
 from fastapi.responses import JSONResponse
 
-from contracts.model import GlobalConfig
-from contracts.errors.exceptions import TokenExpiredError
-from management.services.monitor.audit import record_security_event
+from web.server.security_audit import record_security_event
 from management.services.configuration.tenant.service import save_config_impl, load_config_impl
-from management.services.permission.identity.session import get_current_user_id, get_current_user_info
+from permission.authentication.session import get_current_user_id, get_current_user_info
 
 router = APIRouter(prefix="/config")
 logger = logging.getLogger("config_sync_app")

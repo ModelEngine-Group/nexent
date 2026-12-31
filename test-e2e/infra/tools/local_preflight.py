@@ -18,7 +18,7 @@ import yaml
 
 
 ENV_LINE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
-SERVICES = ("config", "runtime", "northbound", "data_process")
+SERVICES = ("config", "runtime", "northbound")
 
 
 def check_default_docker_bridge(env: dict[str, str]) -> dict | None:

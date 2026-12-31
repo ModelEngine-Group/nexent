@@ -1,4 +1,3 @@
-current_time_prefix: "[Current time:"
 current_time: "{{ query }}\n\n[Current time: {{ time }}]"
 file_intro: "User uploaded files. The file information is as follows:\n"
 file_query: "\n\nUser wants to answer questions based on the information in the above files: {{ query }}"

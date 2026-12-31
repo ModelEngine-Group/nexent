@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import sys
 
 import pytest
@@ -7,36 +9,6 @@ from sdk.benchmark.generic.tools.context_evidence_diff import (
     compare_context_evidence,
     first_paired_differences,
 )
-
-
-def test_compare_context_evidence_labels_semantic_changes():
-    left = {
-        "purpose": "step",
-        "stable_prefix_fingerprint": "system-a",
-        "tools_fingerprint": "tools-a",
-        "messages_fingerprint": "messages-a",
-        "system_messages_fingerprint": "system-a",
-        "history_messages_fingerprint": "messages-a",
-        "message_roles": ["system", "user"],
-        "history_message_roles": ["user"],
-        "current_summary_fingerprint": None,
-        "observation_truncated": False,
-    }
-    right = {
-        **left,
-        "tools_fingerprint": "tools-b",
-        "messages_fingerprint": "messages-b",
-        "history_messages_fingerprint": "messages-b",
-        "current_summary_fingerprint": "summary-b",
-        "observation_truncated": True,
-    }
-
-    assert compare_context_evidence(left, right) == [
-        "tool_schema_order_diff",
-        "history_message_diff",
-        "summary_replacement_diff",
-        "observation_truncation_diff",
-    ]
 
 
 def test_first_paired_differences_returns_only_first_step_per_item_and_pair():

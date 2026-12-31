@@ -76,6 +76,8 @@ export interface ModelMigrationDetails {
 }
 
 export interface ModelOption {
+  grantScope?: "all" | "groups";
+  grantGroupNames?: string[];
   id: number;
   name: string;
   type: ModelType;
@@ -247,7 +249,7 @@ export interface ModelValidationResponse {
 
 /**
  * Provider summary returned by GET /model/catalog/providers.  One item per
- * provider block in backend/configs/model_catalog.json.
+ * provider block in backend/management/services/model/configs/model_catalog.json.
  * Field names align with Pydantic's default (snake_case) JSON dump so no
  * field-level mapping is needed between backend and frontend.
  */

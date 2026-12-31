@@ -1,0 +1,72 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: MEM-DREAMING-D3-001
+  feature_id: F-122
+  business_rule_ids: [F-122-RULE-02]
+  title: Carry Dreaming candidates across incremental windows
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify time-window eligibility, persisted progress and budgeted processing without a record count cap.
+  preconditions:
+  - Test PostgreSQL permits disposable schemas.
+  test_data:
+    memory: Recent short-term records, an older record with recent recall, and controlled model output.
+  steps:
+  - order: 1
+    action: Process recent evidence under a small token budget.
+    expected: The scheduler processes multiple batches under one run and publishes the qualified memories with the exclusive boundary.
+  - order: 2
+    action: Fail one attempt and then process fresh and newly recalled memories in the next window.
+    expected: The failed run leaves progress intact. The next completed run incorporates both new and newly recalled evidence.
+  - order: 3
+    action: Hold a short-term record and recall insert open while another connection takes a cutoff.
+    expected: The cutoff waits for this user's inserts to commit without blocking a different user. Inserts before and after the cutoff each appear in their own window.
+  - order: 4
+    action: Map normal records and a legacy oversized record with a controlled model timeout.
+    expected: The normal records are published, the legacy record remains deferred, and its stored content is unchanged.
+  - order: 5
+    action: Hold the timeline lock, run two users, then restart the worker with a partly mapped draft.
+    expected: The locked user is requeued, the other user completes, and the restarted worker resumes the same draft.
+  - order: 6
+    action: Finish map and reduce, then publish a previously autosaved manual draft.
+    expected: Dreaming activates one version with the checkpoint. The manual draft survives and publication requires the current active version.
+  - order: 7
+    action: Clear Dreaming history while the final model response is pending.
+    expected: The retired task cannot publish a version or advance the checkpoint.
+  expected_results:
+  - Value selection and processing budgets are independent of record count.
+  - The normal candidate publishes while oversized evidence stays deferred.
+  - Existing published memory stays active between batches and survives task interruptions.
+  - Manual drafts remain private to the owner and survive Dreaming publication.
+  - Cleared Dreaming tasks cannot restore deleted long-term memory.
+  forbidden_side_effects:
+  - Evidence outside the first window with no fresh recall is never published.
+  - Dreaming never truncates or rewrites the stored oversized content.
+  observations: [Selected and deferred IDs, persisted processing boundary and final evidence IDs.]
+  cleanup: [Drop and verify removal of the disposable PostgreSQL schema.]
+  integration_boundary:
+  - Real Management Dreaming service and PostgreSQL with a controlled model and clock.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Incremental time windows include concurrent writes and converge without a fixed record cap.
+    steps: [1, 2, 3]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: A deferred oversized record does not block later normal evidence.
+    steps: [4]
+    expected_results: [2]
+    forbidden_side_effects: [2]
+  - id: AC-03
+    description: A queued Dreaming run yields on lock contention, resumes from durable batches and publishes atomically without consuming a manual draft.
+    steps: [5, 6, 7]
+    expected_results: [3, 4, 5]
+    forbidden_side_effects: []

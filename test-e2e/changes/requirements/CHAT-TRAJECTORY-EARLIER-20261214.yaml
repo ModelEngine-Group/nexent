@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-EARLIER-20261214
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-EARLIER-20261214
+  title: 移除轨迹详情顶部的加载较早轮次按钮
+  description: 保留时间线触边回看、键盘翻页和底部加载更多，隐藏占用详情顶部空间的按钮。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-ROUND-SCROLL-D4-001, CHAT-TRAJECTORY-JOURNEY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 缓存已有较早轮次时没有顶部按钮，Page Up 和滚轮能沿原快照回看。
+    reason: 组件测试检查分页方向、缓存和快照，复用现有浏览器旅程验证多轮滚动。未变更后端或接口。
+    test_selectors:
+    - frontend/tests/component/trajectoryConversation.test.tsx
+  notes: >-
+    可观测性负责。两组 D4 沿用既有受控接口和浏览器上下文，释放路由和 Cookie，不申请共享测试资源。
+    综合旅程仍为 blocked，长会话专项验证滚轮、键盘和底部加载更多。

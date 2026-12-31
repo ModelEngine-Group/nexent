@@ -73,6 +73,13 @@
   padding: 24px;
 }
 
+/* Keep visited tabs mounted while the visible one fills the panel. */
+.long-term-memory-tab:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .long-term-memory-panel {
   display: flex;
   flex: 1 1 auto;
@@ -88,6 +95,21 @@
 
 .long-term-version-row {
   margin: 16px 0;
+}
+
+.long-term-version-selector {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .long-term-memory-panel {
+    overflow-y: auto;
+    padding: 12px;
+  }
+
+  .long-term-memory-panel > .long-term-memory-card {
+    min-height: 12rem;
+  }
 }
 
 .long-term-memory-card {
@@ -119,12 +141,20 @@
 }
 
 .long-term-memory-editor-shell {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
 }
 
 .long-term-memory-editor {
-  height: 100% !important;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.long-term-memory-editor > textarea {
+  align-self: stretch;
+  min-height: 0;
   resize: none;
 }
 

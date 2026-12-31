@@ -53,11 +53,11 @@ def test_repeat_save_updates_same_row_and_preserves_creator(session):
     )
     session.scalars.return_value.first.return_value = row
     database.CleanupScheduleRepository().save(
-        "tenant", {"enabled": False, "retention_days": 30}, "admin"
+        "tenant", {"enabled": False, "retention_days": 365}, "admin"
     )
     assert row.created_by == "creator" and row.updated_by == row.user_id == "admin"
     assert (
-        json.loads(row.config_value) == {"enabled": False, "retention_days": 30}
+        json.loads(row.config_value) == {"enabled": False, "retention_days": 365}
         and row.update_time is not None
     )
     session.add.assert_not_called()
@@ -109,7 +109,7 @@ def test_db_failure_is_propagated_without_manual_transaction_management(session)
     [
         "60",
         '{"enabled": 1, "retention_days": 7}',
-        '{"enabled": true, "retention_days": 31}',
+        '{"enabled": true, "retention_days": 366}',
         '{"enabled": true, "retention_days": 1, "other": 1}',
     ],
 )

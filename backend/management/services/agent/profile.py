@@ -5,7 +5,9 @@
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from management.db.agent.repository import query_sub_agent_relations, search_agent_info_by_agent_id
+from management.db.agent.repository import query_sub_agent_relations
+from contracts.agent.tool import resolve_tool_description_pair
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.tool.repository import search_tools_for_sub_agent
 from management.services.skill.service import SkillService
 from nexent.core.agents.prompt.evaluation import (
@@ -65,7 +67,9 @@ def _fetch_agent_tools(
             name = t.get("name") or t.get("class_name", "")
             if not name:
                 continue
-            desc = t.get("description") or t.get("description_zh") or ""
+            desc = resolve_tool_description_pair(
+                t.get("description"), t.get("description_zh"), t.get("description_en"),
+            )[0] or ""
             tools_list.append(
                 {
                     "name": name,

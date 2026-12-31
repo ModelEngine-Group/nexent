@@ -15,7 +15,8 @@ def bootstrap_commands(repo):
     backend_sync = ["uv", "sync"]
     if (backend / "uv.lock").is_file():
         backend_sync.append("--locked")
-    backend_sync.extend(["--extra", "test", "--extra", "data-process"])
+    backend_sync.extend(["--extra", "test", "--extra", "management-cleanse",
+                         "--extra", "runtime-images", "--extra", "runtime-knowledge"])
     frontend = repo / "frontend"
     frontend_commands = []
     # The product lock remains machine-local; never refresh an existing graph silently.

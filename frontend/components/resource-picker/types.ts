@@ -14,11 +14,6 @@ export interface ResourcePickerTab {
   label: string;
 }
 
-export interface TagOption {
-  value: string;
-  label: string;
-}
-
 /** Card entry for the "add agent" drawer. */
 export interface AgentCardItem {
   id: string;

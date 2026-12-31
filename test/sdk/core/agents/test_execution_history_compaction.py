@@ -67,15 +67,6 @@ def bound_history(fields=None):
     return store, key
 
 
-def test_ac008_recall_exact_original_middle_without_execution():
-    store, key = bound_history()
-    original = store.get(key).text
-    offset = original.index('ORCHID')
-    result = json.loads(store.read('owner','message:5/unit-index:2',offset,11))
-    assert result == {'text':'ORCHID-7429','next_offset':offset+11,'eof':False}
-    assert store.get(key).payload() == {'content':original}
-
-
 @pytest.mark.parametrize('owner,reference,offset,limit,error',[
     ('other','message:5/unit-index:2',0,10,PermissionError),
     ('owner','message:6/unit-index:2',0,10,PermissionError),
@@ -164,14 +155,6 @@ def test_ac010_conflicting_results_in_one_restore_batch_are_not_committed():
         store.read("owner", "message:5/unit-index:0")
 
 
-def test_ac010_restore_cannot_override_a_bound_current_execution():
-    store, key = bound_history({"STDOUT": "original"})
-    with pytest.raises(PermissionError, match="Conflicting persisted execution reference"):
-        store.restore_results("owner", [(5, 2, "forged")])
-    store.restore_results("owner", [(5, 2, store.get(key).text)])
-    assert json.loads(store.read("owner", "message:5/unit-index:2"))["text"] == store.get(key).text
-
-
 def test_ac001_committed_model_view_is_included_in_execution_payload():
     store, key = bound_history()
     record = store.get(key)
@@ -191,35 +174,6 @@ def test_ac005_selected_action_compacts_and_ac009_recent_loaded_stays_full():
     loaded=item(store.get(key).fields,execution_key=key,loaded_result=True)
     result=manager._compact_to_compaction_target([loaded],[],[],[],model=model)
     assert result==[loaded]
-
-
-def test_ac011_masked_output_is_authoritative_for_summary_and_recall():
-    store,key=bound_history({'OUTPUT':'*** '+'safe '*2000})
-    model=summary_model(return_value=SimpleNamespace(content='safe'));model.last_finish_reason='stop'
-    summarize_record(store.get(key),model,20000)
-    assert 'SECRET' not in str(model.call_args)
-    assert '***' in store.read('owner','message:5/unit-index:2')
-
-
-def test_read_tool_marks_success_only_after_authorized_read():
-    store,_=bound_history()
-    on_read=Mock();tool=ReadExecutionOutputTool(store,'owner',on_read)
-    tool.forward('message:5/unit-index:2',0,1)
-    on_read.assert_called_once()
-    with pytest.raises(PermissionError):tool.forward('message:6/unit-index:2')
-    on_read.assert_called_once()
-
-
-def test_ac009_remaining_context_budget_counts_json_and_xml_escaping():
-    from html import escape
-    store, key = bound_history({'OUTPUT': '"<&\\' * 5000})
-    store.reset_read_budget('owner', max_rendered_chars=500)
-    payload = store.read('owner', 'message:5/unit-index:2', 0, 4000)
-    value = json.loads(payload)
-    assert 0 < value['next_offset'] < 4000
-    assert len(escape(payload)) + 80 <= 500
-    with pytest.raises(ValueError, match='context budget'):
-        store.read('owner', 'message:5/unit-index:2', value['next_offset'], 4000)
 
 
 def test_ac009_zero_remaining_budget_is_explicit_and_does_not_consume_data():

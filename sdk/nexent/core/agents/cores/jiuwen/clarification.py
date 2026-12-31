@@ -8,6 +8,8 @@ import re
 
 from pydantic import ValidationError
 
+from nexent.core.agents.contracts.host_actions import HostActionError
+
 from nexent.core.agents.contracts.clarification import (
     ClarificationForm,
     choose_clarification_tool_name,
@@ -41,6 +43,7 @@ _FORM_FIELDS = frozenset(
     {"questions", "id", "type", "title", "required", "options", "allow_other", "placeholder", "creation_request", "label"}
 )
 _FORM_REASONS = {
+    "clarification_text_has_choices": "clarification_text_has_choices",
     "clarification_too_few_choices": "clarification_too_few_choices",
     "clarification_duplicate_option_id": "clarification_duplicate_ids",
     "clarification_duplicate_question_id": "clarification_duplicate_ids",
@@ -48,10 +51,11 @@ _FORM_REASONS = {
 
 
 class JiuwenClarification:
-    def __init__(self, occupied: set[str], *, workbench: bool = False):
+    def __init__(self, occupied: set[str], *, workbench: bool = False, host_actions=None):
         self.name = choose_clarification_tool_name(occupied)
         self.schema = ClarificationForm.model_json_schema()
         self.workbench = workbench
+        self.host_actions = host_actions
 
     def instructions(self, language="en", *, text_protocol=False):
         render = clarification_policy if text_protocol else native_clarification_policy
@@ -91,6 +95,17 @@ class JiuwenClarification:
         """Validate the complete action before any sibling call can be dispatched."""
         form = None
         try:
+            validate_host_calls = getattr(self.host_actions, "validate_host_calls", None)
+            if callable(validate_host_calls) and validate_host_calls(
+                [(call.name, json.loads(call.arguments)) for call in calls],
+                text_protocol=text_protocol,
+                execution_tool=EXECUTION_TOOL,
+                native_execution_tool=NATIVE_EXECUTION_TOOL,
+            ):
+                if len(calls) != 1:
+                    raise InvalidClarification("host_action_mixed_calls")
+                return None
+
             for call in calls:
                 arguments = json.loads(call.arguments)
                 if call.name == self.name:
@@ -106,6 +121,8 @@ class JiuwenClarification:
             if form is not None and len(calls) != 1:
                 raise InvalidClarification("clarification_mixed_actions")
             return form
+        except HostActionError as error:
+            raise InvalidClarification(error.reason) from None
         except InvalidClarification:
             raise
         except ValidationError as error:

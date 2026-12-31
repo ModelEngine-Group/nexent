@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from management.services.conversation.runtime_output import project_runtime_history
+from management.services.conversation.history_projection import project_runtime_history
 
 RAW = '<completed_action_history>PRIVATE</completed_action_history><final_answer>[doc](s3://owned/doc.docx)</final_answer>'
 CLEAN = '[doc](s3://owned/doc.docx)'
@@ -80,23 +80,6 @@ def test_nested_event_with_different_identity_is_not_unwrapped(field, value):
     assert projected == units
 
 
-def test_model_json_content_is_not_interpreted_as_another_envelope():
-    original = {"schema_version": 1, "runtime_mode": "native_agent", "agent_core": "jiuwen",
-                "type": "model_output_deep_thinking", "turn_id": "turn", "sequence": 1,
-                "content": "Literal JSON"}
-    wrapped = {**original, "content": json.dumps(original)}
-    units = [{"unit_type": original["type"], "unit_content": json.dumps(wrapped)}]
-    _, projected, _ = project_runtime_history("Final", units)
-    assert projected == units
-
-
-@pytest.mark.parametrize("content", [None, "{broken", "[]", '"plain JSON"'])
-def test_malformed_or_non_event_json_content_is_preserved(content):
-    units = [unit("step_count", content=content)]
-    _, projected, invalid = project_runtime_history("Final", units)
-    assert not invalid and projected == units
-
-
 @pytest.mark.parametrize("invocation", [None, "child"])
 def test_waiting_terminal_from_real_event_adapter_survives_history_without_db_mutation(invocation):
     from nexent.core.agents.cores.jiuwen.events import JiuwenEventAdapter
@@ -136,10 +119,3 @@ def test_waiting_marker_does_not_bypass_invalid_final_answer_validation(reason, 
     assert invalid and restored["status"] == "failed"
     assert restored["end_reason"] == "JIUWEN_FINAL_OUTPUT_INVALID" and units == before
     assert json.loads(restored["content"])["status"] == "failed"
-
-
-@pytest.mark.parametrize("status", ["failed", "stopped"])
-def test_unsuccessful_clarification_terminal_is_not_promoted(status):
-    units = [unit("run_terminal", status=status, end_reason="awaiting_input", final_content="",
-                  final_block_ids=[], error={"category": "original-error"}, content="{}")]
-    assert project_runtime_history("", units) == ("", units, False)

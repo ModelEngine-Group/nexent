@@ -1,0 +1,25 @@
+schema_version: '1.0'
+change:
+  change_id: NL2AGENT-DEFAULT-CONFIRMED-SELECTION-20261209
+  change_type: requirement
+  requirement_id: NL2AGENT-DEFAULT-CONFIRMED-SELECTION-20261209
+  title: Preselect a single user-added resource on the refreshed binding card
+  description: Preserve explicit choices and existing bindings when a user adds a resource from a requirement card.
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-045]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NL2A-RESOURCE-D1-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Later card refreshes retain a user's deliberate deselection.
+    reason: Unit coverage checks draft migration. The existing D1 binding card renders the actual checkboxes and verifies no binding write.
+    test_selectors:
+    - frontend/tests/workbench/Nl2AgentUnifiedCard.test.tsx
+  notes: F-045 routes to Agent configuration. The D1 uses controlled card payloads and the existing persistence adapters. Resource creation and the backend card protocol are unchanged.

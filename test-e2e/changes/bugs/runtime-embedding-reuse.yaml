@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: RUNTIME-EMBEDDING-REUSE
+  change_type: bugfix
+  bug_id: RUNTIME-EMBEDDING-REUSE
+  title: Reuse HTTP connections for deadline-bound OpenAI memory embeddings
+  description: Runtime owns bounded clients for each tenant, origin and TLS policy. Each request retains its own authentication and deadline.
+  observed_behavior: The SDK discarded its client after every request, causing 60 TCP and TLS handshakes for 60 calls to one service in the diagnostic run.
+  expected_behavior: Compatible requests reuse a connection across adapter instances. Isolation, one attempt, circuit classification and shutdown are preserved.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: MODEL-SERVICE-TRANSPORT-D3-001 exercises chat and stream transport. The SDK mock transport tests cannot detect fresh TCP connections for every Runtime memory request.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [SDK-MODEL-TRANSPORT]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: []
+    added: [MODEL-EMBEDDING-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Bound idle clients, release on shutdown, and isolate tenants, origins, verification modes and request credentials.
+    - Preserve per-call budgets, cancellation, one attempt, and standalone SDK behavior without penalizing the upstream for pool saturation.
+    reason: Unit tests cover lifecycle and error branches. D3 independently counts accepted sockets on a controlled HTTP peer.
+    test_selectors:
+    - test/backend/services/test_embedding_http.py
+    - test/backend/services/test_memory_stream_no_presearch.py
+    - test/backend/services/test_agentos_model.py
+    - test/backend/app/test_runtime_application_lifespan.py
+    - test/sdk/core/gateway/modality/test_embedding_adapter.py
+  notes: See runtime-agent-startup-optimization/design.md in nexent-doc. Model ownership is inherited. No changes to memory recall, external API, UI or deployment, so no D2, D4 or D5 changes. D3 owns a loopback listener with no shared assets.

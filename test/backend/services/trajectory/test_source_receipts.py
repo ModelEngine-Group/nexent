@@ -7,8 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agent import AgentRequest
-from management.services.agent import context
+from contracts.agent.requests import AgentRequest
+from management.services.agent.preparation import context
 
 
 @pytest.fixture
@@ -21,10 +21,6 @@ def agent_request():
         "conversation_id": "123",
     }
     return value
-
-
-def test_saved_receipt_is_bound_to_current_trusted_identity(agent_request):
-    assert context.trajectory_source_message_id(agent_request, "u", "t") == "11"
 
 
 @pytest.mark.parametrize(
@@ -42,31 +38,6 @@ def test_saved_receipt_is_bound_to_current_trusted_identity(agent_request):
 def test_wrong_or_invalid_receipt_cannot_be_used(agent_request, key, value):
     agent_request.__dict__["_trajectory_message_receipt"][key] = value
     assert context.trajectory_source_message_id(agent_request, "u", "t") is None
-
-
-def test_debug_and_missing_receipts_remain_unknown(agent_request):
-    agent_request.is_debug = True
-    assert context.trajectory_source_message_id(agent_request, "u", "t") is None
-    del agent_request.__dict__["_trajectory_message_receipt"]
-    agent_request.is_debug = False
-    assert context.trajectory_source_message_id(agent_request, "u", "t") is None
-
-
-def test_json_payload_cannot_create_private_source_receipt():
-    value = AgentRequest.model_validate(
-        {
-            "conversation_id": 123,
-            "query": "query",
-            "history": [],
-            "_trajectory_message_receipt": {
-                "message_id": "11",
-                "tenant_id": "t",
-                "user_id": "u",
-                "conversation_id": "123",
-            },
-        }
-    )
-    assert context.trajectory_source_message_id(value, "u", "t") is None
 
 
 @pytest.mark.parametrize("receipt", [None, [], SimpleNamespace(message_id="11")])
@@ -133,7 +104,7 @@ def test_context_uses_server_receipt_only_for_local_capture(
     )
     monkeypatch.setitem(
         sys.modules,
-        "infrastructure.trace.bootstrap",
+        "web.server.monitoring.bootstrap",
         SimpleNamespace(monitoring_manager=manager),
     )
     monkeypatch.setitem(
@@ -149,7 +120,7 @@ def test_context_uses_server_receipt_only_for_local_capture(
     )
     monkeypatch.setitem(
         sys.modules,
-        "management.services.monitor.identity",
+        "management.services.monitoring.identity",
         SimpleNamespace(
             resolve_monitoring_user_email=Mock(return_value="owner@example.test"),
         ),

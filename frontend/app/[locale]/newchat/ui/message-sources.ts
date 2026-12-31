@@ -116,6 +116,10 @@ export function getMessageSources(
       searchType: source.searchType,
       sourceMetadata: source.sourceMetadata,
       sourceReference: source.sourceReference,
+      fileRef: source.fileRef,
+      imageRef: source.imageRef,
+      legacyImageRef: source.legacyImageRef,
+      sourceLocation: source.sourceLocation,
     };
   });
   const displayIndices = buildCitationDisplayIndexMap(content, items);

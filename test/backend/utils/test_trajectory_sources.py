@@ -7,12 +7,12 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
 from ops.services.trajectory.archive import Archive
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 @pytest.fixture

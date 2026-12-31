@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: AUTH-USER-MANAGEMENT-PR-4642
+  change_type: bugfix
+  bug_id: AUTH-USER-MANAGEMENT-PR-4642
+  title: Preserve intended memberships and deletion behavior across user management
+  description: Review of PR 4642 identified regressions in workbook preview and execution, managed account deletion, and the user list.
+  observed_behavior: Ambiguous group names could grant unintended memberships, update rows could fail username validation, and capacity checks depended on workbook order. Stale group grants could exclude private Elasticsearch knowledge bases from deletion. The user list could clip pagination, and unsupported tenants showed an unusable import action.
+  expected_behavior: Import resolves explicit group names, preserves existing usernames, and applies valid final memberships atomically. Deletion distinguishes current-account rejection from last-administrator rejection and includes private knowledge bases whose old group grants have been revoked. Pagination remains reachable and import displays tenant and group capacity errors for supported tenants.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: Existing fixtures did not combine comma-containing group names, capacity swaps, changed visibility after an upgrade, or a persisted large page size.
+  feature_contract_changed: false
+  affected_features:
+    existing: [USER-IMPORT, AUTH-USER-ADMIN]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [USER-IMPORT-D2-002, USER-IMPORT-D2-010, AUTH-USER-ADMIN-D2-002]
+    added: []
+    modified: [USER-IMPORT-D2-002, USER-IMPORT-D2-010, AUTH-USER-ADMIN-D2-002]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Resolve quoted and ambiguous group names and ignore usernames supplied on existing-account rows.
+    - Revoke only group grants on transition to private and distinguish single current-account deletion.
+    - Display tenant or group capacity rejection details and suppress import for virtual tenants.
+    reason: Assert planner, persistence, error mapping, and UI behavior independently of the disposable PostgreSQL cases.
+    test_selectors:
+    - test/backend/services/test_user_import_transaction.py
+    - test/backend/database/test_knowledge_db.py
+    - test/backend/app/test_identity_role_endpoints.py
+    - frontend/tests/component/casResourceIdentity.test.tsx
+  notes: Verify user list scrolling, page size persistence, and navigation at two browser heights using 18 synthetic rows. The shared PostgreSQL cases cover import and account deletion without changing the existing managed user contract.

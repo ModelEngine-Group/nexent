@@ -1,0 +1,261 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+
+"""Projection, enrichment and binding helpers shared by ontology routes."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from nexent.core.concurrency import run_blocking
+
+from contracts.errors.exceptions import AppException
+from ext_components.aidp.apps.aidp_mgmt_common import _credentials
+from ext_components.aidp.database import aidp_permission_db
+from ext_components.aidp.services.aidp_ontology_binding_service import (
+    list_ontology_bindings_impl,
+)
+from ext_components.aidp.services.aidp_ontology_domain_service import (
+    create_ontology_relation_impl,
+    delete_ontology_relation_impl,
+    list_ontology_domains_impl,
+)
+from ext_components.aidp.services.aidp_ontology_metadata_service import (
+    list_ontology_metadata_fields_impl,
+)
+from ext_components.aidp.services.aidp_service import get_aidp_kb_impl
+
+
+logger = logging.getLogger("aidp_ontology_app")
+
+
+async def _load_bindings(
+    *,
+    domain_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Load every binding row for the domain.
+
+    The ontology page shows the complete binding set; the bind and unbind
+    routes enforce KB EDIT permission when the user acts on a row.
+    """
+    server_url, api_key = _credentials()
+    return await run_blocking(
+        "aidp-ontology-bindings",
+        list_ontology_bindings_impl,
+        server_url,
+        api_key,
+        domain_id=domain_id,
+        lane="control-io",
+        owner="config",
+    )
+
+
+def _enrich_bindings_sync(
+    rows: list[dict[str, Any]],
+    tenant_id: str,
+    domain_names: dict[str, str],
+    server_url: str,
+    api_key: str,
+) -> list[dict[str, Any]]:
+    enriched: list[dict[str, Any]] = []
+    for row in rows:
+        record = (
+            aidp_permission_db.get_permission_by_kb_id(row["kds_id"], tenant_id) or {}
+        )
+        kds_name = record.get("kds_name")
+        if not kds_name:
+            # A binding can outlive the local permission row (for example a
+            # KB created outside Nexent). Read its display name from AIDP so
+            # the management view does not degrade to bare identifiers.
+            try:
+                detail = get_aidp_kb_impl(server_url, api_key, row["kds_id"]) or {}
+                kds_name = detail.get("kds_name")
+            except Exception as error:  # noqa: BLE001 - name lookup is best effort
+                logger.warning(
+                    "AIDP binding KB name unavailable: kds_id=%s error=%s",
+                    row["kds_id"],
+                    error,
+                )
+        enriched.append(
+            {
+                "od_id": row["od_id"],
+                "od_name": domain_names.get(row["od_id"]),
+                "kds_id": row["kds_id"],
+                "kds_name": kds_name,
+            }
+        )
+    return enriched
+
+
+async def _binding_count(domain_id: str) -> int | None:
+    """Return the total binding count, or ``None`` when AIDP is unavailable."""
+    server_url, api_key = _credentials()
+    try:
+        rows = await run_blocking(
+            "aidp-ontology-binding-count",
+            list_ontology_bindings_impl,
+            server_url,
+            api_key,
+            domain_id=domain_id,
+            lane="control-io",
+            owner="config",
+        )
+        return len(rows)
+    except AppException as error:
+        logger.warning(
+            "AIDP binding count unavailable for domain %s: %s", domain_id, error
+        )
+        return None
+
+
+async def _domain_names(tenant_id: str) -> dict[str, str]:
+    server_url, api_key = _credentials()
+    try:
+        envelope = await run_blocking(
+            "aidp-ontology-domain-names",
+            list_ontology_domains_impl,
+            server_url,
+            api_key,
+            page=1,
+            page_size=100,
+            lane="control-io",
+            owner="config",
+        )
+    except AppException as error:
+        logger.warning("AIDP ontology domain names unavailable: %s", error)
+        return {}
+    names: dict[str, str] = {}
+    for item in envelope.get("value", []):
+        domain_id = item["domain_id"]
+        name = item.get("name")
+        if isinstance(name, str):
+            names[str(domain_id)] = name
+    return names
+
+
+def _optional_count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _domain_summary(
+    item: dict[str, Any], binding_count: int | None, *, domain_id: int
+) -> dict[str, Any]:
+    return {
+        "domain_id": str(domain_id),
+        "name": item.get("name"),
+        "description": item.get("description") or "",
+        "bound_kb_count": binding_count,
+        "metadata_count": _optional_count(item.get("metadata_count")),
+        "entity_count": _optional_count(item.get("entity_count")),
+        "rule_count": _optional_count(item.get("rule_count")),
+        "create_time": item.get("create_time"),
+        "update_time": item.get("update_time"),
+    }
+
+
+def _entity_summary(
+    item: dict[str, Any],
+    *,
+    entity_id: int | str,
+    kind: str | None = None,
+) -> dict[str, Any]:
+    raw_kind = item.get("kind") or kind
+    return {
+        "entity_id": str(entity_id),
+        "api_name": item.get("api_name"),
+        "display_name": item.get("display_name"),
+        "description": item.get("description") or "",
+        "kind": (raw_kind or "").lower() or None,
+        "type_id": item.get("type_id"),
+        "properties": item.get("properties") or [],
+        "primary_properties": item.get("primary_properties") or [],
+        "parent_entities": item.get("parent_entities") or [],
+        "synonym_entities": item.get("synonym_entities") or [],
+        "child_entities": item.get("child_entities") or [],
+        "create_time": item.get("create_time"),
+        "update_time": item.get("update_time"),
+    }
+
+
+async def _add_entity_relation(
+    server_url: str,
+    api_key: str,
+    domain_id: str,
+    relation: str,
+    source_id: str,
+    object_id: str,
+) -> None:
+    """Create one entity-to-entity relation; no current-state lookup."""
+    await run_blocking(
+        "aidp-ontology-relation-create",
+        create_ontology_relation_impl,
+        server_url,
+        api_key,
+        domain_id,
+        {
+            "api_name": relation,
+            "display_name": f"{source_id}_{object_id}",
+            "source_kind": "entity",
+            "source_id": int(source_id),
+            "object_kind": "entity",
+            "object_id": int(object_id),
+        },
+        lane="control-io",
+        owner="config",
+    )
+
+
+async def _remove_entity_relation(
+    server_url: str,
+    api_key: str,
+    domain_id: str,
+    relation_id: str,
+) -> None:
+    """Delete one relation by the id returned by AIDP."""
+    await run_blocking(
+        "aidp-ontology-relation-delete",
+        delete_ontology_relation_impl,
+        server_url,
+        api_key,
+        domain_id,
+        relation_id,
+        lane="control-io",
+        owner="config",
+    )
+
+
+def _rule_summary(item: dict[str, Any]) -> dict[str, Any]:
+    rule_id = item.get("rule_id")
+    return {
+        "rule_id": str(rule_id) if rule_id is not None else None,
+        "name": item.get("name"),
+        "description": item.get("description") or "",
+        "enabled": bool(item.get("enabled", True)),
+        "condition": item.get("condition"),
+        "action": item.get("action"),
+        "created_at": item.get("created_time"),
+        "updated_at": item.get("updated_time"),
+    }
+
+
+def _find_metadata_field(
+    fields: list[dict[str, Any]], field_ref: str
+) -> dict[str, Any] | None:
+    return next((item for item in fields if str(item["id"]) == field_ref), None)
+
+
+async def _load_metadata_fields(domain_id: str) -> list[dict[str, Any]]:
+    server_url, api_key = _credentials()
+    envelope = await run_blocking(
+        "aidp-ontology-metadata-list",
+        list_ontology_metadata_fields_impl,
+        server_url,
+        api_key,
+        domain_id,
+        page=1,
+        page_size=100,
+        lane="control-io",
+        owner="config",
+    )
+    return envelope["value"]

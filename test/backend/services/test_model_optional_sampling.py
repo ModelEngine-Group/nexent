@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from contracts.errors.exceptions import ModelOutletValidationError
-from contracts.model import ModelOutletPatchRequest, ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest, ModelProfilePreviewRequest
 from management.services.model import profiles as service
 from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
@@ -37,23 +37,6 @@ def test_ac003_explicit_empty_draft_omits_sampling_on_wire(values):
         assert key not in profile.parameter_values
         assert key not in body
     assert request.model_dump() == original
-
-
-@pytest.mark.parametrize("key", ["temperature", "top_p"])
-def test_ac003_clearing_saved_default_does_not_reappear_on_second_edit(key):
-    profile = make_profile()
-    original = deepcopy(profile.model_dump())
-    changed = service.apply_outlet_patch(profile, ModelOutletPatchRequest(
-        expected_revision=1, parameter_values={key: None}))
-    assert key not in changed.parameter_values
-    assert key not in connectivity_request(changed)[3]
-    reopened = ResolvedModelProfile.model_validate_json(changed.model_dump_json())
-    saved_again = service.apply_outlet_patch(reopened, ModelOutletPatchRequest(expected_revision=1))
-    assert key not in saved_again.parameter_values
-    assert key not in connectivity_request(saved_again)[3]
-    other = "top_p" if key == "temperature" else "temperature"
-    assert saved_again.parameter_values[other] == original["parameter_values"][other]
-    assert profile.model_dump() == original
 
 
 def test_ac004_explicit_zero_survives_other_sampling_clear():

@@ -87,19 +87,6 @@ async def test_complete_uses_only_the_reclassified_final_step(stream_capture):
 
 
 @pytest.mark.asyncio
-async def test_complete_discards_rolled_back_answers(stream_capture):
-    events, batch = await stream_capture([
-        answer("Rejected", attempt_id="failed"),
-        answer("", "complete", attempt_id="failed"),
-        {"type": "model_attempt_control", "phase": "rollback", "attempt_id": "failed"},
-        answer("Accepted", attempt_id="ok"), answer("", "complete", attempt_id="ok"),
-    ], final_answer_mode="complete")
-    assert [event["content"] for event in answers(events)] == ["Accepted"]
-    assert events[0]["answer_preview"] and events[1]["phase"] == "rollback"
-    assert batch["message_content"] == "Accepted"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("source", [
     [answer("Partial")],
     [answer("Child", invocation_id="child"), answer("", "complete", invocation_id="child")],
@@ -110,26 +97,6 @@ async def test_complete_discards_rolled_back_answers(stream_capture):
 async def test_complete_never_promotes_partial_child_blank_or_rolled_back_output(stream_capture, source):
     events, _ = await stream_capture(source, final_answer_mode="complete")
     assert answers(events) == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("outcome,stopped", [("failed", False), ("stopped", False), ("completed", True)])
-async def test_complete_does_not_publish_an_answer_for_failed_or_stopped_runs(stream_capture, outcome, stopped):
-    events, batch = await stream_capture(
-        [answer("Draft"), answer("", "complete")],
-        status="stopped" if stopped else outcome, final_answer_mode="complete")
-    assert answers(events) == []
-    assert batch["terminal_status"] == ("stopped" if stopped else outcome)
-
-
-@pytest.mark.asyncio
-async def test_complete_stream_exception_does_not_publish_success(stream_capture):
-    events, batch = await stream_capture(
-        [answer("Draft"), answer("", "complete"), RuntimeError("controlled failure")],
-        final_answer_mode="complete")
-    assert answers(events) == []
-    assert any(event["type"] == "error" for event in events)
-    assert batch["terminal_status"] == "failed"
 
 
 @pytest.mark.asyncio

@@ -14,6 +14,7 @@ import types
 import ast
 import re
 import zipfile
+from pathlib import Path
 
 # Python 3.14 removed the legacy AST alias still referenced by the service.
 if not hasattr(ast, "Num"):
@@ -149,6 +150,7 @@ nexent_skills_mock.SkillLoader = MockSkillLoader
 
 # Mock nexent.core.utils.observer for MessageObserver
 nexent_core_utils_mock = types.ModuleType('nexent.core.utils')
+nexent_core_utils_mock.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/utils")]
 nexent_core_utils_observer_mock = types.ModuleType('nexent.core.utils.observer')
 
 class MockMessageObserver:
@@ -176,6 +178,7 @@ TEST_LOCAL_SKILLS_DIR = os.path.abspath(os.path.join(os.getcwd(), ".pytest-tmp",
 consts_const_mock.CONTAINER_SKILLS_PATH = os.path.abspath(os.sep)
 consts_const_mock.OFFICIAL_SKILLS_ZIP_PATH = "/tmp/official-skills.zip"
 consts_const_mock.ROOT_DIR = "/tmp"
+consts_const_mock.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = False
 consts_const_mock.MAX_SKILL_UPLOAD_SIZE_MB = 10
 consts_const_mock.MAX_SKILL_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024
 consts_const_mock.CAN_EDIT_ALL_USER_ROLES = {"ADMIN"}
@@ -267,10 +270,10 @@ nexent_skills_skill_manager_mock.SkillManager = MockSkillManager
 # Set up utils mocks
 utils_mock = types.ModuleType('utils')
 utils_mock.__path__ = [os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../backend/utils"))]
-utils_prompt_template_utils_mock = types.ModuleType('management.services.agent.prompt')
+utils_prompt_template_utils_mock = types.ModuleType('nexent.core.agents.prompt.selection')
 utils_prompt_template_utils_mock.get_nl2skill_prompt_template = MagicMock(return_value={"system_prompt": "", "user_prompt": ""})
-utils_content_classifier_utils_mock = types.ModuleType('management.services.skill.classifier')
-utils_str_utils_mock = types.ModuleType('management.utils.serialization')
+utils_content_classifier_utils_mock = types.ModuleType('nexent.core.agents.output.skill_content_classifier')
+utils_str_utils_mock = types.ModuleType('infrastructure.rdb.serialization')
 utils_str_utils_mock.convert_list_to_string = MagicMock(
     side_effect=lambda items: "" if items is None else ",".join(str(item) for item in items)
 )
@@ -287,9 +290,9 @@ class MockContentClassifier:
 utils_content_classifier_utils_mock.ContentClassifier = MockContentClassifier
 sys.modules['utils'] = utils_mock
 
-sys.modules['management.services.agent.prompt'] = utils_prompt_template_utils_mock
-sys.modules['management.services.skill.classifier'] = utils_content_classifier_utils_mock
-sys.modules['management.utils.serialization'] = utils_str_utils_mock
+sys.modules['nexent.core.agents.prompt.selection'] = utils_prompt_template_utils_mock
+sys.modules['nexent.core.agents.output.skill_content_classifier'] = utils_content_classifier_utils_mock
+sys.modules['infrastructure.rdb.serialization'] = utils_str_utils_mock
 sys.modules['management.services.skill.naming'] = utils_skill_import_utils_mock
 
 # Set up database mocks
@@ -346,10 +349,10 @@ def mock_get_skill_by_name(skill_name, tenant_id=None):
 def mock_get_skill_by_id(skill_id, tenant_id=None):
     return None
 
-def mock_create_skill(skill_data, tenant_id=None):
+def mock_create_skill(skill_data, tenant_id=None, grant_items=None):
     return {"skill_id": 1, "name": skill_data.get("name", "unnamed")}
 
-def mock_update_skill(skill_name, skill_data, tenant_id=None, updated_by=None):
+def mock_update_skill(skill_name, skill_data, tenant_id=None, updated_by=None, grant_items=None):
     return {"skill_id": 1, "name": skill_name}
 
 def mock_delete_skill(skill_name, tenant_id=None, updated_by=None):
@@ -367,7 +370,7 @@ def mock_get_tool_names_by_ids(session, tool_ids):
 def mock_get_skill_with_tool_names(skill_name):
     return None
 
-def mock_update_skill_by_id(skill_id, skill_data, tenant_id=None, updated_by=None):
+def mock_update_skill_by_id(skill_id, skill_data, tenant_id=None, updated_by=None, grant_items=None):
     return {"skill_id": skill_id, "name": skill_data.get("name", "updated")}
 
 database_skill_db_mock.list_skills = mock_list_skills
@@ -426,6 +429,7 @@ sys.modules['agents.skill_creation_agent'] = agents_skill_creation_agent_mock
 # Now import the service module
 from management.services.skill import service as skill_service
 from management.services.skill import files as skill_support
+from tools.skill import configuration as skill_yaml
 from management.services.skill import params as skill_params
 
 @pytest.fixture(autouse=True)
@@ -459,8 +463,22 @@ from management.services.skill.service import (
 )
 from management.services.skill import files as skill_files
 from management.services.skill import permission as skill_permission
-from management.services.skill import params as skill_params
 from management.services.skill import transfer as skill_transfer
+
+import permission.authorization.rbac as rbac
+from permission.authorization.grants import GrantAction
+from test.common.skill_grants import SkillGrants
+
+
+@pytest.fixture(autouse=True)
+def skill_grants(mocker, monkeypatch):
+    """Grants are served from memory; the caller is an ordinary member unless a test says otherwise."""
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    mocker.patch.object(skill_service, "get_user_role_by_tenant", return_value="USER")
+    mocker.patch.object(skill_permission, "get_user_role_by_tenant", return_value="USER")
+    return SkillGrants(mocker, full_scope_roles=None)
+
 
 # The full suite may import this module before the local ``consts`` stubs above
 # are installed.  Pin the module-level safety root to the test-owned directory
@@ -481,167 +499,84 @@ def create_test_service(tenant_id="test-tenant"):
 
 
 # ===== Helper Functions Tests =====
-class TestSkillGroupPermissions:
-    def test_official_skill_is_visible_to_all_tenant_users(self):
-        official_skill = {
-            "source": "official",
-            "created_by": "another-user",
-            "group_ids": [],
-            "ingroup_permission": "PRIVATE",
-        }
+class TestSkillAccess:
+    """Access comes from the grant table; the group columns on a skill row grant nothing."""
 
-        assert skill_service.can_view_skill(
-            skill=official_skill,
-            user_id="user-1",
-            user_role="USER",
-            user_group_ids=set(),
-        ) is True
-        assert skill_service.can_view_skill(
-            skill=official_skill,
-            user_id="dev-1",
-            user_role="DEV",
-            user_group_ids=set(),
-        ) is True
+    SKILL = {
+        "skill_id": 7,
+        "name": "shared",
+        "tenant_id": "test-tenant",
+        "created_by": "owner",
+        "source": "custom",
+        "group_ids": "10",
+        "ingroup_permission": "EDIT",
+    }
 
-    def test_group_permission_helpers_handle_edit_read_only_and_private(self):
-        group_skill = {
-            "created_by": "creator",
-            "group_ids": "10,invalid,20",
-            "ingroup_permission": "EDIT",
-        }
+    @pytest.mark.parametrize("user_id", ["user-1", "dev-1"])
+    def test_an_official_skill_stays_readable_for_every_tenant_member(self, user_id):
+        official = dict(self.SKILL, source="official")
 
-        assert skill_permission._to_group_id_set(group_skill["group_ids"]) == {10, 20}
-        assert skill_service.can_view_skill(
-            skill=group_skill,
-            user_id="member",
-            user_role="DEV",
-            user_group_ids={10},
-        ) is True
-        assert skill_service.resolve_skill_permission(
-            skill=group_skill,
-            user_id="member",
-            user_role="DEV",
-            user_group_ids={10},
-        ) == "EDIT"
+        assert skill_permission.skill_access(official, user_id) == "view"
+        assert skill_permission._can_edit_skill(official, user_id) is False
 
-        group_skill["ingroup_permission"] = "READ_ONLY"
-        assert skill_service.resolve_skill_permission(
-            skill=group_skill,
-            user_id="member",
-            user_role="DEV",
-            user_group_ids={10},
-        ) == "READ_ONLY"
+    def test_no_user_has_no_access(self):
+        assert skill_permission.skill_access(dict(self.SKILL, source="official"), None) is None
+        assert skill_permission._can_edit_skill(self.SKILL, None) is False
 
-        group_skill["ingroup_permission"] = "PRIVATE"
-        assert skill_service.can_view_skill(
-            skill=group_skill,
-            user_id="member",
-            user_role="DEV",
-            user_group_ids={10},
-        ) is False
+    def test_the_group_columns_of_a_skill_row_grant_nothing(self, skill_grants):
+        # The caller belongs to the group the columns name, and still holds no grant.
+        skill_grants.join("member", 10, tenant_id="test-tenant")
 
-    def test_group_permission_helpers_preserve_creator_and_admin_access(self):
-        private_skill = {
-            "created_by": "creator",
-            "group_ids": [],
-            "ingroup_permission": "PRIVATE",
-        }
+        assert skill_permission.skill_access(self.SKILL, "member") is None
+        assert skill_permission._can_edit_skill(self.SKILL, "member") is False
 
-        assert skill_service.can_view_skill(
-            skill=private_skill,
-            user_id="creator",
-            user_role="DEV",
-            user_group_ids=set(),
-        ) is True
-        assert skill_service.resolve_skill_permission(
-            skill=private_skill,
-            user_id="admin",
-            user_role="ADMIN",
-            user_group_ids=set(),
-        ) == "EDIT"
+    @pytest.mark.parametrize("action", ["view", "edit"])
+    def test_a_grant_decides_viewing_and_editing(self, skill_grants, action):
+        skill_grants.grant(7, action, group_id=10, tenant_id="test-tenant", user_id="member")
 
-    def test_group_permission_helpers_reject_unmatched_groups_and_normalize_lists(self):
-        skill = {
-            "created_by": "creator",
-            "group_ids": [10, "20", "invalid"],
-            "ingroup_permission": "EDIT",
-        }
+        assert skill_permission.skill_access(self.SKILL, "member") == action
+        assert skill_permission.skill_access_map(
+            [self.SKILL], user_id="member", tenant_id="test-tenant"
+        ) == {7: action}
+        assert skill_permission._can_edit_skill(self.SKILL, "member") is (action == "edit")
 
-        assert skill_permission._to_group_id_set(skill["group_ids"]) == {10, 20}
-        assert skill_permission._to_group_id_set(None) == set()
-        assert skill_service.can_view_skill(
-            skill=skill,
-            user_id="outsider",
-            user_role="DEV",
-            user_group_ids={30},
-        ) is False
-        assert skill_service.resolve_skill_permission(
-            skill=skill,
-            user_id="outsider",
-            user_role="DEV",
-            user_group_ids={30},
-        ) == "READ_ONLY"
+    def test_a_grant_kept_for_another_tenant_grants_nothing(self, skill_grants):
+        skill_grants.grant(7, "edit", tenant_id="other-tenant", user_id="member")
 
-    def test_default_group_permission_does_not_override_explicit_values(self, mocker):
-        skill_data = {
-            "group_ids": [99],
-            "ingroup_permission": "READ_ONLY",
-        }
-        query_groups = mocker.patch(
-            'management.services.skill.permission.query_group_ids_by_user',
-            return_value=[10],
-        )
+        assert skill_permission.skill_access(self.SKILL, "member") is None
 
-        skill_service._apply_default_skill_permission_fields(skill_data, "user-1")
+    def test_access_is_gone_once_the_grant_is_revoked(self, skill_grants):
+        skill_grants.grant(7, "edit", tenant_id="test-tenant", user_id="member")
+        assert skill_permission._can_edit_skill(self.SKILL, "member") is True
 
-        assert skill_data == {
-            "group_ids": [99],
-            "ingroup_permission": "READ_ONLY",
-        }
-        query_groups.assert_not_called()
+        skill_grants.revoke(7, tenant_id="test-tenant")
 
-    def test_default_group_permission_uses_creator_groups(self, mocker):
-        skill_data = {}
-        mocker.patch(
-            'management.services.skill.permission.query_group_ids_by_user',
-            return_value=[10, 20],
-        )
+        assert skill_permission.skill_access(self.SKILL, "member") is None
 
-        skill_service._apply_default_skill_permission_fields(skill_data, "user-1")
+    def test_the_creator_edits_without_a_grant(self):
+        assert skill_permission.skill_access(self.SKILL, "owner") == "edit"
 
-        assert skill_data == {
-            "group_ids": "10,20",
-            "ingroup_permission": "EDIT",
-        }
+    def test_an_update_refuses_an_invisible_skill_as_not_found_and_a_viewer_as_forbidden(
+        self, skill_grants
+    ):
+        with pytest.raises(skill_permission.SkillException, match="Skill not found: shared"):
+            skill_permission._require_editable_skill(self.SKILL, "shared", "member")
 
-    def test_default_group_permission_skips_anonymous_user(self, mocker):
-        query_groups = mocker.patch(
-            'management.services.skill.permission.query_group_ids_by_user',
-        )
+        skill_grants.grant(7, "view", tenant_id="test-tenant", user_id="member")
+        with pytest.raises(skill_permission.ForbiddenError, match="Not authorized to update this skill"):
+            skill_permission._require_editable_skill(self.SKILL, "shared", "member")
 
-        skill_data = {}
-        skill_service._apply_default_skill_permission_fields(skill_data, None)
+        skill_grants.grant(7, "edit", tenant_id="test-tenant", user_id="member")
+        skill_permission._require_editable_skill(self.SKILL, "shared", "member")
 
-        assert skill_data == {}
-        query_groups.assert_not_called()
+    def test_only_the_creator_and_a_full_scope_role_manage_the_grants(self, skill_grants, mocker):
+        skill_grants.grant(7, "edit", tenant_id="test-tenant", user_id="editor")
 
-    def test_can_edit_skill_requires_user_and_allows_group_editor(self, mocker):
-        skill = {
-            "created_by": "owner",
-            "group_ids": [10],
-            "ingroup_permission": "EDIT",
-        }
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "DEV"},
-        )
-        mocker.patch(
-            'management.services.skill.permission.query_group_ids_by_user',
-            return_value=[10],
-        )
-
-        assert skill_service._can_edit_skill(skill, None) is False
-        assert skill_service._can_edit_skill(skill, "group-editor") is True
+        assert skill_permission._can_manage_skill_access(self.SKILL, "editor") is False
+        assert skill_permission._can_manage_skill_access(self.SKILL, None) is False
+        assert skill_permission._can_manage_skill_access(self.SKILL, "owner") is True
+        mocker.patch.object(skill_permission, "get_user_role_by_tenant", return_value="ADMIN")
+        assert skill_permission._can_manage_skill_access(self.SKILL, "admin") is True
 
 
 class TestNormalizeZipEntryPath:
@@ -830,62 +765,56 @@ class TestSkillServiceListSkills:
         with pytest.raises(Exception):
             service.list_skills()
 
-    def test_list_skills_filters_by_creator_group_and_private_permission(self, mocker):
+    def test_list_skills_shows_the_callers_own_and_granted_skills_only(self, mocker, skill_grants):
         mocker.patch(
             'management.services.skill.service.skill_db.list_skills',
             return_value=[
                 {
                     "skill_id": 1,
                     "name": "own-private",
+                    "tenant_id": "test-tenant",
                     "created_by": "user-1",
-                    "group_ids": [],
-                    "ingroup_permission": "PRIVATE",
                 },
                 {
                     "skill_id": 2,
-                    "name": "group-read-only",
+                    "name": "shared-read-only",
+                    "tenant_id": "test-tenant",
                     "created_by": "user-2",
-                    "group_ids": [10],
-                    "ingroup_permission": "READ_ONLY",
                 },
                 {
                     "skill_id": 3,
-                    "name": "group-edit",
+                    "name": "shared-edit",
+                    "tenant_id": "test-tenant",
                     "created_by": "user-2",
-                    "group_ids": [10],
-                    "ingroup_permission": "EDIT",
                 },
                 {
                     "skill_id": 4,
-                    "name": "group-private",
+                    "name": "legacy-columns-only",
+                    "tenant_id": "test-tenant",
                     "created_by": "user-2",
                     "group_ids": [10],
-                    "ingroup_permission": "PRIVATE",
+                    "ingroup_permission": "EDIT",
                 },
                 {
                     "skill_id": 5,
-                    "name": "different-group",
+                    "name": "granted-to-another-user",
+                    "tenant_id": "test-tenant",
                     "created_by": "user-2",
-                    "group_ids": [20],
-                    "ingroup_permission": "EDIT",
                 },
             ],
         )
-        mocker.patch(
-            'management.services.skill.service.query_group_ids_by_user',
-            return_value=[10],
-        )
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "DEV"},
-        )
+        # The caller belongs to the group the legacy columns of skill 4 name; that grants nothing.
+        skill_grants.join("user-1", 10, tenant_id="test-tenant")
+        skill_grants.grant(2, "view", tenant_id="test-tenant", user_id="user-1")
+        skill_grants.grant(3, "edit", tenant_id="test-tenant", user_id="user-1")
+        skill_grants.grant(5, "edit", group_id=20, tenant_id="test-tenant", user_id="someone-else")
 
         result = create_test_service().list_visible_skills(user_id="user-1")
 
         assert [skill["name"] for skill in result] == [
             "own-private",
-            "group-read-only",
-            "group-edit",
+            "shared-read-only",
+            "shared-edit",
         ]
         assert [skill["permission"] for skill in result] == [
             "EDIT",
@@ -900,19 +829,14 @@ class TestSkillServiceListSkills:
                 {
                     "skill_id": 1,
                     "name": "private-skill",
+                    "tenant_id": "test-tenant",
                     "created_by": "user-2",
-                    "group_ids": [],
-                    "ingroup_permission": "PRIVATE",
                 }
             ],
         )
         mocker.patch(
-            'management.services.skill.service.query_group_ids_by_user',
-            return_value=[],
-        )
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "ADMIN"},
+            'management.services.skill.service.get_user_role_by_tenant',
+            return_value="ADMIN",
         )
 
         result = create_test_service().list_visible_skills(user_id="admin-1")
@@ -923,6 +847,7 @@ class TestSkillServiceListSkills:
     def test_list_visible_skill_permission_summaries_uses_lightweight_query(
         self,
         mocker,
+        skill_grants,
     ):
         list_summaries = mocker.patch(
             'management.services.skill.service.skill_db.list_skill_permission_summaries',
@@ -931,31 +856,26 @@ class TestSkillServiceListSkills:
                 {
                     "skill_id": 1,
                     "created_by": "user-1",
-                    "group_ids": [],
-                    "ingroup_permission": "PRIVATE",
+                    "tenant_id": "test-tenant",
                 },
                 {
                     "skill_id": 2,
                     "created_by": "user-2",
+                    "tenant_id": "test-tenant",
                     "group_ids": [10],
                     "ingroup_permission": "READ_ONLY",
                 },
                 {
                     "skill_id": 3,
                     "created_by": "user-2",
+                    "tenant_id": "test-tenant",
                     "group_ids": [20],
                     "ingroup_permission": "EDIT",
                 },
             ],
         )
-        mocker.patch(
-            'management.services.skill.service.query_group_ids_by_user',
-            return_value=[10],
-        )
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "DEV"},
-        )
+        skill_grants.grant(2, "view", group_id=10, tenant_id="test-tenant", user_id="user-1")
+        skill_grants.grant(3, "edit", group_id=20, tenant_id="test-tenant", user_id="someone-else")
 
         result = create_test_service().list_visible_skill_permission_summaries(
             user_id="user-1",
@@ -973,13 +893,9 @@ class TestSkillServiceListSkills:
             create=True,
             return_value=[],
         )
-        mocker.patch(
-            'management.services.skill.service.query_group_ids_by_user',
-            return_value=[],
-        )
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "DEV"},
+        role_lookup = mocker.patch(
+            'management.services.skill.service.get_user_role_by_tenant',
+            return_value="USER",
         )
 
         result = create_test_service().list_visible_skill_permission_summaries(
@@ -989,6 +905,8 @@ class TestSkillServiceListSkills:
 
         assert result == []
         list_summaries.assert_called_once_with("explicit-tenant")
+        # The caller's role is read within the tenant whose skills are listed.
+        role_lookup.assert_called_once_with(user_id="user-1", tenant_id="explicit-tenant")
 
     def test_list_visible_skill_permission_summaries_requires_tenant(self):
         service = create_test_service(tenant_id=None)
@@ -1060,6 +978,40 @@ class TestSkillServiceGetSkillById:
         result = service.get_skill_by_id(999, tenant_id="test-tenant")
 
         assert result is None
+
+
+class TestSkillServiceGetSkillVisibilityMetadata:
+    @pytest.mark.parametrize(
+        "metadata", [{"tenant_id": "tenant-1"}, None], ids=["found", "missing"]
+    )
+    def test_returns_metadata_for_the_bound_tenant(self, mocker, metadata):
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_visibility_metadata",
+            return_value=metadata,
+            create=True,
+        )
+        service = create_test_service(tenant_id="tenant-1")
+
+        assert service.get_skill_visibility_metadata("demo") == metadata
+
+        lookup.assert_called_once_with("demo", "tenant-1")
+
+    def test_wraps_repository_errors(self, mocker):
+        cause = RuntimeError("database unavailable")
+        lookup = mocker.patch.object(
+            skill_service.skill_db,
+            "get_skill_visibility_metadata",
+            side_effect=cause,
+            create=True,
+        )
+        service = create_test_service(tenant_id="tenant-1")
+
+        with pytest.raises(SkillException, match="Failed to get skill: database unavailable") as error:
+            service.get_skill_visibility_metadata("demo")
+
+        lookup.assert_called_once_with("demo", "tenant-1")
+        assert error.value.__cause__ is cause
 
 
 class TestSkillServiceCreateSkill:
@@ -1211,7 +1163,7 @@ class TestSkillServiceCreateSkillFromFile:
         )
         monkeypatch.setattr(
             skill_service.skill_db, "create_skill",
-            lambda data, _tenant_id: {"skill_id": 1, "name": data["name"]},
+            lambda data, _tenant_id, **_kwargs: {"skill_id": 1, "name": data["name"]},
         )
         service.skill_manager = MagicMock()
 
@@ -1359,19 +1311,22 @@ class TestSkillServiceUpdateSkill:
 
             assert result["description"] == "updated"
 
-    def test_update_skill_rejects_user_without_edit_permission(self, mocker):
+    def test_update_skill_rejects_user_without_edit_permission(self, mocker, skill_grants):
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_name",
-            return_value={"skill_id": 1, "name": "existing", "created_by": "owner"},
+            return_value={
+                "skill_id": 1,
+                "name": "existing",
+                "tenant_id": "test-tenant",
+                "created_by": "owner",
+            },
         )
-        mocker.patch(
-            "management.services.skill.service._can_edit_skill",
-            return_value=False,
-        )
-
+        persist = mocker.patch("management.services.skill.service.skill_db.update_skill")
         service = SkillService(tenant_id="test-tenant")
 
-        with pytest.raises(skill_service.ForbiddenError):
+        # A viewer may see the skill but may not change it.
+        skill_grants.grant(1, "view", tenant_id="test-tenant", user_id="viewer")
+        with pytest.raises(skill_service.ForbiddenError, match="Not authorized to update this skill"):
             service.update_skill(
                 "existing",
                 {"description": "updated"},
@@ -1379,34 +1334,62 @@ class TestSkillServiceUpdateSkill:
                 user_id="viewer",
             )
 
-    def test_update_skill_rejects_access_change_from_group_editor(self, mocker):
+        # A user without a grant is answered as if the skill did not exist.
+        with pytest.raises(skill_service.SkillException, match="Skill not found: existing"):
+            service.update_skill(
+                "existing",
+                {"description": "updated"},
+                tenant_id="test-tenant",
+                user_id="stranger",
+            )
+
+        persist.assert_not_called()
+
+    def test_update_skill_rejects_access_change_from_group_editor(self, mocker, skill_grants):
+        """An ``edit`` grant allows changing the content, not who may use the skill."""
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_name",
             return_value={
                 "skill_id": 1,
                 "name": "existing",
+                "tenant_id": "test-tenant",
                 "created_by": "owner",
-                "group_ids": [1, 2],
+                "group_ids": "1,2",
                 "ingroup_permission": "EDIT",
             },
         )
-        mocker.patch(
-            "management.services.skill.service._can_edit_skill", return_value=True
+        skill_grants.grant(1, "edit", group_id=1, tenant_id="test-tenant", user_id="editor")
+        skill_grants.grant(1, "edit", group_id=2, tenant_id="test-tenant", user_id="editor")
+        persist = mocker.patch(
+            "management.services.skill.service.skill_db.update_skill",
+            return_value={"skill_id": 1, "name": "existing", "description": "updated"},
         )
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "DEV"},
+        service = SkillService(tenant_id="test-tenant")
+        service._enrich_configs_from_yaml = lambda result: result
+
+        # The content alone may change, and the stored grants are left as they are.
+        result = service.update_skill(
+            "existing", {"description": "updated"}, user_id="editor"
         )
 
-        with pytest.raises(
-            skill_service.ForbiddenError,
-            match="Not authorized to update skill access",
-        ):
-            SkillService(tenant_id="test-tenant").update_skill(
-                "existing",
-                {"description": "updated", "group_ids": [1]},
-                user_id="group-editor",
-            )
+        assert result["description"] == "updated"
+        persist.assert_called_once_with(
+            "existing", {"description": "updated"}, "test-tenant", updated_by="editor", grant_items=None
+        )
+
+        # Removing a group is an access change, whether the legacy fields or ``grant`` state it.
+        for change in ({"group_ids": [1]}, {"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "edit"}]}}):
+            with pytest.raises(
+                skill_service.ForbiddenError,
+                match="Not authorized to update skill access",
+            ):
+                service.update_skill(
+                    "existing",
+                    dict(change, description="updated"),
+                    user_id="editor",
+                )
+
+        assert persist.call_count == 1
 
     def test_update_skill_with_params(self, mocker):
         mocker.patch(
@@ -1443,15 +1426,17 @@ class TestSkillServiceUpdateSkill:
 class TestSkillServiceDeleteSkill:
     """Test SkillService.delete_skill method."""
 
-    @pytest.mark.parametrize("caller", ["another-user", None])
-    def test_delete_skill_checks_ownership_before_side_effects(self, mocker, caller):
-        mocker.patch.object(skill_permission, "_get_user_role", return_value=("USER",))
-        mocker.patch.object(skill_permission, "query_group_ids_by_user", return_value=[1])
+    @pytest.mark.parametrize("caller", ["group-member", "grant-holder", None])
+    def test_delete_skill_requires_the_creator_or_a_full_scope_role(self, mocker, skill_grants, caller):
+        """Membership in the legacy group and any grant do not allow a delete."""
+        skill_grants.join("group-member", 1, tenant_id="test-tenant")
+        skill_grants.grant(1, "edit", group_id=1, tenant_id="test-tenant", user_id="grant-holder")
         lookup = mocker.patch.object(
             skill_service.skill_db,
             "get_skill_by_name",
             return_value={
                 "skill_id": 1,
+                "tenant_id": "test-tenant",
                 "created_by": "admin-user",
                 "group_ids": [1],
                 "ingroup_permission": "EDIT",
@@ -1469,7 +1454,7 @@ class TestSkillServiceDeleteSkill:
         delete.assert_not_called()
 
     def test_delete_skill_allows_existing_tenant_manager(self, mocker):
-        mocker.patch.object(skill_permission, "_get_user_role", return_value=("ADMIN",))
+        mocker.patch.object(skill_permission, "get_user_role_by_tenant", return_value="ADMIN")
         mocker.patch.object(
             skill_service.skill_db,
             "get_skill_by_name",
@@ -1781,41 +1766,23 @@ class TestSkillServiceGetSkillContent:
         assert result == ""
 
 
+@pytest.fixture
+def save_skill_binding(monkeypatch):
+    binding = MagicMock()
+    module = types.ModuleType("management.services.skill.shared_tool")
+    module.save_skill_binding = binding
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return binding
+
+
 class TestSkillServiceSkillInstances:
     """Test SkillService skill instance methods."""
 
-    def test_create_or_update_skill_instance_success(self):
-        """Test creating/updating skill instance."""
-        from management.db.skill import repository as skill_db_module
-        original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
-
-        mock_result = {
-            "skill_instance_id": 1,
-            "skill_id": 1,
-            "agent_id": 1,
-            "enabled": True
-        }
-
-        # Only test if the function exists in the real module
-        if original_func is not None:
-            setattr(skill_db_module, 'create_or_update_skill_by_skill_info', lambda *args, **kwargs: mock_result)
-            try:
-                service = SkillService()
-                service._overlay_params_from_local_config_yaml = lambda x: x
-
-                skill_info = {"skill_id": 1, "agent_id": 1, "enabled": True}
-                result = service.create_or_update_skill_instance(
-                    skill_info=skill_info,
-                    tenant_id="tenant1",
-                    user_id="user1"
-                )
-
-                assert result["skill_instance_id"] == 1
-            finally:
-                setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
-        else:
-            # Skip if real module not available
-            pytest.skip("management.db.skill.repository module not fully available")
+    def test_create_or_update_skill_instance_success(self, save_skill_binding):
+        skill_info = {"skill_id": 1, "agent_id": 1, "enabled": True}
+        result = SkillService().create_or_update_skill_instance(skill_info, "tenant1", "user1")
+        save_skill_binding.assert_called_once_with(skill_info, "tenant1", "user1", version_no=0)
+        assert result is save_skill_binding.return_value
 
     def test_list_skill_instances_returns_list(self):
         """Test listing skill instances returns list."""
@@ -2550,19 +2517,21 @@ description: Updated via MD
 
         assert result["description"] == "updated"
 
-    def test_update_from_file_rejects_user_without_edit_permission(self, mocker):
+    def test_update_from_file_rejects_user_without_edit_permission(self, mocker, skill_grants):
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_name",
-            return_value={"skill_id": 1, "name": "existing", "created_by": "owner"},
+            return_value={
+                "skill_id": 1,
+                "name": "existing",
+                "tenant_id": "test-tenant",
+                "created_by": "owner",
+            },
         )
-        mocker.patch(
-            "management.services.skill.service._can_edit_skill",
-            return_value=False,
-        )
-
+        persist = mocker.patch("management.services.skill.service.skill_db.update_skill")
+        skill_grants.grant(1, "view", tenant_id="test-tenant", user_id="viewer")
         service = SkillService(tenant_id="test-tenant")
 
-        with pytest.raises(skill_service.ForbiddenError):
+        with pytest.raises(skill_service.ForbiddenError, match="Not authorized to update this skill"):
             service.update_skill_from_file(
                 "existing",
                 b"---\nname: existing\n---",
@@ -2570,16 +2539,20 @@ description: Updated via MD
                 user_id="viewer",
             )
 
-    def test_update_from_file_allows_user_with_edit_permission(self, mocker):
+        persist.assert_not_called()
+
+    def test_update_from_file_allows_user_with_edit_permission(self, mocker, skill_grants):
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_name",
-            return_value={"skill_id": 1, "name": "existing", "created_by": "owner"},
+            return_value={
+                "skill_id": 1,
+                "name": "existing",
+                "tenant_id": "test-tenant",
+                "created_by": "owner",
+            },
         )
-        can_edit = mocker.patch(
-            "management.services.skill.service._can_edit_skill",
-            return_value=True,
-        )
-        mocker.patch(
+        skill_grants.grant(1, "edit", tenant_id="test-tenant", user_id="editor")
+        persist = mocker.patch(
             "management.services.skill.service.skill_db.update_skill",
             return_value={"skill_id": 1, "name": "existing"},
         )
@@ -2595,10 +2568,12 @@ description: Updated via MD
             "existing",
             b"---\nname: existing\n---\n# Content",
             file_type="md",
-            user_id="group-editor",
+            user_id="editor",
         )
 
-        can_edit.assert_called_once()
+        persist.assert_called_once()
+        # Replacing the content leaves the grants untouched.
+        assert "grant_items" not in persist.call_args.kwargs
 
     def test_update_from_zip(self, mocker):
         import zipfile
@@ -3348,26 +3323,10 @@ class TestGetSkillScripts:
 class TestSkillInstanceMethods:
     """Test skill instance methods."""
 
-    def test_create_or_update_skill_instance_returns_dict(self):
-        from management.db.skill import repository as skill_db_module
-        original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
-
-        if original_func is not None:
-            setattr(skill_db_module, 'create_or_update_skill_by_skill_info', lambda *args, **kwargs: {
-                "skill_instance_id": 1, "skill_id": 1, "agent_id": 1, "enabled": True
-            })
-            try:
-                service = SkillService()
-                result = service.create_or_update_skill_instance(
-                    skill_info={"skill_id": 1, "enabled": True},
-                    tenant_id="tenant1",
-                    user_id="user1"
-                )
-                assert "skill_instance_id" in result
-            finally:
-                setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
-        else:
-            pytest.skip("management.db.skill.repository module not fully available")
+    def test_create_or_update_skill_instance_returns_dict(self, save_skill_binding):
+        save_skill_binding.return_value = {"skill_instance_id": 1}
+        result = SkillService().create_or_update_skill_instance({"skill_id": 1}, "tenant1", "user1")
+        assert result == {"skill_instance_id": 1}
 
     def test_list_skill_instances_returns_empty(self):
         from management.db.skill import repository as skill_db_module
@@ -4845,27 +4804,11 @@ class TestSkillServiceGetSkillInstance:
 class TestSkillServiceCreateOrUpdateSkillInstance:
     """Test create_or_update_skill_instance."""
 
-    def test_create_or_update_skill_instance(self):
-        """Test creating/updating skill instance."""
-        from management.db.skill import repository as skill_db_module
-        original_func = getattr(skill_db_module, 'create_or_update_skill_by_skill_info', None)
+    def test_create_or_update_skill_instance(self, save_skill_binding):
+        skill_info = {"skill_id": 1, "agent_id": 1, "enabled": False}
+        SkillService().create_or_update_skill_instance(skill_info, "tenant1", "user1", version_no=3)
 
-        if original_func is not None:
-            setattr(skill_db_module, 'create_or_update_skill_by_skill_info', lambda *args, **kwargs: {
-                "skill_instance_id": 1, "skill_id": 1, "enabled": True
-            })
-            try:
-                service = SkillService()
-                result = service.create_or_update_skill_instance(
-                    skill_info={"skill_id": 1, "enabled": True},
-                    tenant_id="tenant1",
-                    user_id="user1"
-                )
-                assert "skill_instance_id" in result
-            finally:
-                setattr(skill_db_module, 'create_or_update_skill_by_skill_info', original_func)
-        else:
-            pytest.skip("management.db.skill.repository module not fully available")
+        save_skill_binding.assert_called_once_with(skill_info, "tenant1", "user1", version_no=3)
 
 
 class TestUploadZipFilesWithZipError:
@@ -4982,7 +4925,7 @@ class TestUploadZipFilesWithZipError:
             skill_service.skill_db,
             "create_skill",
             return_value={"skill_id": 42, "name": "new-skill"},
-        ), patch.object(
+        ) as mock_create, patch.object(
             skill_service,
             "_read_schema_yaml_from_zip",
             return_value=None,
@@ -5002,6 +4945,7 @@ class TestUploadZipFilesWithZipError:
             )
 
         assert result["skill_id"] == 42
+        assert mock_create.call_args.args[0]["source"] == "import"
         override = mock_upload.call_args.kwargs["file_overrides"]["SKILL.md"].decode("utf-8")
         assert 'name: "new-skill"\n' in override
         assert "author: Example Author\n" in override
@@ -5129,6 +5073,78 @@ class TestUploadZipFilesWithZipError:
 
 class TestSkillServiceExportSkillsByNames:
     """Test SkillService.export_skills_by_names."""
+
+    @pytest.mark.parametrize("source,creator,groups", [
+        ("custom", "viewer", []),
+        ("repository", "viewer", []),
+        ("custom", "other", [4]),
+        ("custom", "other", []),
+        ("official", "other", []),
+    ])
+    def test_export_visible_skill_preserves_the_saved_package(self, tmp_path, mocker, source, creator, groups, skill_grants):
+        directory = tmp_path / "example"
+        scripts = directory / "scripts"
+        scripts.mkdir(parents=True)
+        guide = "---\nname: example\ndescription: Example skill\n---\n\nExample guide"
+        (directory / "SKILL.md").write_bytes(guide.encode())
+        (scripts / "example.txt").write_bytes(b"saved file")
+        lookup = mocker.patch(
+            "management.services.skill.service.skill_db.get_skill_by_id",
+            return_value={
+                "skill_id": 5, "tenant_id": "tenant-1",
+                "name": "example", "created_by": creator, "source": source,
+                "group_ids": groups, "ingroup_permission": "READ_ONLY",
+            },
+        )
+        if groups:
+            skill_grants.grant(5, "view", group_id=4, tenant_id="tenant-1", user_id="viewer")
+        elif source == "custom" and creator != "viewer":
+            skill_grants.share_with_tenant(5, "view", tenant_id="tenant-1")
+        service = SkillService()
+        service.skill_manager = MagicMock(local_skills_dir=str(tmp_path))
+        service.skill_manager.resolve_tenant_dir.return_value = str(tmp_path)
+
+        with patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path)):
+            archive = service.export_visible_skill(5, "viewer", "tenant-1")
+
+        lookup.assert_called_once_with(5, "tenant-1")
+        with zipfile.ZipFile(io.BytesIO(archive)) as files:
+            assert files.read("example/SKILL.md").decode() == guide
+            assert files.read("example/scripts/example.txt") == b"saved file"
+
+        mocker.patch("management.services.skill.service.skill_db.get_skill_by_name", return_value=None)
+        create = mocker.patch(
+            "management.services.skill.service.skill_db.create_skill",
+            return_value={"skill_id": 6, "name": "example"},
+        )
+        importer = SkillService()
+        import_dir = tmp_path / "imported"
+        import_dir.mkdir()
+        importer.skill_manager = MagicMock(local_skills_dir=str(import_dir))
+        importer.skill_manager.resolve_tenant_dir.return_value = str(import_dir)
+        importer._overlay_params_from_local_config_yaml = lambda skill: skill
+        with patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path)):
+            imported = importer.create_skill_from_file(archive, file_type="zip", tenant_id="tenant-2")
+        assert imported["name"] == "example"
+        create.assert_called_once()
+
+    @pytest.mark.parametrize("permission,groups", [("PRIVATE", [4]), ("READ_ONLY", [5])])
+    def test_export_visible_skill_rejects_invisible_skills_before_packaging(self, mocker, permission, groups, skill_grants):
+        mocker.patch(
+            "management.services.skill.service.skill_db.get_skill_by_id",
+            return_value={
+                "skill_id": 5, "tenant_id": "tenant-1",
+                "name": "example", "created_by": "other", "source": "custom",
+                "group_ids": groups, "ingroup_permission": permission,
+            },
+        )
+        skill_grants.join("viewer", 4, tenant_id="tenant-1")
+        if permission == "READ_ONLY":
+            skill_grants.grant(5, "view", group_id=5, tenant_id="tenant-1", user_id="other")
+        pack = mocker.patch.object(SkillService, "export_skills_by_names")
+        with pytest.raises(skill_service.ForbiddenError):
+            SkillService().export_visible_skill(5, "viewer", "tenant-1")
+        pack.assert_not_called()
 
     def test_export_skips_missing_local_dir_without_db_record(self, tmp_path, mocker):
         """Test export skips a missing local skill when no DB snapshot exists."""
@@ -5914,7 +5930,7 @@ class TestUpdateSkillListAsync:
                 patch('management.services.skill.files.SkillManager', return_value=mock_skill_manager), \
                 patch('management.services.skill.files.CONTAINER_SKILLS_PATH', TEST_LOCAL_SKILLS_DIR), \
                 patch('management.services.skill.service.skill_db.upsert_scanned_skills', create=True) as mock_upsert:
-            await skill_service.update_skill_list(
+            await skill_transfer.update_skill_list(
                 tenant_id="test-tenant",
                 user_id="test-user"
             )
@@ -5947,7 +5963,7 @@ class TestUpdateSkillListAsync:
                 patch('os.path.isfile', return_value=False), \
                 patch('os.path.isdir', return_value=False), \
                 patch('management.db.skill.repository.upsert_scanned_skills', create=True) as mock_upsert:
-            await skill_service.update_skill_list(
+            await skill_transfer.update_skill_list(
                 tenant_id="test-tenant",
                 user_id="test-user"
             )
@@ -5968,7 +5984,7 @@ class TestInitSkillListForTenantAsync:
             return_value=None
         )
 
-        result = await skill_service.init_skill_list_for_tenant(
+        result = await skill_transfer.init_skill_list_for_tenant(
             tenant_id="new-tenant",
             user_id="new-user"
         )
@@ -5981,41 +5997,61 @@ class TestInitSkillListForTenantAsync:
 
 
 class TestSkillServiceUpdateById:
-    def test_rejects_access_change_from_group_editor(self, mocker):
+    def test_rejects_access_change_from_group_editor(self, mocker, skill_grants):
+        """An ``edit`` grant holder may change the content but not the grants."""
         service = SkillService(tenant_id="tenant-1")
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_id",
             return_value={
                 "skill_id": 1,
                 "name": "Skill A",
+                "tenant_id": "tenant-1",
                 "created_by": "owner",
-                "group_ids": [1, 2],
+                "group_ids": "1,2",
                 "ingroup_permission": "EDIT",
             },
         )
-        mocker.patch("management.services.skill.service._can_edit_skill", return_value=True)
-        mocker.patch(
-            'management.services.skill.permission.get_user_tenant_by_user_id',
-            return_value={"user_role": "DEV"},
-        )
+        skill_grants.grant(1, "edit", group_id=1, tenant_id="tenant-1", user_id="editor")
+        skill_grants.grant(1, "edit", group_id=2, tenant_id="tenant-1", user_id="editor")
 
         with pytest.raises(
             skill_service.ForbiddenError,
             match="Not authorized to update skill access",
         ):
-            service.update_skill_by_id(1, {"group_ids": [1]}, user_id="group-editor")
+            service.update_skill_by_id(1, {"group_ids": [1]}, user_id="editor")
 
-    def test_rejects_non_creator(self, mocker):
+        with pytest.raises(
+            skill_service.ForbiddenError,
+            match="Not authorized to update skill access",
+        ):
+            service.update_skill_by_id(
+                1,
+                {"grant": {"scope": "groups", "items": [{"group_id": 2, "action": "view"}]}},
+                user_id="editor",
+            )
+
+    def test_rejects_user_without_a_grant_or_with_a_view_grant(self, mocker, skill_grants):
         service = SkillService(tenant_id="tenant-1")
         mocker.patch(
             "management.services.skill.service.skill_db.get_skill_by_id",
             return_value={
                 "skill_id": 1,
                 "name": "Skill A",
+                "tenant_id": "tenant-1",
                 "created_by": "other-user",
             },
         )
 
+        # Without a grant the skill is answered as not found.
+        with pytest.raises(skill_service.SkillException, match="Skill not found: 1"):
+            service.update_skill_by_id(
+                1,
+                {"description": "updated"},
+                user_id="user-1",
+            )
+
+        # With a view grant the caller learns that it may not edit.
+        skill_grants.grant(1, "view", tenant_id="tenant-1", user_id="user-1")
         with pytest.raises(
             skill_service.ForbiddenError,
             match="Not authorized to update this skill",
@@ -6133,6 +6169,78 @@ class TestSkillServiceUpdateById:
             user_id="user-1",
         )
         assert result["description"] == "updated desc"
+
+    def test_update_skill_by_id_removes_explicitly_deleted_local_file(
+        self, mocker, tmp_path
+    ):
+        service = SkillService(tenant_id="tenant-1")
+        service.skill_manager = MagicMock()
+        service._resolve_local_skills_dir_for_overlay = lambda: str(tmp_path)
+        mocker.patch(
+            "management.services.skill.files.CONTAINER_SKILLS_PATH",
+            str(tmp_path),
+        )
+        skill_dir = tmp_path / "Skill A"
+        skill_dir.mkdir()
+        kept_file = skill_dir / "keep.txt"
+        deleted_file = skill_dir / "remove.txt"
+        kept_file.write_text("keep", encoding="utf-8")
+        deleted_file.write_text("remove", encoding="utf-8")
+        mocker.patch.object(
+            database_skill_db_mock,
+            "get_skill_by_id",
+            return_value={
+                "skill_id": 1,
+                "name": "Skill A",
+                "description": "desc",
+                "content": "content",
+                "tags": [],
+                "created_by": "user-1",
+            },
+        )
+        mocker.patch.object(
+            database_skill_db_mock,
+            "update_skill_by_id",
+            return_value={"skill_id": 1, "name": "Skill A", "description": "desc"},
+        )
+        mocker.patch.object(
+            database_skill_db_mock,
+            "get_tool_names_by_skill_name",
+            return_value=[],
+        )
+        service._enrich_configs_from_yaml = lambda result: result
+
+        service.update_skill_by_id(
+            1,
+            {
+                "description": "desc",
+                "files": [{"path": "keep.txt", "content": "keep"}],
+                "deleted_files": ["remove.txt"],
+            },
+            user_id="user-1",
+        )
+
+        assert kept_file.exists()
+        assert not deleted_file.exists()
+
+    def test_delete_explicitly_removed_skill_files_ignores_invalid_and_protected_paths(
+        self, tmp_path
+    ):
+        service = SkillService(tenant_id="tenant-1")
+        skill_dir = tmp_path / "Skill A"
+        skill_dir.mkdir()
+        protected_file = skill_dir / "SKILL.md"
+        missing_file = skill_dir / "missing.txt"
+        protected_file.write_text("metadata", encoding="utf-8")
+
+        service._delete_explicitly_removed_skill_files(
+            "Skill A",
+            str(tmp_path),
+            [None, "", "  ", "SKILL.md", "missing.txt"],
+        )
+
+        assert protected_file.exists()
+        assert not missing_file.exists()
 
     def test_successful_update_with_config_values_and_local_dir(self, mocker, tmp_path):
         service = SkillService(tenant_id="tenant-1")
@@ -6537,7 +6645,7 @@ class TestParseYamlFallbackPyyaml:
 
     def test_invalid_yaml(self):
         """Test parsing invalid YAML raises exception."""
-        with pytest.raises(skill_params.SkillException):
+        with pytest.raises(SkillException):
             skill_service._parse_yaml_fallback_pyyaml("invalid: yaml: : :")
 
 
@@ -6628,18 +6736,18 @@ class TestCommentedTreeToPlain:
 
     def test_simple_dict(self):
         """Test converting simple dict."""
-        result = skill_params._commented_tree_to_plain({"key": "value"})
+        result = skill_yaml._commented_tree_to_plain({"key": "value"})
         assert result == {"key": "value"}
 
     def test_simple_list(self):
         """Test converting simple list."""
-        result = skill_params._commented_tree_to_plain([1, 2, 3])
+        result = skill_yaml._commented_tree_to_plain([1, 2, 3])
         assert result == [1, 2, 3]
 
     def test_nested_structure(self):
         """Test converting nested structure."""
         data = {"outer": {"inner": [1, 2, 3]}}
-        result = skill_params._commented_tree_to_plain(data)
+        result = skill_yaml._commented_tree_to_plain(data)
         assert result == data
 
 
@@ -6652,17 +6760,17 @@ class TestRuamelTreeToPlain:
 
     def test_simple_dict(self):
         """Test converting simple dict."""
-        result = skill_params._ruamel_tree_to_plain({"key": "value"})
+        result = skill_yaml._ruamel_tree_to_plain({"key": "value"})
         assert result == {"key": "value"}
 
     def test_simple_list(self):
         """Test converting simple list."""
-        result = skill_params._ruamel_tree_to_plain([1, 2, 3])
+        result = skill_yaml._ruamel_tree_to_plain([1, 2, 3])
         assert result == [1, 2, 3]
 
     def test_other_value(self):
         """Test with other value types."""
-        result = skill_params._ruamel_tree_to_plain("string")
+        result = skill_yaml._ruamel_tree_to_plain("string")
         assert result == "string"
 
 
@@ -6737,7 +6845,7 @@ class TestSkillStreamingAndInstallation:
         )
         update = mocker.patch('management.services.skill.transfer.update_skill_list')
 
-        result = await skill_service.init_skill_list_for_tenant("tenant-1", "user-1")
+        result = await skill_transfer.init_skill_list_for_tenant("tenant-1", "user-1")
 
         assert result["status"] == "already_initialized"
         update.assert_not_called()
@@ -6756,7 +6864,7 @@ class TestSkillStreamingAndInstallation:
         )
         database_skill_db_mock.create_skill = MagicMock(return_value={"skill_id": 10})
 
-        result = skill_service.install_skills_for_tenant([1, 2, 3, 4], "tenant-1", "user-1")
+        result = skill_transfer.install_skills_for_tenant([1, 2, 3, 4], "tenant-1", "user-1")
 
         assert result == [10, 20]
         database_skill_db_mock.create_skill.assert_called_once()
@@ -6786,7 +6894,7 @@ class TestSkillStreamingAndInstallation:
         )
 
         with pytest.raises(AppException) as exc_info:
-            skill_service.install_skills_for_tenant([1], "tenant-1", "user-1")
+            skill_transfer.install_skills_for_tenant([1], "tenant-1", "user-1")
 
         assert exc_info.value is quota_error
 
@@ -6814,7 +6922,7 @@ class TestSkillStreamingAndInstallation:
         mocker.patch('management.services.skill.transfer.get_skill_manager', return_value=manager)
         mocker.patch("os.path.isdir", side_effect=lambda path: path == str(tmp_path))
 
-        result = skill_service.get_official_skills_with_status("tenant-1")
+        result = skill_transfer.get_official_skills_with_status("tenant-1")
 
         assert [(item["name"], item["status"]) for item in result] == [
             ("alpha", "installable"),
@@ -6900,6 +7008,40 @@ class TestLocalSkillPathSecurity:
                 "safe-skill",
                 "payload.custom",
             )
+
+    def test_file_tree_preview_probe_rejects_unconfigured_root(self, mocker, tmp_path):
+        allowed_root = tmp_path / "configured"
+        unconfigured_root = tmp_path / "other"
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(allowed_root))
+        probe = mocker.patch.object(skill_support, "_probe_file_preview_status")
+
+        with pytest.raises(SkillException, match="Unsafe local skills directory"):
+            skill_support._probe_skill_file_preview_statuses(
+                str(unconfigured_root), "demo", ["payload.custom"]
+            )
+
+        probe.assert_not_called()
+
+    def test_file_tree_preview_probe_rejects_resolved_path_outside_skill(self, mocker, tmp_path):
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))
+        candidate = tmp_path / "demo" / "payload.custom"
+        outside = tmp_path / "another-skill" / "payload.custom"
+        realpath = os.path.realpath
+
+        def resolve(path):
+            if Path(path).parts[-2:] == candidate.parts[-2:]:
+                return realpath(outside)
+            return realpath(path)
+
+        mocker.patch.object(
+            os.path, "realpath", side_effect=resolve,
+        )
+        probe = mocker.patch.object(skill_support, "_probe_file_preview_status")
+
+        with pytest.raises(skill_files.ForbiddenError, match="Unsafe local skill path"):
+            skill_support._probe_skill_file_preview_statuses(str(tmp_path), "demo", ["payload.custom"])
+
+        probe.assert_not_called()
 
 
 class TestSkillServicePureHelpers:
@@ -7102,6 +7244,11 @@ class TestSkillServiceReportedCoverageGaps:
         manager.get_skill_file_tree.return_value = None
         assert service.get_skill_file_tree("demo") is None
 
+        mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))
+        assets = tmp_path / "demo" / "assets"
+        assets.mkdir(parents=True)
+        (assets / "payload.custom").write_text("plain text", encoding="utf-8")
+        (assets / "payload.data").write_bytes(b"\x00\x01\x02\x03")
         manager.get_skill_file_tree.return_value = {
             "name": "demo",
             "type": "directory",
@@ -7110,21 +7257,24 @@ class TestSkillServiceReportedCoverageGaps:
                 {
                     "name": "assets",
                     "type": "directory",
-                    "children": [{"name": "logo.png", "type": "file"}],
+                    "children": [
+                        {"name": name, "type": "file"}
+                        for name in ("logo.png", "payload.custom", "payload.data", "missing.custom")
+                    ],
                 },
             ],
         }
-        preview = mocker.patch.object(
-            skill_service,
-            "_skill_file_preview_status",
-            side_effect=["readable", "unsupported"],
+        realpath = mocker.patch.object(
+            skill_support.os.path, "realpath", wraps=skill_support.os.path.realpath
         )
 
         tree = service.get_skill_file_tree("demo")
 
         assert tree["children"][0]["preview_status"] == "readable"
-        assert tree["children"][1]["children"][0]["preview_status"] == "unsupported"
-        assert [call.args[2] for call in preview.call_args_list] == ["README.md", "assets/logo.png"]
+        assert [node["preview_status"] for node in tree["children"][1]["children"]] == [
+            "unsupported", "readable", "unsupported", "readable",
+        ]
+        assert sum(call.args == (str(tmp_path),) for call in realpath.call_args_list) == 2
 
     def test_file_content_covers_text_binary_and_unsupported_preview(self, mocker, tmp_path):
         mocker.patch.object(skill_support, "CONTAINER_SKILLS_PATH", str(tmp_path))
@@ -7183,7 +7333,7 @@ class TestSkillServiceReportedCoverageGaps:
         )
         upsert = mocker.patch.object(skill_service.skill_db, "upsert_scanned_skills")
 
-        await skill_service.update_skill_list("tenant-1", "user-1")
+        await skill_transfer.update_skill_list("tenant-1", "user-1")
 
         skills = upsert.call_args.args[0]
         assert skills[0]["config_schemas"][0]["name"] == "query"
@@ -7209,7 +7359,7 @@ class TestSkillServiceReportedCoverageGaps:
         service.create_skill_from_file.return_value = {"name": "new"}
         mocker.patch.object(skill_service, "SkillService", return_value=service)
 
-        result = skill_service.install_skills_from_zip_for_tenant(
+        result = skill_transfer.install_skills_from_zip_for_tenant(
             ["", "../unsafe", "missing", "official", "custom", "new"],
             "tenant-1",
             "user-1",
@@ -7254,7 +7404,7 @@ class TestSkillServiceReportedCoverageGaps:
         mocker.patch.object(skill_service, "SkillService", return_value=service)
 
         with pytest.raises(AppException) as exc_info:
-            skill_service.install_skills_from_zip_for_tenant(
+            skill_transfer.install_skills_from_zip_for_tenant(
                 ["quota"], "tenant-1", "user-1"
             )
 
@@ -7275,7 +7425,7 @@ class TestSkillServiceReportedCoverageGaps:
         service = MagicMock()
         mocker.patch.object(skill_service, "SkillService", return_value=service)
 
-        result = skill_service.install_skills_from_zip_for_tenant(
+        result = skill_transfer.install_skills_from_zip_for_tenant(
             ["docx"],
             "tenant-1",
             "user-1",
@@ -7295,11 +7445,11 @@ class TestSkillServiceReportedCoverageGaps:
     def test_install_skills_from_zip_handles_missing_directory_and_scan_error(self, mocker, tmp_path):
         missing = tmp_path / "missing"
         mocker.patch.object(skill_transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(missing))
-        assert skill_service.install_skills_from_zip_for_tenant(["demo"], "tenant-1") == []
+        assert skill_transfer.install_skills_from_zip_for_tenant(["demo"], "tenant-1") == []
 
         mocker.patch.object(skill_transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(tmp_path))
         mocker.patch("os.scandir", side_effect=OSError("scan failed"))
-        assert skill_service.install_skills_from_zip_for_tenant(["demo"], "tenant-1") == []
+        assert skill_transfer.install_skills_from_zip_for_tenant(["demo"], "tenant-1") == []
 
     def test_install_skills_from_zip_skips_non_zip_and_unsafe_entries(self, mocker, tmp_path):
         outside_dir = tmp_path.parent / "outside"
@@ -7311,5 +7461,5 @@ class TestSkillServiceReportedCoverageGaps:
         mocker.patch.object(skill_transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(tmp_path))
 
         with patch("os.scandir", return_value=[regular_entry, unsafe_entry]):
-            assert skill_service.install_skills_from_zip_for_tenant(["unsafe"], "tenant-1") == []
+            assert skill_transfer.install_skills_from_zip_for_tenant(["unsafe"], "tenant-1") == []
         regular_entry.is_file.assert_not_called()

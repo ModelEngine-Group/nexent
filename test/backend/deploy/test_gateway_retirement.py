@@ -38,7 +38,7 @@ def test_retirement_checks_ownership_and_never_deletes_images_or_volumes(identit
     result = run_shell(script, env=env)
     assert result.returncode == expected
     commands = [line for line in result.stderr.splitlines() if line.startswith("docker:")]
-    assert commands == (["docker:update --restart=no nexent-northbound", "docker:stop --time 30 nexent-northbound",
+    assert commands == (["docker:update --restart=no nexent-northbound", "docker:stop -t 30 nexent-northbound",
                          "docker:rm nexent-northbound"] if mutates else [])
 
 

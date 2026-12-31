@@ -1,0 +1,7 @@
+# OPS-LATENCY-PERCENTILES 关联用例
+
+此页由结构化用例生成，不手工编辑。
+
+- D2 [OPS-LATENCY-PERCENTILES-D2-001](../../cases/OPS-LATENCY-PERCENTILES-D2-001/case.yaml) · active
+- D4 [OPS-LATENCY-PERCENTILES-D4-001](../../cases/OPS-LATENCY-PERCENTILES-D4-001/case.yaml) · active
+- D5 [OPS-LATENCY-PERCENTILES-D5-001](../../cases/OPS-LATENCY-PERCENTILES-D5-001/case.yaml) · blocked

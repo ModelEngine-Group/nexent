@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyMetric } from "@/types/latencyMonitoring";
 import { fetchWithAuth } from "@/lib/auth";
 import { API_ENDPOINTS } from "@/services/api";
 import type {
@@ -104,13 +105,15 @@ export function getMcpMonitoringList(
   scope: McpMonitoringSelection,
   dimension: McpMonitoringDimension,
   options: McpMonitoringListOptions,
-  signal: AbortSignal
+  signal: AbortSignal,
+  latencyMetric?: LatencyMetric
 ) {
   return readMcpMonitoring<McpMonitoringPage>(
     API_ENDPOINTS.operations.mcpMonitoringList,
     scope,
     signal,
     {
+      ...(latencyMetric ? { latency_metric: latencyMetric } : {}),
       dimension,
       page: String(options.page),
       page_size: String(options.pageSize),

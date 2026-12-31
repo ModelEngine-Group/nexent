@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-TRIPLES-TRACE
+  change_type: requirement
+  requirement_id: AIDP-TRIPLES-TRACE
+  title: AIDP 三元组管理和检索溯源子图
+  description: 三个列表统一使用 Edges 分页。术语排除别名并保留自定义关系，普通列表保留切片和事件，映射按别名、标准名称和匹配分数展示。悬停页签可查看用途与示例。术语和映射分别通过独立抽屉添加，手动添加术语只填两个标准术语和关系。普通对象、标准术语及别名超出列宽时省略，悬停显示全文。三个页签各自支持表头拖动调宽，表格内容单独滚动，表头及分页保持可见。添加术语、添加映射和修改映射时，问号解释字段含义，首次打开不报错。必填项未填完或输入有误时禁用提交，每个已输入的字段只显示一条错误，修正后自动清除。修改映射保留别名，新标准术语不能与原术语或别名相同。输入及映射操作不再按 200 字符截断或拒绝名称。删除弹窗明确提示无其他关系的术语会一并删除，单条及批量删除均需确认，删空末页后自动回到上一页。默认打开普通三元组，三页均不显示搜索框和术语编码。可写页签下方的工具栏提供 Excel 导出、导入及最右侧蓝色添加按钮，分页总数靠左，有明确总页数时可输入页码跳转。填写说明放在 Excel 表头，模板与导出保留可写的编码和分组。Excel 导入每批超时 300 秒，其余三元组请求默认 30 秒。预检请求出错可重新校验，写入中断后可手动从失败批次继续，跳过已成功的批次。映射模板和预览先显示别名，兼容标准名称在前的旧表头。映射导入按人工确认处理。映射行仅显示修改和删除图标，暂时隐藏确认状态、状态筛选、确认和拒绝操作。移除导入到知识图谱按钮。共享和独立检索的溯源子图按调用展示在参考来源顶部，默认折叠。对话和工作台在所有检索通道均可组合筛选文件名和共有本体元数据。同名同类型字段取交集，未绑定本体时仅可按文件名筛选。图谱与混合检索同时传递筛选条件和溯源开关，无结果时不展示空图。
+  affected_features:
+    existing: [AIDP-RETRIEVAL]
+    added: []
+    modified: [F-111]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [AIDP-TRIPLES-EDGES-D2-001]
+    modified: [AIDP-RET-PROTOCOL-D2-001, AIDP-RET-REAL-D3-001, AOS-TRANSPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 旧断言按双向边分页并从节点推断角色，未覆盖服务端排除、顶层总数和映射表的固定方向。
+    behaviors:
+    - 普通页只按非术语标志分页，保留切片和事件。术语过滤排除别名并保留自定义关系。
+    - 映射页仅按 alias_of 查询，按头节点别名和尾节点标准名称展示，保留零分、编码和上游总数。
+    - 校验 Excel 表头、类型、公式与行号错误，覆盖别名方向、长名称的修改和删除、编码和分组原值、分页中断及权限。
+    - 用完整示例说明术语关系与别名怎么分列。仅对九种内置关系提供释义，保留自定义关系原文，明确被引用文档指向引用文档。
+    - 两类工具的溯源图与切片独立保存，无图时保持原行为。核对文件名、文本、多值、数值、日期及判空条件，权限收窄后保留完整条件，不为保存和运行预查本体字段，检索失败保留上游原因。验证图谱及混合检索保留过滤条件。
+    test_selectors:
+    - test/sdk/test_aidp_trace_graph.py::test_metadata_failure_preserves_provider_error_without_unfiltered_retry
+    - test/backend/consts/test_knowledge_scope_models.py
+    - test/backend/services/test_knowledge_scope_service.py::test_scope_passes_metadata_after_acl_without_remote_precheck
+    - test/ext_components/aidp/test_aidp_mgmt_mock_server.py::test_fusion_filters_user_metadata_and_filename_before_recall
+    - test/sdk/test_aidp_trace_graph.py::test_only_exact_builtin_relations_get_definitions
+    - test/ext_components/aidp/test_aidp_triple_spreadsheet.py
+    - test/ext_components/aidp/test_aidp_mgmt_app.py
+    - test/ext_components/aidp/test_aidp_graph_service.py::TestTripleQueryAdapter
+    - test/ext_components/aidp/test_aidp_graph_service_columns.py::TestEdgeColumns
+    - test/ext_components/aidp/test_aidp_graph_service.py::TestGraphPaths
+    - test/ext_components/aidp/test_aidp_mgmt_mock_server.py::test_graph_triple_groups_use_edge_properties
+    - test/backend/gateway/test_exposure.py::test_web_features_are_exposed_only_to_sessions
+    - test/backend/gateway/test_exposure.py::test_triples_do_not_expose_graph_statistics
+  notes: F-111 下由 aidp 负责 Edges 协议。检索用例沿用分支现有变更，独立于三元组列表。

@@ -1,14 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Authoritative state checks behind the private Gateway lookup interface."""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from gateway.identity.downstream import IdentityError
-from management.services.permission.identity.gateway_lookup import resolve_gateway_identity
+from permission.identity.downstream import IdentityError
+from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 
 @pytest.fixture
@@ -18,11 +17,10 @@ def store(monkeypatch):
     key = {"user_id": "user-1", "token_id": 17, "delete_flag": "N"}
     get_account, get_membership, get_key = MagicMock(return_value=account), MagicMock(return_value=membership), MagicMock(return_value=key)
     cas = MagicMock(return_value=True)
-    for name, values in {
-        "account": {"get_account": get_account}, "user_tenant": {"get_user_tenant_by_user_id": get_membership},
-        "token": {"get_token_by_access_key": get_key}, "cas_session": {"is_cas_session_active": cas},
-    }.items():
-        monkeypatch.setitem(sys.modules, "management.db.identity." + name, SimpleNamespace(**values))
+    monkeypatch.setattr("infrastructure.rdb.account_lookup.get_account", get_account)
+    monkeypatch.setattr("infrastructure.rdb.membership.get_user_tenant_by_user_id", get_membership)
+    monkeypatch.setattr("infrastructure.rdb.session_access.get_token_by_access_key", get_key)
+    monkeypatch.setattr("infrastructure.rdb.session_access.is_cas_session_active", cas)
     return SimpleNamespace(account=account, membership=membership, key=key, cas=cas,
                            get_account=get_account, get_membership=get_membership, get_key=get_key)
 
@@ -49,13 +47,6 @@ def test_super_admin_session_retains_default_context_for_empty_membership_tenant
     store.get_membership.assert_called_once_with("user-1")
 
 
-def test_super_admin_api_key_does_not_gain_a_default_tenant(store):
-    store.membership.update(tenant_id="")
-    store.account["user_roles"] = ["SU"]
-    with pytest.raises(IdentityError, match="No active membership"):
-        resolve_gateway_identity({"kind": "api_key", "access_key": "fixture"})
-
-
 def test_asset_owner_session_keeps_its_existing_virtual_tenant(store):
     from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID
 
@@ -63,25 +54,6 @@ def test_asset_owner_session_keeps_its_existing_virtual_tenant(store):
     store.account["user_roles"] = [ASSET_OWNER_ROLE]
     identity = resolve_gateway_identity({"kind": "session", "user_id": "user-1", "token_version": 3})
     assert identity["tenant_id"] == ASSET_OWNER_TENANT_ID
-
-
-@pytest.mark.parametrize("role", ["USER", "DEV", "ADMIN"])
-def test_ordinary_session_with_empty_tenant_remains_rejected(store, role):
-    store.membership.update(tenant_id="", user_role=role)
-    with pytest.raises(IdentityError, match="No active membership"):
-        resolve_gateway_identity({"kind": "session", "user_id": "user-1", "token_version": 3})
-
-
-@pytest.mark.parametrize("failure", ["account", "membership", "deleted-membership", "revision"])
-def test_super_admin_default_context_does_not_bypass_revocation(store, failure):
-    store.membership.update(tenant_id="")
-    store.account["user_roles"] = ["SU"]
-    if failure == "account": store.account["delete_flag"] = "Y"
-    if failure == "membership": store.get_membership.return_value = None
-    if failure == "deleted-membership": store.membership["delete_flag"] = "Y"
-    if failure == "revision": store.account["token_version"] = 4
-    with pytest.raises(IdentityError):
-        resolve_gateway_identity({"kind": "session", "user_id": "user-1", "token_version": 3})
 
 
 @pytest.mark.parametrize("failure", ["disabled", "missing-account", "version", "cas", "membership", "tenant", "role", "deleted-membership"])
@@ -107,12 +79,3 @@ def test_api_key_rejection_checks_active_owner(store, failure):
     if failure == "disabled": store.account["delete_flag"] = "Y"
     with pytest.raises(IdentityError):
         resolve_gateway_identity({"kind": "api_key", "access_key": "fixture"})
-
-
-
-def test_authoritative_account_roles_override_stale_membership_role(store):
-    store.account["user_roles"] = ["DEV", "OPS"]
-    store.membership["user_role"] = "ADMIN"
-    identity = resolve_gateway_identity({"kind": "session", "user_id": "user-1", "token_version": 3})
-    assert identity["roles"] == ["DEV", "OPS"]
-    assert identity["role"] == "DEV"

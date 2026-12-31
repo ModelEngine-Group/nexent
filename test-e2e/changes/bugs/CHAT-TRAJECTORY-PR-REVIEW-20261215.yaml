@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-PR-REVIEW-20261215
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-PR-REVIEW-20261215
+  title: 恢复工具预览、代码块边界和启动失败运行标识
+  description: 修复 PR 4639 审查中发现的常规 OTLP 工具预览、模型表格和工作线程失败详情问题。
+  observed_behavior: smolagents 工具只导出指纹，Python 字符串或注释中的闭合标记截断代码，MCP 超时的根节点与调用前准备均丢失已有运行 ID。
+  expected_behavior: 常规工具预览按配置脱敏和截断，代码预览忽略字符串及注释中的标记，在线和导入快照均保留有效启动失败运行 ID。
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: 导出测试只检查模型正文，工作线程用例比较两个可能都为空的 ID，组件用例未覆盖代码内嵌闭合标记。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-CAPTURE-D3-001, CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 覆盖普通 OTLP 三种正文模式、双路采集、预览上限和凭据脱敏，保留九问导出边界。
+    - 模型表格及分页识别 Python 字符串、转义和注释，保留复制原文和后续 Markdown。
+    - 根与调用前准备均只保留有效的运行 ID，失败原因不变。
+    reason: 参数边界和 React 渲染使用单元测试，沿用现有 D3 的真实 HTTP 导出与在线及导入读取，不新增 D1。
+    test_selectors:
+    - test/sdk/core/agents/observability/test_tool_parity.py
+    - test/sdk/core/agents/test_jiuwen_tool_spans.py
+    - test/backend/services/trajectory/test_phase_nodes.py
+    - frontend/tests/component/trajectoryModelResult.test.tsx
+    - frontend/tests/component/trajectoryProgressiveTable.test.tsx
+  notes: >
+    基线 2cf9f71da，同级 nexent-doc 未提供，沿用 CHAT-TRAJECTORY 现有业务规则。
+    可观测性负责。复用私有临时目录、本机模型和 OTLP 接收端、线程释放及清理断言。
+    CAPTURE 全套仍受原部署前提限制，独立运行受影响场景。前端仅调整表格内部解析，不改变分页交互。

@@ -6,22 +6,19 @@ from uuid import uuid4
 import bcrypt
 import psycopg2
 import pytest
+import subprocess
 
-from deploy.sql.tools.supabase_to_postgres.migrate_docker import import_users
-from local_auth import disposable_database
-from shared.merged_migrations import merged_migration_sql
+from account_fixture import import_users
+from local_auth import disposable_database, prepare_legacy, migrate_dsn, migrate_connection
 
 
 def assert_consolidated_schema(root, capsys):
-    sql = merged_migration_sql("v2.9.0_001_local_user_accounts.sql")
-    assert not (root / "deploy/sql/migrations/v2.9.0_002_account_availability.sql").exists()
-    assert "ADD COLUMN account_status" not in sql and "account_status VARCHAR" not in sql
     dual_id, banned_id = str(uuid4()), str(uuid4())
     encoded = bcrypt.hashpw(b"OriginalPassword123", bcrypt.gensalt(rounds=4)).decode()
     for conflict in (False, True):
         with disposable_database() as dsn:
+            prepare_legacy(dsn)
             with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-                cursor.execute("CREATE SCHEMA nexent; CREATE TABLE nexent.user_tenant_t (user_id varchar(100),tenant_id varchar(100),user_role varchar(30),user_email varchar(255),delete_flag varchar(1)); CREATE TABLE nexent.user_oauth_account_t (user_id varchar(100),provider varchar(30),delete_flag varchar(1))")
                 members = [
                     ("cas-only", "USER", "cas@example.com", "N"),
                     ("oauth-only", "DEV", "oauth@example.com", "N"),
@@ -32,9 +29,9 @@ def assert_consolidated_schema(root, capsys):
                 ]
                 if conflict:
                     members.append(("duplicate-cas", "USER", "cas@example.com", "N"))
-                cursor.executemany("INSERT INTO nexent.user_tenant_t VALUES (%s,'tenant',%s,%s,%s)", members)
-                bindings = [(uid, "cas" if uid.startswith("cas") else "github", "Y" if uid == "deleted-binding" else "N") for uid, _, _, _ in members]
-                cursor.executemany("INSERT INTO nexent.user_oauth_account_t VALUES (%s,%s,%s)", bindings)
+                cursor.executemany("INSERT INTO nexent.user_tenant_t (user_id,tenant_id,user_role,user_email,delete_flag) VALUES (%s,'tenant',%s,%s,%s)", members)
+                bindings = [(uid, "cas" if uid.startswith("cas") else "github", uid, "Y" if uid == "deleted-binding" else "N") for uid, _, _, _ in members]
+                cursor.executemany("INSERT INTO nexent.user_oauth_account_t (user_id,provider,provider_user_id,delete_flag) VALUES (%s,%s,%s,%s)", bindings)
             rows = [
                 {"id": dual_id, "email": "dual@example.com", "encrypted_password": encoded, "raw_user_meta_data": {"provider": "cas"}},
                 {"id": banned_id, "email": "cas@example.com", "banned_until": "2999-01-01T00:00:00Z"},
@@ -65,8 +62,8 @@ def assert_consolidated_schema(root, capsys):
                 cursor.execute("UPDATE nexent.user_account_t SET delete_flag='Y',token_version=8,updated_by='operator' WHERE user_id='cas-only'")
                 # Conflict replay is exercised by the deployment SQL runner.
                 if not conflict:
-                    cursor.execute(sql)
-                    cursor.execute(sql)
+                    migrate_connection(connection, replay=True)
+                    migrate_connection(connection, replay=True)
                 cursor.execute("SELECT delete_flag,token_version,updated_by FROM nexent.user_account_t WHERE user_id='cas-only'")
                 assert cursor.fetchone() == ("Y", 8, "operator")
                 cursor.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='nexent' AND table_name='user_account_t' AND column_name='account_status'")
@@ -77,28 +74,31 @@ def assert_consolidated_schema(root, capsys):
 
 
 def assert_legacy_account_columns(root):
-    sql = merged_migration_sql("v2.9.0_001_local_user_accounts.sql")
-    ddl = sql[sql.index("CREATE TABLE IF NOT EXISTS"):].split(");", 1)[0] + ");"
-    ddl = ddl.replace("user_email VARCHAR(255)", "email VARCHAR(255),account_status VARCHAR(30) DEFAULT 'active'")
     with disposable_database() as dsn:
+        prepare_legacy(dsn)
+        migrate_dsn(dsn, revision="v2.9.0")
         with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-            cursor.execute("CREATE SCHEMA nexent")
-            cursor.execute(ddl)
-            cursor.execute("CREATE TABLE nexent.user_tenant_t (user_id varchar(100),tenant_id varchar(100),user_role varchar(30),user_email varchar(255),delete_flag varchar(1)); INSERT INTO nexent.user_tenant_t VALUES ('legacy','tenant','DEV','legacy@example.com','N')")
-            cursor.execute("INSERT INTO nexent.user_account_t (user_id,email,password_hash,token_version,updated_by) VALUES ('legacy','legacy@example.com','retained-opaque-hash',7,'operator')")
+            cursor.execute("""ALTER TABLE nexent.user_account_t RENAME COLUMN user_email TO email;
+                ALTER TABLE nexent.user_account_t ADD COLUMN account_status varchar(30) DEFAULT 'active';
+                ALTER TABLE nexent.user_tenant_t ADD COLUMN user_role varchar(30), ADD COLUMN user_email varchar(255);
+                INSERT INTO nexent.user_tenant_t (user_id,tenant_id,user_role,user_email,delete_flag)
+                  VALUES ('legacy','tenant','DEV','legacy@example.com','N');""")
+            cursor.execute("INSERT INTO nexent.user_account_t (user_id,email,user_roles,password_hash,token_version,updated_by) VALUES ('legacy','legacy@example.com',ARRAY['DEV']::varchar[],'retained-opaque-hash',7,'operator')")
             cursor.execute("INSERT INTO nexent.user_account_t (user_id,email,account_status,delete_flag,source_metadata) VALUES ('disabled','disabled@example.com','disabled','N','{\"credential_migration_pending\":true}'),('deleted','deleted@example.com','active','Y','{}')")
-            cursor.execute(sql)
-            cursor.execute(sql)
-            cursor.execute("SELECT user_role,user_email,password_hash,token_version,delete_flag FROM nexent.user_account_t WHERE user_id='legacy'")
-            assert cursor.fetchone() == ('DEV','legacy@example.com','retained-opaque-hash',7,'N')
-            cursor.execute("SELECT user_id,delete_flag,source_metadata FROM nexent.user_account_t WHERE user_id<>'legacy' ORDER BY user_id")
+            migrate_connection(connection, replay=True)
+            migrate_connection(connection, replay=True)
+            cursor.execute("SELECT user_roles,user_email,password_hash,token_version,delete_flag FROM nexent.user_account_t WHERE user_id='legacy'")
+            assert cursor.fetchone() == (['DEV'],'legacy@example.com','retained-opaque-hash',7,'N')
+            cursor.execute("SELECT user_id,delete_flag,source_metadata FROM nexent.user_account_t WHERE user_id IN ('deleted','disabled') ORDER BY user_id")
             assert cursor.fetchall() == [('deleted','Y',{}),('disabled','Y',{})]
             cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_schema='nexent' AND table_name='user_account_t'")
             columns = {r[0] for r in cursor.fetchall()}
             assert 'user_email' in columns and not {'email','account_status'} & columns
             cursor.execute("ALTER TABLE nexent.user_account_t ADD COLUMN email varchar(255); UPDATE nexent.user_account_t SET email='conflict@example.com' WHERE user_id='legacy'")
-        with pytest.raises(psycopg2.Error, match='legacy'), psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-            cursor.execute(sql)
         with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-            cursor.execute("SELECT user_email,email,password_hash FROM nexent.user_account_t WHERE user_id='legacy'")
+            migrate_connection(connection, replay=True)
+        with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT user_email,source_metadata->>'legacy_account_email',password_hash FROM nexent.user_account_t WHERE user_id='legacy'")
             assert cursor.fetchone() == ('legacy@example.com','conflict@example.com','retained-opaque-hash')
+            cursor.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema='nexent' AND table_name='user_account_t' AND column_name='email'")
+            assert cursor.fetchone() == (0,)

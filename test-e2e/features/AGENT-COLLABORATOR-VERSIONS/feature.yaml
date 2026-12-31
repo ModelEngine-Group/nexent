@@ -14,6 +14,8 @@ feature:
     description: An active draft binding or published parent snapshot blocks deletion of its referenced local collaborator version. The conflict discloses only authorized parent references.
   - rule_id: AGENT-COLLABORATOR-VERSIONS-RULE-003
     description: Publication resolves legacy empty bindings to the current published version and saves them with the draft. Publication copies explicit bindings and execution uses the published snapshot. The editor offers updates and undo for selected collaborators whose published version differs.
+  - rule_id: AGENT-COLLABORATOR-VERSIONS-RULE-004
+    description: The configuration editor reads eligible collaborator candidates and their published versions when the selection drawer opens, without requesting the full published catalog or knowledge source metadata.
   required_test_stages: [D2, D4]
   source:
     requirement_ids: [AGENT-COLLABORATOR-VERSIONS-20261202]

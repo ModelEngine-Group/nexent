@@ -6,24 +6,13 @@ import ast
 import re
 from dataclasses import dataclass
 
+from nexent.core.prompts import load_prompt
+
 
 EXECUTION_TOOL = "nexent_execute_block"
 NATIVE_EXECUTION_TOOL = "nexent_execute_python"
-NATIVE_PROTOCOL_INSTRUCTION = (
-    "Return the user-facing final answer as ordinary Markdown, without final_answer protocol tags. "
-    "Call nexent_execute_python with a complete Python code string to create files. "
-    "Code in ordinary prose or code tags is not executed in native mode."
-)
-PROTOCOL_INSTRUCTION = (
-    "This outlet uses the controlled text execution protocol, not native function calls. "
-    "Only complete <code>...</code> blocks request Python execution with the listed authorized tools. "
-    "For each action step emit one complete, non-nested <code>...</code> block with only Python inside. "
-    "Never put code tags inside a code block, repeat opening tags, or wrap executable tags in Markdown fences. "
-    "Ordinary prose and fenced Python examples are not executable. "
-    "After execution, use the returned observation to continue or answer. "
-    "Do not combine an executable block with a final_answer envelope. "
-    "When finished, answer in ordinary text without code tags or a final_answer envelope."
-)
+NATIVE_PROTOCOL_INSTRUCTION = load_prompt("en", "cores/jiuwen/chat")["native"]
+PROTOCOL_INSTRUCTION = load_prompt("en", "cores/jiuwen/chat")["text"]
 
 
 class JiuwenProtocolError(ValueError):

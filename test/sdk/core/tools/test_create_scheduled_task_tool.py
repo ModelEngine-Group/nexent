@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import importlib
 import json
 from unittest.mock import MagicMock
@@ -8,6 +10,13 @@ from sdk.nexent.core.tools.create_scheduled_task_tool import (
     CreateScheduledTaskProposalTool,
 )
 from sdk.nexent.core.utils.observer import ProcessType
+
+
+@pytest.mark.parametrize("field", ["description", "description_zh"])
+def test_proposal_tool_description_is_protocol_neutral(field):
+    description = getattr(CreateScheduledTaskProposalTool, field)
+    assert description.strip()
+    assert not any(marker in description for marker in ("final_answer", "<code>", "print("))
 
 
 def test_proposal_tool_emits_structured_event_without_executing_task():

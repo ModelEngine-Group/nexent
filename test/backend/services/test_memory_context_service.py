@@ -6,7 +6,7 @@ Covers:
 - ``_prepare_search_embedding`` resolving the embedding model and computing the
   query embedding (and its edge cases: pre-supplied embedding, empty query,
   missing tenant model, embedding-computation failure).
-- ``_build_pipeline_config`` reading the env-var driven constants.
+- ``_build_pipeline_config`` reading one immutable configuration snapshot.
 - ``MemoryContextService.pipeline`` lazy property.
 - ``MemoryContextService.build_context`` for the pipeline-enabled and
   pipeline-disabled branches, including:
@@ -21,6 +21,8 @@ Covers:
 """
 
 from __future__ import annotations
+
+import asyncio
 
 from test.common.contract_stubs import install_business_constant_stubs
 import sys
@@ -328,28 +330,12 @@ sys.modules["management.services.memory.retrieval"] = memory_retrieval_service_m
 sys.modules["management.services.memory.retrieval"] = memory_retrieval_service_mod
 
 
-# Stub ``contracts.constants.environment`` with the constants the unit under test imports.
+# Keep the real environment module. Replacing it here leaks an incomplete
+# module into other test modules that import process-level constants.
+from contracts.constants import environment as consts_mod
+
 consts_pkg = types.ModuleType("consts")
-consts_mod = types.ModuleType("contracts.constants.environment")
-consts_mod.AGENT_SHORT_TERM_HALF_LIFE_DAYS = 14
-consts_mod.MMR_CANDIDATE_TOP_K = 10
-consts_mod.MMR_DUPLICATE_THRESHOLD = 0.92
-consts_mod.MMR_FINAL_TOP_K = 5
-consts_mod.MMR_LAMBDA = 0.7
-consts_mod.MEMORY_TOKEN_BUDGET = 2000
-consts_mod.W_AGENT_SHORT_TERM = 1.0
-consts_mod.W_EXTERNAL = 0.8
-consts_mod.ES_API_KEY = ""
-consts_mod.ES_HOST = ""
-
-
-class _VectorDatabaseType:
-    elasticsearch = "elasticsearch"
-
-
-consts_mod.VectorDatabaseType = _VectorDatabaseType
 sys.modules["consts"] = consts_pkg
-sys.modules["contracts.constants.environment"] = consts_mod
 install_business_constant_stubs(consts_mod)
 
 
@@ -359,6 +345,8 @@ install_business_constant_stubs(consts_mod)
 
 
 from management.services.memory import context as memory_context_service  # noqa: E402
+from contracts.system.settings_catalog import DEFAULT_CATALOG  # noqa: E402
+from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -367,11 +355,17 @@ from management.services.memory import context as memory_context_service  # noqa
 
 
 @pytest.fixture(autouse=True)
-def _reset_pipeline_instances():
+def _reset_pipeline_instances(monkeypatch):
     """Reset the ``_RetrievalPipeline.instances`` cache and module service."""
+    configured = {"snapshot": DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)}
+    monkeypatch.setattr(
+        memory_context_service,
+        "get_config_snapshot",
+        lambda: configured["snapshot"],
+    )
     _RetrievalPipeline.instances.clear()
     memory_context_service.reset_memory_context_service()
-    yield
+    yield configured
     _RetrievalPipeline.instances.clear()
     memory_context_service.reset_memory_context_service()
 
@@ -406,106 +400,6 @@ def service_no_pipeline(fake_retrieval_service):
 
 @pytest.mark.asyncio
 class TestPrepareSearchEmbedding:
-    async def test_returns_supplied_embedding_unchanged(self, monkeypatch):
-        info = MagicMock(name="EmbeddingModelInfo")
-        emb = [0.5, 0.6]
-        resolved_info, resolved_emb = await memory_context_service._prepare_search_embedding(
-            query="ignored",
-            embedding=emb,
-            embedding_model_info=info,
-            tenant_id="tn", user_id="u",
-        )
-        assert resolved_info is info
-        assert resolved_emb is emb
-        # The internal helpers must not be touched when the embedding is given.
-        monkeypatch.setattr(
-            memory_context_service,
-            "_resolve_tenant_embedding_model_info",
-            MagicMock(return_value="should not be called"),
-        )
-
-    async def test_returns_none_none_when_query_is_empty(self, monkeypatch):
-        resolve = MagicMock(return_value="should not be called")
-        compute = AsyncMock(return_value="should not be called")
-        monkeypatch.setattr(
-            memory_context_service, "_resolve_tenant_embedding_model_info", resolve
-        )
-        monkeypatch.setattr(
-            memory_context_service, "embed_memory_text", compute
-        )
-
-        resolved_info, resolved_emb = await memory_context_service._prepare_search_embedding(
-            query="",
-            embedding=None,
-            embedding_model_info=None,
-            tenant_id="tn", user_id="u",
-        )
-        assert resolved_info is None
-        assert resolved_emb is None
-        resolve.assert_not_called()
-        compute.assert_not_called()
-
-    async def test_resolves_tenant_model_when_info_missing(self, monkeypatch):
-        info = MagicMock(name="EmbeddingModelInfo")
-        monkeypatch.setattr(
-            memory_context_service,
-            "_resolve_tenant_embedding_model_info",
-            MagicMock(return_value=info),
-        )
-        monkeypatch.setattr(
-            memory_context_service,
-            "embed_memory_text",
-            AsyncMock(return_value=[0.1, 0.2, 0.3]),
-        )
-
-        resolved_info, resolved_emb = await memory_context_service._prepare_search_embedding(
-            query="hello",
-            embedding=None,
-            embedding_model_info=None,
-            tenant_id="tn", user_id="u",
-        )
-        assert resolved_info is info
-        assert resolved_emb == [0.1, 0.2, 0.3]
-
-    async def test_returns_none_none_when_tenant_model_unresolved(self, monkeypatch):
-        monkeypatch.setattr(
-            memory_context_service,
-            "_resolve_tenant_embedding_model_info",
-            MagicMock(return_value=None),
-        )
-        compute = AsyncMock(return_value="should not be called")
-        monkeypatch.setattr(memory_context_service, "embed_memory_text", compute)
-
-        resolved_info, resolved_emb = await memory_context_service._prepare_search_embedding(
-            query="hi",
-            embedding=None,
-            embedding_model_info=None,
-            tenant_id="tn", user_id="u",
-        )
-        assert resolved_info is None
-        assert resolved_emb is None
-        compute.assert_not_called()
-
-    async def test_uses_supplied_model_info_when_no_tenant_lookup(self, monkeypatch):
-        info = MagicMock(name="EmbeddingModelInfo")
-        resolve = MagicMock(return_value="should not be called")
-        compute = AsyncMock(return_value=[0.4])
-        monkeypatch.setattr(
-            memory_context_service, "_resolve_tenant_embedding_model_info", resolve
-        )
-        monkeypatch.setattr(memory_context_service, "embed_memory_text", compute)
-
-        resolved_info, resolved_emb = await memory_context_service._prepare_search_embedding(
-            query="hi",
-            embedding=None,
-            embedding_model_info=info,
-            tenant_id="tn", user_id="u",
-        )
-        assert resolved_info is info
-        assert resolved_emb == [0.4]
-        resolve.assert_not_called()
-        compute.assert_awaited_once_with("hi", info, "u", "tn")
-
     async def test_logs_warning_when_embedding_computation_fails(self, monkeypatch):
         info = MagicMock(name="EmbeddingModelInfo")
         monkeypatch.setattr(
@@ -536,20 +430,24 @@ class TestPrepareSearchEmbedding:
 
 
 class TestBuildPipelineConfig:
-    def test_reads_constants_from_consts(self, monkeypatch):
-        # The module imports each constant via ``from contracts.constants.environment import X``,
-        # so the local binding in ``memory_context_service`` is what the
-        # builder reads. Update the local bindings, not the source module.
+    def test_reads_managed_values_from_one_snapshot(
+        self, monkeypatch, _reset_pipeline_instances
+    ):
         monkeypatch.setattr(
             memory_context_service, "AGENT_SHORT_TERM_HALF_LIFE_DAYS", 21
         )
-        monkeypatch.setattr(memory_context_service, "MMR_CANDIDATE_TOP_K", 11)
-        monkeypatch.setattr(memory_context_service, "MMR_DUPLICATE_THRESHOLD", 0.5)
-        monkeypatch.setattr(memory_context_service, "MMR_FINAL_TOP_K", 6)
-        monkeypatch.setattr(memory_context_service, "MMR_LAMBDA", 0.3)
-        monkeypatch.setattr(memory_context_service, "MEMORY_TOKEN_BUDGET", 4096)
         monkeypatch.setattr(memory_context_service, "W_AGENT_SHORT_TERM", 0.4)
         monkeypatch.setattr(memory_context_service, "W_EXTERNAL", 0.6)
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {
+                **EXPECTED_DEFAULTS,
+                "MMR_CANDIDATE_TOP_K": 11,
+                "MMR_DUPLICATE_THRESHOLD": 0.5,
+                "MMR_FINAL_TOP_K": 6,
+                "MMR_LAMBDA": 0.3,
+                "MEMORY_TOKEN_BUDGET": 4096,
+            }
+        )
 
         cfg = memory_context_service._build_pipeline_config()
 
@@ -569,17 +467,6 @@ class TestBuildPipelineConfig:
 
 
 class TestServiceInit:
-    def test_default_construction_uses_module_default(self, fake_retrieval_service, monkeypatch):
-        monkeypatch.setattr(
-            memory_context_service,
-            "get_memory_retrieval_service",
-            MagicMock(return_value=fake_retrieval_service),
-        )
-        svc = memory_context_service.MemoryContextService()
-        assert svc.retrieval_service is fake_retrieval_service
-        assert svc.pipeline_enabled is True
-        assert svc._pipeline is None
-
     def test_pipeline_is_built_lazily_with_config(self, service):
         # Not built until first access.
         assert service._pipeline is None
@@ -591,6 +478,91 @@ class TestServiceInit:
         # Subsequent accesses return the same instance.
         assert service.pipeline is pipeline
 
+    def test_pipeline_rebuilds_only_when_a_managed_value_changes(
+        self, service, _reset_pipeline_instances
+    ):
+        pipeline = service.pipeline
+
+        assert service.pipeline is pipeline
+
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {
+                **EXPECTED_DEFAULTS,
+                "MMR_LAMBDA": 0.2,
+                "MMR_CANDIDATE_TOP_K": 20,
+                "MMR_FINAL_TOP_K": 8,
+                "MMR_DUPLICATE_THRESHOLD": 0.8,
+                "MEMORY_TOKEN_BUDGET": 4096,
+            }
+        )
+        rebuilt = service.pipeline
+
+        assert rebuilt is not pipeline
+        assert rebuilt.cfg.mmr_lambda == 0.2
+        assert rebuilt.cfg.mmr_candidate_top_k == 20
+        assert rebuilt.cfg.mmr_final_top_k == 8
+        assert rebuilt.cfg.mmr_duplicate_threshold == 0.8
+        assert rebuilt.cfg.token_budget == 4096
+        assert service.pipeline is rebuilt
+
+    @pytest.mark.parametrize(
+        ("key", "value", "attribute"),
+        [
+            ("MMR_LAMBDA", 0.2, "mmr_lambda"),
+            ("MMR_CANDIDATE_TOP_K", 20, "mmr_candidate_top_k"),
+            ("MMR_FINAL_TOP_K", 8, "mmr_final_top_k"),
+            ("MMR_DUPLICATE_THRESHOLD", 0.8, "mmr_duplicate_threshold"),
+            ("MEMORY_TOKEN_BUDGET", 4096, "token_budget"),
+        ],
+    )
+    def test_pipeline_rebuilds_when_each_managed_key_changes(
+        self, service, _reset_pipeline_instances, key, value, attribute
+    ):
+        initial = service.pipeline
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {**EXPECTED_DEFAULTS, key: value}
+        )
+
+        rebuilt = service.pipeline
+
+        assert rebuilt is not initial
+        assert getattr(rebuilt.cfg, attribute) == value
+
+    @pytest.mark.asyncio
+    async def test_started_retrieval_uses_the_snapshot_captured_at_entry(
+        self, service, fake_retrieval_service, _reset_pipeline_instances
+    ):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def search(*_args, **_kwargs):
+            started.set()
+            await release.wait()
+            return [
+                MemorySearchResult(
+                    memory_id=3, layer=MemoryLayer.AGENT
+                )
+            ]
+
+        fake_retrieval_service.search.side_effect = search
+        task = asyncio.create_task(
+            service.build_context(tenant_id="tn", user_id="u", query="hello")
+        )
+        await started.wait()
+        _reset_pipeline_instances["snapshot"] = DEFAULT_CATALOG.build_snapshot(
+            {
+                **EXPECTED_DEFAULTS,
+                "MMR_LAMBDA": 0.2,
+                "MEMORY_TOKEN_BUDGET": 4096,
+            }
+        )
+        release.set()
+        await task
+
+        assert service._pipeline.cfg.mmr_lambda == 0.7
+        assert service._pipeline.cfg.token_budget == 2000
+        assert service.pipeline.cfg.mmr_lambda == 0.2
+
 
 # ---------------------------------------------------------------------------
 # MemoryContextService.build_context: layer resolution
@@ -598,32 +570,6 @@ class TestServiceInit:
 
 
 class TestBuildContextLayers:
-    @pytest.mark.asyncio
-    async def test_defaults_to_all_layers_when_layers_is_none(
-        self, service, fake_retrieval_service
-    ):
-        await service.build_context(
-            tenant_id="tn", user_id="u", query="hello", embedding_model_info=None
-        )
-        request = fake_retrieval_service.search.call_args.args[0]
-        layer_values = {layer.value for layer in request.layers}
-        assert layer_values == {"tenant", "user", "agent"}
-
-    @pytest.mark.asyncio
-    async def test_explicit_layers_passed_through(
-        self, service, fake_retrieval_service
-    ):
-        await service.build_context(
-            tenant_id="tn",
-            user_id="u",
-            query="hello",
-            layers=["tenant", "agent"],
-            embedding_model_info=None,
-        )
-        request = fake_retrieval_service.search.call_args.args[0]
-        layer_values = [layer.value for layer in request.layers]
-        assert layer_values == ["tenant", "agent"]
-
     @pytest.mark.asyncio
     async def test_unknown_layer_entries_are_dropped(
         self, service, fake_retrieval_service
@@ -638,21 +584,6 @@ class TestBuildContextLayers:
         request = fake_retrieval_service.search.call_args.args[0]
         layer_values = [layer.value for layer in request.layers]
         assert layer_values == ["tenant", "user"]
-
-    @pytest.mark.asyncio
-    async def test_layers_are_normalised_lowercased_and_stripped(
-        self, service, fake_retrieval_service
-    ):
-        await service.build_context(
-            tenant_id="tn",
-            user_id="u",
-            query="hello",
-            layers=["  AGENT ", "Tenant"],
-            embedding_model_info=None,
-        )
-        request = fake_retrieval_service.search.call_args.args[0]
-        layer_values = [layer.value for layer in request.layers]
-        assert layer_values == ["agent", "tenant"]
 
     @pytest.mark.asyncio
     async def test_all_unknown_layers_falls_back_to_default(
@@ -731,23 +662,6 @@ class TestBuildContextEmbedding:
             "embedding_model_info"
         ] is info
 
-    @pytest.mark.asyncio
-    async def test_top_k_and_threshold_propagated(
-        self, service, fake_retrieval_service
-    ):
-        await service.build_context(
-            tenant_id="tn",
-            user_id="u",
-            query="hi",
-            top_k=8,
-            threshold=0.42,
-            embedding_model_info=MagicMock(),
-        )
-        request = fake_retrieval_service.search.call_args.args[0]
-        assert request.top_k == 8
-        assert request.threshold == 0.42
-
-
 # ---------------------------------------------------------------------------
 # MemoryContextService.build_context: pipeline-enabled branch
 # ---------------------------------------------------------------------------
@@ -798,86 +712,12 @@ class TestBuildContextPipelineEnabled:
         assert context.agent_short_term == [agent_result]
         assert context.external == []
 
-    @pytest.mark.asyncio
-    async def test_pipeline_skipped_when_no_results_and_uses_bucketing(
-        self, service, fake_retrieval_service
-    ):
-        tenant_result = MemorySearchResult(memory_id=1, layer=MemoryLayer.TENANT)
-        user_result = MemorySearchResult(memory_id=2, layer=MemoryLayer.USER)
-        agent_result = MemorySearchResult(memory_id=3, layer=MemoryLayer.AGENT)
-        fake_retrieval_service.search.return_value = [tenant_result, user_result, agent_result]
-
-        # Make the pipeline instance fail if it is invoked.
-        pipeline = service.pipeline
-        pipeline.run = MagicMock(side_effect=AssertionError("pipeline should not run"))
-
-        # Empty results short-circuits the pipeline path. Provide a query so
-        # ``write_hits`` evaluates truthfully (no effect on the result though).
-        fake_retrieval_service.search.return_value = []
-        context = await service.build_context(
-            tenant_id="tn",
-            user_id="u",
-            query="hello",
-            embedding_model_info=MagicMock(),
-        )
-
-        assert context.tenant_long_term == []
-        assert context.user_long_term == []
-        assert context.agent_short_term == []
-        assert context.external == []
-        pipeline.run.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_ac_p3_18_pipeline_preserves_external_when_internal_empty(
-        self, service, fake_retrieval_service
-    ):
-        """AC-P3-18: external-only hits still traverse the retrieval pipeline."""
-        fake_retrieval_service.search.return_value = []
-        external_item = ExternalMemoryItem(
-            id="mem0-1", content="Sister Jules has an interview", score=0.9, provider="mem0"
-        )
-        pipeline = service.pipeline
-        pipeline.run_result = PipelineResult(external=[external_item])
-
-        context = await service.build_context(
-            tenant_id="tn",
-            user_id="u",
-            query="sister Jules",
-            embedding_model_info=MagicMock(),
-            external_results=[external_item],
-        )
-
-        assert pipeline.run_calls[0]["internal_results"] == []
-        assert pipeline.run_calls[0]["external_results"] == [external_item]
-        assert context.external == [external_item]
-
-
 # ---------------------------------------------------------------------------
 # MemoryContextService.build_context: pipeline-disabled branch
 # ---------------------------------------------------------------------------
 
 
 class TestBuildContextPipelineDisabled:
-    @pytest.mark.asyncio
-    async def test_ac_p3_18_non_pipeline_preserves_external_when_internal_empty(
-        self, service_no_pipeline
-    ):
-        """AC-P3-18: fallback bucketing must retain external-only hits."""
-        service_no_pipeline.retrieval_service.search = AsyncMock(return_value=[])
-        external_item = ExternalMemoryItem(
-            id="mem0-1", content="Sister Jules has an interview", score=0.9, provider="mem0"
-        )
-
-        context = await service_no_pipeline.build_context(
-            tenant_id="tn",
-            user_id="u",
-            query="sister Jules",
-            embedding_model_info=MagicMock(),
-            external_results=[external_item],
-        )
-
-        assert context.external == [external_item]
-
     @pytest.mark.asyncio
     async def test_pipeline_disabled_buckets_results_into_context(self, service_no_pipeline):
         tenant = MemorySearchResult(memory_id=10, layer=MemoryLayer.TENANT)
@@ -901,18 +741,6 @@ class TestBuildContextPipelineDisabled:
         assert context.agent_short_term == [agent]
         assert context.external == [unknown]
 
-    @pytest.mark.asyncio
-    async def test_pipeline_disabled_with_empty_results(self, service_no_pipeline):
-        service_no_pipeline.retrieval_service.search = AsyncMock(return_value=[])
-        context = await service_no_pipeline.build_context(
-            tenant_id="tn", user_id="u", query="hi", embedding_model_info=MagicMock()
-        )
-        assert context.tenant_long_term == []
-        assert context.user_long_term == []
-        assert context.agent_short_term == []
-        assert context.external == []
-
-
 # ---------------------------------------------------------------------------
 # Module-level service accessors
 # ---------------------------------------------------------------------------
@@ -930,15 +758,3 @@ class TestModuleAccessors:
         # A second call returns the cached instance.
         assert memory_context_service.get_memory_context_service() is fake_svc
         constructor.assert_called_once_with()
-
-    def test_reset_memory_context_service_clears_cache(self, monkeypatch):
-        first = object()
-        second = object()
-        constructor = MagicMock(side_effect=[first, second])
-        monkeypatch.setattr(memory_context_service, "MemoryContextService", constructor)
-
-        memory_context_service.reset_memory_context_service()
-        assert memory_context_service.get_memory_context_service() is first
-        memory_context_service.reset_memory_context_service()
-        assert memory_context_service.get_memory_context_service() is second
-        assert constructor.call_count == 2

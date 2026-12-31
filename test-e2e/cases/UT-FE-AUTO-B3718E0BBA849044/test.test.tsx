@@ -1,3 +1,4 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 /**
  * 
  * MCP 结构化标签分配/展示：详情弹窗赋值、Mine 卡片 Chips 展示、发布只读继承与权限编辑｜核心流程
@@ -23,11 +24,12 @@ import type {
 import { getTagSearchPredicates } from "@/lib/systemTagLabels";
 import { tagManagementApi } from "@/services/tagManagementService";
 
+import { TagManagementContext } from "@/hooks/tagManagementContext";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
-import MineMcpServiceCard from "@/app/[locale]/mcp-space/components/MineMcpServiceCard";
-import McpServiceDetailModal from "@/app/[locale]/mcp-space/components/McpServiceDetailModal";
-import PublishConfirmModal from "@/app/[locale]/mcp-space/components/PublishConfirmModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
+import MineMcpServiceCard from "@/app/resource-space/mcp/components/MineMcpServiceCard";
+import McpServiceDetailModal from "@/app/resource-space/mcp/components/McpServiceDetailModal";
+import PublishConfirmModal from "@/app/resource-space/mcp/components/PublishConfirmModal";
 
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
@@ -60,7 +62,6 @@ vi.mock("@/services/tagManagementService", () => ({
     listDefinitions: vi.fn(),
     getAssignments: vi.fn(),
     replaceAssignments: vi.fn(),
-    replaceAssignmentsBulk: vi.fn(),
     filterResourceIds: vi.fn(),
   },
   buildResourcePredicate: (definitionId: number, valueIds: number[]) => ({
@@ -109,6 +110,38 @@ vi.mock("@/hooks/mcpTools/useMcpServiceDetail", () => ({
     deleting: false,
     remove: vi.fn(),
   }),
+}));
+
+// The live repository modal reads the MCP server-list upload toggle and the
+// shared permission gate; both stay inert for the tag contract under proof.
+vi.mock("@/hooks/mcp/useMcpServerList", () => ({
+  useMcpServerList: () => ({
+    data: undefined,
+    serverList: [],
+    enableUploadImage: false,
+    invalidate: vi.fn(),
+  }),
+}));
+
+vi.mock("@/hooks/permission/usePermission", () => ({
+  usePermission: () => ({
+    isReady: true,
+    isAuthenticated: true,
+    isLoading: false,
+    can: () => true,
+    cannot: () => false,
+    canAny: () => true,
+    canAll: () => true,
+  }),
+}));
+
+// The live repository card renders ResourceReviewLink, which reads the route
+// locale before its no-review early return.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useParams: () => ({ locale: "zh" }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/zh/resource-space",
 }));
 
 const defaultLibrary: TagLibrary = {
@@ -202,7 +235,6 @@ beforeEach(() => {
   vi.mocked(tagManagementApi.listDefinitions).mockResolvedValue(definitions);
   vi.mocked(tagManagementApi.getAssignments).mockResolvedValue(assignment);
   vi.mocked(tagManagementApi.replaceAssignments).mockResolvedValue(assignment);
-  vi.mocked(tagManagementApi.replaceAssignmentsBulk).mockResolvedValue([]);
   vi.mocked(tagManagementApi.filterResourceIds).mockResolvedValue({
     resource_type: "mcp_service",
     matched_resource_ids: ["100"],
@@ -283,37 +315,42 @@ describe("MineMcpServiceCard", () => {
 
 describe("McpServiceDetailModal", () => {
   it("EDIT permission enables edit-tags and opens the assignment modal", async () => {
-    render(<McpServiceDetailModal selectedService={baseService} onClose={vi.fn()} />);
-    const editButton = await screen.findByRole("button", {
-      name: "tagManagement.action.editTags",
-    });
-    expect(editButton.disabled).toBe(false);
+    const open = vi.fn();
+    render(
+      <TagManagementContext.Provider value={{open, revisions: {}}}>
+        <McpServiceDetailModal selectedService={baseService} onClose={vi.fn()} />
+      </TagManagementContext.Provider>
+    );
+    const editButton = (await screen.findByRole("button", {
+      name: "tagManagement.action.addTags",
+    })) as HTMLButtonElement;
+    await waitFor(() => expect(editButton.disabled).toBe(false));
 
     fireEvent.click(editButton);
-    expect(await screen.findByText("tagManagement.action.manageDefinitions")).toBeTruthy();
+    fireEvent.click(await screen.findByText("tagManagement.action.manageDefinitions"));
+    expect(open).toHaveBeenCalledWith("default_resource");
   });
 
   it("READ_ONLY disables edit-tags and save entry", async () => {
     const readOnly: McpServiceItem = { ...baseService, permission: "READ_ONLY" };
     render(<McpServiceDetailModal selectedService={readOnly} onClose={vi.fn()} />);
 
-    const editButton = await screen.findByRole("button", {
-      name: "tagManagement.action.editTags",
-    });
-    expect(editButton.disabled).toBe(true);
+    expect(screen.queryByRole("button", {
+      name: "tagManagement.action.addTags",
+    })).toBeNull();
 
     const saveButton = screen.getByRole("button", {
       name: "mcpTools.detail.noEditPermission",
-    });
+    }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
   });
 });
 
-describe("ResourceTagAssignmentModal", () => {
-  it("saves selection via replaceAssignments with correct resource identity and closes", async () => {
+describe("ResourceTagPicker", () => {
+  it("saves selection via replaceAssignments with correct resource identity and keeps the picker open", async () => {
     const onClose = vi.fn();
     render(
-      <ResourceTagAssignmentModal
+      <ResourceTagPicker
         open
         onClose={onClose}
         resourceType="mcp_service"
@@ -323,24 +360,26 @@ describe("ResourceTagAssignmentModal", () => {
       />
     );
 
-    await screen.findByText("2/100");
-    fireEvent.click(screen.getByRole("button", { name: "tagManagement.action.save" }));
+    const add = await screen.findByRole("button", { name: "tagManagement.action.addTags" });
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(add);
+    fireEvent.click(await screen.findByRole("radio", { name: "offline" }));
 
     await waitFor(() => {
       expect(vi.mocked(tagManagementApi.replaceAssignments)).toHaveBeenCalledWith(
         "mcp_service",
         "100",
-        { value_ids: [111, 121] },
+        { value_ids: [112, 121] },
         expect.anything()
       );
     });
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
 describe("PublishConfirmModal", () => {
   it("renders inherited structured tags read-only and submits inherited tags", async () => {
-    const onConfirm = vi.fn(async () => true);
+    const onConfirm = vi.fn(async (_payload: unknown) => true);
     render(
       <PublishConfirmModal
         open

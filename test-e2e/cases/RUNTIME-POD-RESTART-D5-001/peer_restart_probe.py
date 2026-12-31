@@ -17,14 +17,14 @@ from sqlalchemy import select, text
 
 from contracts.constants.environment import POSTGRES_HOST
 from infrastructure.rdb.client import get_db_session
-from management.db.agent.models import AgentInfo
-from management.db.evaluation.models import AgentEvaluation, AgentEvaluationCase, Evaluator
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.evaluation_ownership import AgentEvaluation, AgentEvaluationCase, Evaluator
 from management.db.evaluation.runs import (
     create_agent_evaluation, create_agent_evaluation_cases, update_agent_evaluation_status,
 )
 from management.db.evaluation.sets import create_evaluation_set, get_evaluation_set_cases_all, insert_evaluation_set_cases
 from management.services.evaluation.dispatch import dispatch_agent_evaluation_run
-from management.services.evaluation.scoring import validate_code_evaluator
+from management.services.evaluation.rules import validate_code_evaluator
 from management.thread_management import config_thread_manager
 
 

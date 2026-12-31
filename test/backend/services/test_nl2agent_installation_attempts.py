@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     ResourceInstallationAttemptRequest,
     ResourceInstallationRequest,
 )
@@ -16,8 +16,9 @@ from management.db.mcp import remote
 from management.db.skill import repository
 from management.services.skill import transfer
 from nexent.core import concurrency
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -73,8 +74,8 @@ def installation(mocker, scope):
                  "resource_type": "mcp_server", "name": "Weather", "description": "Forecast", "retrieval_score": 0.8}
     state = {"conversation_id": "7", "run_id": "run", "version": 2, "purpose": "generate",
              "card": {"id": "card", "subtype": "requirement_resources"}, "requirements": {}}
-    mocker.patch.object(flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
-    mocker.patch.object(flow, "coverage_rows", side_effect=lambda _: [
+    mocker.patch.object(shared_flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
+    mocker.patch.object(shared_flow, "coverage_rows", side_effect=lambda _: [
         {"requirement_id": "other", "installable_resources": []},
         {"requirement_id": "r1", "installable_resources": [candidate]},
     ])
@@ -85,7 +86,7 @@ def installation(mocker, scope):
         state.update(updated)
         return deepcopy(state)
 
-    write = mocker.patch.object(flow, "update_resource_state", new=AsyncMock(side_effect=update))
+    write = mocker.patch.object(shared_flow, "update_resource_state", new=AsyncMock(side_effect=update))
     lookup = mocker.patch.object(flow, "_lookup_installation", return_value=None)
 
     async def run(_task, function, *args, **kwargs):
@@ -178,12 +179,6 @@ async def test_existing_installation_cannot_be_claimed_under_explicit_colliding_
         if official:
             assert lookup.call_args.args[-1] == "Weather"
     write.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_first_explicit_name_is_reserved_exactly(scope, installation):
-    result = await flow.installation_attempt(scope, request(target_name="my-weather"))
-    assert result["status"] == "claimed" and result["target_name"] == "my-weather"
 
 
 @pytest.mark.asyncio

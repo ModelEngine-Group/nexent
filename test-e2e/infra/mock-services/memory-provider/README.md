@@ -1,7 +1,7 @@
 # External memory Mock (Mem0 protocol)
 
 This service implements the HTTP subset used by the repository's existing
-`backend/memory_provider_plugins/mem0/provider.py`. No product changes, Mem0
+`backend/plugins/memory/mem0/provider.py`. No product changes, Mem0
 account, AI model, database, or Python package installation is required for the
 Mock itself. This is a deterministic **integration fixture**, not evidence of
 real Mem0 availability, semantic recall quality, or multi-provider compatibility.

@@ -20,13 +20,32 @@ journey(
     ]);
     const fixture = await installEditor(page);
     const [knowledgeTool] = fixture.draft.tools;
+    const scope = ["fixture-kb", "second-kb"];
     Object.assign(knowledgeTool, {
       source: "local",
       params: [
-        ...knowledgeTool.params,
+        { name: "index_names", type: "array", optional: true, default: scope },
         { name: "top_k", type: "number", optional: true, default: 5 },
       ],
     });
+    await page.route(
+      (url) => url.pathname.endsWith("/api/indices"),
+      (route) =>
+        route.fulfill({
+          json: {
+            indices: scope,
+            count: scope.length,
+            indices_info: scope.map((name, index) => ({
+              name,
+              display_name:
+                index === 0
+                  ? "Fixture Knowledge Base"
+                  : "Second Knowledge Base",
+              stats: { base_info: { doc_count: 1, chunk_count: 2 } },
+            })),
+          },
+        }),
+    );
     const initialDraft = structuredClone(fixture.draft);
     const requests: unknown[] = [];
     await page.route("**/api/tool/validate", async (route) => {
@@ -41,8 +60,8 @@ journey(
     });
 
     const [precondition] = contract.expectedIds("preconditions");
-    const [prepare, run] = contract.expectedIds("steps");
-    const [assertion] = contract.expectedIds("assertions");
+    const [prepare, run, aidp] = contract.expectedIds("steps");
+    const [localAssertion, aidpAssertion] = contract.expectedIds("assertions");
     const dialog = page.getByRole("dialog").filter({
       hasText: label("agent.knowledge.test.title"),
     });
@@ -70,6 +89,7 @@ journey(
         testColumn.locator('[data-config-part="test-result"]'),
       ).toHaveCSS("border-top-width", "1px");
       await expect(dialog.getByText("Fixture Knowledge Base")).toBeVisible();
+      await expect(dialog.getByText("Second Knowledge Base")).toBeVisible();
       await expect(runButton).toBeDisabled();
       await dialog
         .getByPlaceholder(label("agent.knowledge.test.query"))
@@ -91,6 +111,7 @@ journey(
       await expect(runButton).toBeDisabled();
       await setJsonScope(["fixture-kb"]);
       await expect(dialog.getByText("Fixture Knowledge Base")).toBeVisible();
+      await expect(dialog.getByText("Second Knowledge Base")).toHaveCount(0);
       await expect(runButton).toBeEnabled();
       expect(requests).toEqual([]);
     });
@@ -104,16 +125,84 @@ journey(
         .click();
       await expect(dialog).toBeHidden();
     });
-    await contract.assertion(assertion, async () => {
-      expect(requests).toEqual([
+    let aidpDraft: typeof initialDraft | undefined;
+    await contract.step(aidp, async () => {
+      expect(fixture.draft).toEqual(initialDraft);
+      await page.route("**/api/tenant_config/deployment_version", (route) =>
+        route.fulfill({
+          json: {
+            deployment_version: "speed",
+            status: "success",
+            enable_aidp_knowledge: true,
+          },
+        }),
+      );
+      await page.route(
+        (url) => url.pathname.endsWith("/api/aidp-mgmt/knowledge-bases"),
+        (route) =>
+          route.fulfill({
+            json: {
+              total_count: 2,
+              has_more: false,
+              value: scope.map((id, index) => ({
+                kds_id: id,
+                kds_name:
+                  index === 0 ? "AIDP First Library" : "AIDP Second Library",
+              })),
+            },
+          }),
+      );
+      Object.assign(knowledgeTool, {
+        name: "aidp_search",
+        origin_name: "aidp_search",
+        class_name: "AidpSearchTool",
+        params: [
+          { name: "kds_list", type: "array", optional: true, default: scope },
+          { name: "top_k", type: "number", optional: true, default: 5 },
+        ],
+      });
+      aidpDraft = structuredClone(fixture.draft);
+      await page.reload();
+      await page
+        .getByTestId("agent-config-card-knowledge")
+        .getByRole("button", {
+          name: label("agent.knowledge.test.title"),
+        })
+        .click();
+      await expect(dialog.getByText("AIDP First Library")).toBeVisible();
+      await expect(dialog.getByText("AIDP Second Library")).toBeVisible();
+      await dialog.getByText("JSON", { exact: true }).click();
+      await dialog
+        .getByRole("textbox")
+        .fill(JSON.stringify({ query: "policy", index_names: ["second-kb"] }));
+      await dialog
+        .getByText(label("toolConfig.toolTest.form"), { exact: true })
+        .click();
+      await expect(dialog.getByText("AIDP First Library")).toHaveCount(0);
+      await runButton.click();
+      await expect(dialog.getByText(/The fixture retrieval hit/)).toBeVisible();
+    });
+    await contract.assertion(localAssertion, async () => {
+      expect(requests[0]).toEqual(
         expect.objectContaining({
           name: "knowledge_base_search",
           source: "local",
           inputs: { query: "benefits", index_names: ["fixture-kb"] },
-          params: { top_k: 5, index_names: ["fixture-kb"] },
+          params: { top_k: 5, index_names: scope },
         }),
-      ]);
-      expect(fixture.draft).toEqual(initialDraft);
+      );
+    });
+    await contract.assertion(aidpAssertion, async () => {
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toEqual(
+        expect.objectContaining({
+          name: "aidp_search",
+          source: "local",
+          inputs: { query: "policy", index_names: ["second-kb"] },
+          params: expect.objectContaining({ top_k: 5, index_names: scope }),
+        }),
+      );
+      expect(fixture.draft).toEqual(aidpDraft);
       expect(fixture.updates).toEqual([]);
       expect(fixture.creationAttempts).toEqual([]);
       expect(fixture.unexpectedWrites).toEqual([]);

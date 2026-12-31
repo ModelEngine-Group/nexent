@@ -13,6 +13,8 @@ from typing import ClassVar
 
 import pytest
 from opentelemetry import trace
+from shared.trajectory_otlp import archived_requests
+from shared.trajectory_otlp import telemetry_receiver as telemetry_receiver  # noqa: PLC0414 - Shared pytest fixture.
 from smolagents import Tool
 
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
@@ -23,6 +25,12 @@ pytestmark = [pytest.mark.case_id('CHAT-TRAJECTORY-CAPTURE-D3-001'), pytest.mark
 
 def attrs(span):
     return {item['key']: next(iter(item['value'].values())) for item in span.get('attributes', [])}
+
+
+def portable_spans(runtime):
+    with runtime.client() as client:
+        return [span for request in archived_requests(client) for resource in request["resourceSpans"]
+                for scope in resource["scopeSpans"] for span in scope["spans"]]
 
 
 def data(response):
@@ -79,10 +87,10 @@ def test_capture_generated_code_result_and_logs_survive_cold_read(runtime):
 
 @pytest.mark.parametrize('creator', [False, True], ids=['clarification', 'creator-card'])
 def test_capture_interactive_card_preserves_stop_status(runtime, monkeypatch, creator):
-    from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
+    from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
     from nexent.core.agents.cores.smolagents import agent as module
     from ops.services.trajectory.projection import execution_values
-    from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
+    from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 
     payload = {'agent_id': 7, 'subtype': 'requirement_clarification', 'questions': [{
         'question_id': 'scope', 'question_type': 'text', 'title': 'Which region?',
@@ -179,7 +187,7 @@ def test_capture_actual_worker_retry_keeps_failed_partial_and_cold_reads(runtime
         info, _ = runtime.run(base)
         assert info.attempt_outcome == 'completed'
         assert len(requests) == 2
-    saved = runtime.spans(include_fragments=True)
+    saved = portable_spans(runtime)
     assert all(span['name'] != 'nexent.trajectory.fragment' and int(span['endTimeUnixNano']) > 0 for span in saved)
     models = [span for span in saved if attrs(span).get('openinference.span.kind') == 'LLM']
     assert len(models) == 2
@@ -228,7 +236,7 @@ def test_capture_tool_failure_reason_survives_cold_read(runtime, monkeypatch):
     from nexent.core.agents.cores.smolagents import agent as module
 
     calls = []
-    reason = 'The controlled tool rejected the request.'
+    reason = "缺少访问所需文件或服务的权限。 [PermissionError]"
 
     class CaptureFailureTool(Tool):
         name = 'capture_failure'
@@ -238,7 +246,7 @@ def test_capture_tool_failure_reason_survives_cold_read(runtime, monkeypatch):
 
         def forward(self) -> str:
             calls.append(True)
-            raise ValueError(reason)
+            raise PermissionError("private tool detail")
 
     monkeypatch.setattr(module, 'CaptureFailureTool', CaptureFailureTool, raising=False)
     config = AgentConfig(name='root', description='Controlled Agent', model_name='model', max_steps=2,
@@ -255,11 +263,73 @@ def test_capture_tool_failure_reason_survives_cold_read(runtime, monkeypatch):
         assert len(requests) == 2 and calls == [True]
     tool_span = next(s for s in runtime.spans() if attrs(s).get('tool.name') == 'capture_failure')
     assert attrs(tool_span)['error.message'] == reason
+    assert 'private tool detail' not in json.dumps(tool_span)
     with runtime.client() as client:
         view = snapshot(runtime, client)
         node = next(n for n in view['nodes'] if n['name'] == 'capture_failure')
         assert node['source']['span_id'] == tool_span['spanId']
         assert node['status'] == 'failed' and node['failure_reason'] == reason
+
+
+def test_capture_core_parity_directory_recovery(runtime, tmp_path):
+    from tempfile import TemporaryDirectory
+
+    def reply(request, number, emit):
+        if number <= 2:
+            path = "missing-subdirectory" if number == 1 else "."
+            emit(f'<code>\nlist_directory(directory_path="{path}")\n</code>')
+        else:
+            emit("<final_answer>done</final_answer>")
+        emit(done=True)
+
+    with TemporaryDirectory(dir=tmp_path) as work:
+        config = AgentConfig(name="root", description="Controlled Agent", model_name="model", max_steps=3,
+                             tools=[ToolConfig(class_name="ListDirectoryTool", name="list_directory",
+                                               source="local", params={"init_path": work})])
+        with runtime.http(reply) as (base, requests):
+            info, _ = runtime.run(base, config=config, query="先查询不存在的目录，再查询当前工作区")
+            assert info.attempt_outcome == "completed" and len(requests) == 3
+        with runtime.client() as client:
+            nodes = snapshot(runtime, client)["nodes"]
+        root, = [node for node in nodes if node["parent_id"] is None]
+        assert root["business_tool_call_count"] == root["executor_call_count"] == 2
+        assert root["tool_call_count"] == 4 and root["model_call_count"] == 3
+        assert not any(node["name"] == "agent.runtime.prepare" for node in nodes)
+        tail, = [node for node in nodes if node["name"] == "agent.after_last_call"]
+        assert tail["parent_id"] == root["id"] and tail["finished_at"] == root["finished_at"]
+        assert tail["started_at"] == max(n["finished_at"] for n in nodes if n["kind"] in ("model", "tool"))
+        assert tail["duration_ms"] > 0 and tail["usage"] is None
+        before, = [node for node in nodes if node["name"] == "agent.before_first_call"]
+        assert before["parent_id"] == root["id"] and before["status"] == "completed"
+        timings = before["attributes"]["nexent.runtime.timings_ms"]
+        assert sum(timings.values()) == pytest.approx(before["duration_ms"])
+        raw = portable_spans(runtime)
+        first = min(int(span["startTimeUnixNano"]) for span in raw if span["name"] == "model.attempt")
+        children = {n["source"]["span_id"] for n in nodes if n["parent_id"] == before["id"]}
+        separate = [(int(s["startTimeUnixNano"]), int(s["endTimeUnixNano"])) for s in raw if s["spanId"] in children]
+        assert timings.get("separate", 0) == pytest.approx(sum(end - begin for begin, end in separate) / 1e6)
+        for label, name in (("initialize", "agent.execution.initialize"), ("context", "context.assemble"),
+                            ("request", "model.request.prepare"), ("build", "agent.runtime.prepare")):
+            source, = [s for s in raw if s["name"] == name and int(s["endTimeUnixNano"]) <= first]
+            begin, end = int(source["startTimeUnixNano"]), int(source["endTimeUnixNano"])
+            # A sandbox allocated inside agent construction is already a separate child.
+            overlap = sum(max(0, min(end, right) - max(begin, left)) for left, right in separate)
+            assert timings[label] == pytest.approx((end - begin - overlap) / 1e6)
+            assert not any(n["name"] == name for n in nodes)
+        failed, recovered = [n for n in nodes if n["name"] == "list_directory"]
+        models = [n for n in nodes if n["kind"] == "model"]
+        for call, model in zip((failed, recovered), models[:2], strict=True):
+            assert json.loads(call["input"]["text"]) == {
+                "directory_path": "missing-subdirectory" if call is failed else ".",
+                "max_depth": 3, "show_hidden": False, "show_size": True,
+            }
+            assert call["attributes"]["nexent.model.request_id"] == model["attributes"]["nexent.model.request_id"]
+            assert call["attributes"]["nexent.call_id"] and call["attributes"]["nexent.tool.parent_call_id"]
+        assert failed["status"] == "failed" and "目录不存在" in failed["failure_reason"]
+        assert "missing-subdirectory" not in failed["failure_reason"] and failed["output"]["text"] is None
+        assert recovered["status"] == "completed" and "failure_reason" not in recovered
+        assert json.loads(recovered["output"]["text"])["status"] == "success"
+    assert not Path(work).exists()
 
 
 def test_capture_parallel_tools_nested_output_and_full_local_body(runtime, monkeypatch):
@@ -323,6 +393,7 @@ def test_capture_parallel_tools_nested_output_and_full_local_body(runtime, monke
         assert result['coverage']['complete']
         root = next(n for n in result['nodes'] if n['parent_id'] is None)
         assert root['tool_call_count'] == 4
+        assert root['business_tool_call_count'] == 3 and root['executor_call_count'] == 1
         assert not {'python_interpreter', 'code.execute'} & {node['name'] for node in result['nodes']}
         parent = next(n for n in result['nodes'] if n['name'] == 'parallel_executor')
         assert parent['parent_id'] == root['id']
@@ -540,7 +611,7 @@ def test_capture_actual_configuration_sinks_and_full_safety(runtime, telemetry_r
     assert all(path == '/v1/traces' for path, _ in telemetry_receiver.requests)
     if files:
         assert files[0].stat().st_size > 256 * 1024
-        models = [s for s in runtime.spans() if attrs(s).get('openinference.span.kind') == 'LLM']
+        models = [span for span in portable_spans(runtime) if attrs(span).get('openinference.span.kind') == 'LLM']
         assert len(models) == 1
         assert json.loads(attrs(models[0])['nexent.raw.value'])['request'] == requests[0]
         assert large in attrs(models[0])['input.value']
@@ -559,11 +630,45 @@ def test_capture_actual_configuration_sinks_and_full_safety(runtime, telemetry_r
         assert (local_root['traceId'], local_root['spanId']) == (remote_root.trace_id.hex(), remote_root.span_id.hex())
 
 
+@pytest.mark.parametrize("mode", ["summary", "full", "metrics"])
+def test_capture_business_tool_previews_on_regular_otlp(runtime, telemetry_receiver, tmp_path, mode):
+    from tempfile import TemporaryDirectory
+
+    runtime.configure("otlp", telemetry_receiver.endpoint, content_mode=mode, capture_local_traces=True)
+
+    def reply(request, number, emit):
+        emit('<code>list_directory(directory_path=".")</code>' if number == 1 else "<final_answer>done</final_answer>")
+        emit(done=True)
+
+    with TemporaryDirectory(dir=tmp_path) as work:
+        config = AgentConfig(name="root", description="Controlled Agent", model_name="model", max_steps=2,
+                             tools=[ToolConfig(class_name="ListDirectoryTool", name="list_directory",
+                                               source="local", params={"init_path": work})])
+        with runtime.http(reply) as (base, requests):
+            info, _ = runtime.run(base, config=config)
+        assert info.attempt_outcome == "completed" and len(requests) == 2
+    assert not Path(work).exists()
+    runtime.flush_remote()
+    remote, = [span for _, message in telemetry_receiver.requests for resource in message.resource_spans
+               for scope in resource.scope_spans for span in scope.spans if span.name == "agent.tool.list_directory"]
+    local, = [s for s in portable_spans(runtime) if attrs(s).get("tool.name") == "list_directory"]
+    assert remote.span_id.hex() == local["spanId"]
+    preview = {item.key: item.value.string_value for item in remote.attributes}
+    assert not any(key.startswith("nexent.local.") for key in preview)
+    for key in ("input.value", "output.value"):
+        original = attrs(local)[key]
+        assert len(original) > 32
+        if mode == "metrics":
+            assert not preview.get(key)
+        else:
+            assert preview[key] == original[:32] + "...[truncated]"
+
+
 @pytest.mark.parametrize('failed_sink', ['remote', 'local'])
 @pytest.mark.parametrize('dual', [False, True])
 def test_capture_selected_exporter_faults_do_not_retry_business(runtime, telemetry_receiver, failed_sink, dual,
                                                                  monkeypatch):
-    from infrastructure.trace.trajectory_store import RunWriter
+    from nexent.monitor.trajectory.store import RunWriter
 
     sink = 'otlp' if dual or failed_sink == 'remote' else 'local_file'
     runtime.configure(sink, telemetry_receiver.endpoint, capture_local_traces=dual)
@@ -650,6 +755,13 @@ def test_capture_rejected_protocol_retains_output_without_executing_code(runtime
     assert any('capture_canary()' in attrs(s)['output.value'] for s in models)
     assert any('safe-answer' in attrs(s)['output.value'] for s in models)
     assert not [s for s in runtime.spans() if attrs(s).get('tool.name') == 'capture_canary']
+    with runtime.client() as client:
+        nodes = snapshot(runtime, client)['nodes']
+        rejected, = [node for node in nodes if node['name'] == 'agent.action.rejected']
+        first, second = [node for node in nodes if node['kind'] == 'model']
+        assert rejected['status'] == 'failed' and first['status'] == 'completed'
+        assert first['tool_argument_rejection'] == rejected['tool_argument_rejection']
+        assert 'tool_argument_rejection' not in second
 
 
 def test_capture_independent_process_reads_published_facts_without_runtime_caches(runtime):
@@ -681,7 +793,7 @@ def test_capture_backend_bootstrap_reconciles_pg_and_archive(tmp_path, monkeypat
     from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
     from infrastructure.rdb.tenant_config_record import TenantConfig
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     from shared.factories.scratch_database import isolated_schema_database
     from shared.postgres import postgres_target, postgres_url
 
@@ -801,18 +913,21 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agent import SystemAgentRef
+    from contracts.agent.requests import SystemAgentRef
     from contracts.constants import environment
-    from management.api.agent import creator as agent_api
+    from management.api.agent.creator import routes as agent_api
     from management.api.skill import creation as skill_api
-    from management.services.agent import creator_run, runtime_client
-    from management.services.conversation import creation_history, creator_checkpoints, creator_execution
+    from management.services.agent.creator import run as creator_run
+    from management.services.agent.runtime import client as runtime_client
+    from management.services.conversation import creation_history
+    from management.services.conversation.creator import checkpoints as creator_checkpoints
+    from management.services.conversation.creator import execution as creator_execution
     from management.services.skill import creation as skill_creation
     from nexent.core.concurrency.context import _reset_current_thread_manager, _set_current_thread_manager
     from nexent.monitor import AgentRunMetadata, agent_monitoring_context, get_agent_monitoring_context
-    from runtime.agentos import (
-        agent_creator_config, creator_definition, ephemeral, prepared_agent_creator, prepared_skill_creator,
-    )
+    from runtime.agentos.creator import config as agent_creator_config, definition as creator_definition
+    from runtime.agentos.lifecycle import ephemeral
+    from runtime.agentos.prepared import agent_creator as prepared_agent_creator, skill_creator as prepared_skill_creator
     from runtime.agentos.middleware import AgentOSMiddleware
 
     system_id = 77 if kind == 'agent' else 78
@@ -893,7 +1008,10 @@ def test_capture_creator_entrypoints_bind_saved_identity_and_cold_read(runtime, 
     ))
 
     def reply(request, number, emit):
-        answer = 'created' if kind == 'agent' else '<skill>\n# created\n</skill>'
+        answer = 'created' if kind == 'agent' else (
+            '<skill_metadata>\n{"name":"demo","description":"Controlled skill","tags":["demo"]}\n</skill_metadata>\n'
+            '<skill>\n# created\n</skill>\n<summary>\nCreated.\n</summary>'
+        )
         emit(f'<final_answer>{answer}</final_answer>')
         emit(done=True)
 
@@ -1038,7 +1156,12 @@ def test_capture_preparation_phases_survive_authorized_worker_and_cold_read(runt
         prepare_node = next(n for n in phases if n["name"] == "agent.prepare")
         grouped = [n for n in phases if n["name"] == "memory.prepare"]
         root = next(n for n in result["nodes"] if n["parent_id"] is None)
-        assert len(grouped) == 2 and prepare_node["parent_id"] == root["id"]
+        before, = [n for n in phases if n["name"] == "agent.before_first_call"]
+        assert before["parent_id"] == root["id"] and before["started_at"] == root["started_at"]
+        assert before["finished_at"] == min(
+            n["started_at"] for n in result["nodes"] if n["kind"] in ("model", "tool")
+        )
+        assert len(grouped) == 2 and prepare_node["parent_id"] == before["id"]
         assert {n["attributes"]["agent.display_name"] for n in grouped} == {"子智能体", "主智能体"}
         assert {n["attributes"]["agent.name"] for n in grouped} == {"agent_1", "agent_2"}
         for node in grouped:
@@ -1077,7 +1200,7 @@ def test_capture_agent_query_matches_preview_and_cold_content(runtime, query):
         info, _ = runtime.run(base, query=query)
         assert info.attempt_outcome == 'completed'
         assert len(requests) == 1
-    saved = runtime.spans()
+    saved = portable_spans(runtime)
     root = next(span for span in saved if span['name'] == 'agent.run')
     assert attrs(root)['input.value'] == query
     execution = json.loads(attrs(root)['nexent.run.snapshot'])

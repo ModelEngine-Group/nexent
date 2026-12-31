@@ -3,7 +3,7 @@
 
 import pytest
 
-from management.services.permission.identity.authentication import format_role_permissions
+from management.services.identity.authentication import format_role_permissions
 
 
 def nav(subtype):
@@ -12,6 +12,9 @@ def nav(subtype):
         "permission_type": "LEFT_NAV_MENU",
         "permission_subtype": subtype,
     }
+
+
+FIXED_MENU_ROUTES = ["/workbench", "/newchat", "/agent-tasks"]
 
 
 @pytest.mark.parametrize(
@@ -28,7 +31,7 @@ def nav(subtype):
 def test_navigation_identifiers_are_returned_unchanged(identifier, route):
     assert format_role_permissions([nav(identifier)]) == {
         "permissions": [],
-        "accessiblePages": [route],
+        "accessiblePages": [route, *FIXED_MENU_ROUTES],
     }
 
 
@@ -46,7 +49,7 @@ def test_mixed_legacy_and_new_identifiers_preserve_order_without_duplicates():
         "permissions": [],
         "accessiblePages": [
             "/agents", "ops-configuration", "/ops/dashboard",
-            "ops-dashboard", "/ops/configuration",
+            "ops-dashboard", "/ops/configuration", *FIXED_MENU_ROUTES,
         ],
     }
     assert grants == snapshot
@@ -67,7 +70,7 @@ def test_page_identifiers_do_not_change_resource_action_grants():
         },
     ]) == {
         "permissions": ["ops.dashboard:read", "model:ops-configuration"],
-        "accessiblePages": ["ops-dashboard"],
+        "accessiblePages": ["ops-dashboard", *FIXED_MENU_ROUTES],
     }
 
 
@@ -75,4 +78,8 @@ def test_page_identifiers_do_not_change_resource_action_grants():
     {"permission_type": "OTHER", "permission_subtype": "ops-dashboard"},
 ]])
 def test_missing_or_unrelated_grants_do_not_add_navigation_access(grants):
-    assert format_role_permissions(grants) == {"permissions": [], "accessiblePages": []}
+    # Fixed menus stay visible for every role; unrelated grants add nothing.
+    assert format_role_permissions(grants) == {
+        "permissions": [],
+        "accessiblePages": FIXED_MENU_ROUTES,
+    }

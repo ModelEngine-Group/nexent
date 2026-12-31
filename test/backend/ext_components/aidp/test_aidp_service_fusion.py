@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Unit tests for ext_components.aidp.services.aidp_service.fusion_search_impl.
 
 The evaluation case-generation flow calls this helper server-side; these
@@ -27,6 +29,14 @@ def fusion():
     if "ext_components.aidp.services.aidp_service" in sys.modules:
         del sys.modules["ext_components.aidp.services.aidp_service"]
     return importlib.import_module("ext_components.aidp.services.aidp_service")
+
+
+@pytest.fixture
+def chunk_service():
+    """Freshly imported split chunk service (search lives there now)."""
+    if "ext_components.aidp.services.aidp_chunk_service" in sys.modules:
+        del sys.modules["ext_components.aidp.services.aidp_chunk_service"]
+    return importlib.import_module("ext_components.aidp.services.aidp_chunk_service")
 
 
 def _install_client(monkeypatch, fusion, response) -> MagicMock:
@@ -83,14 +93,6 @@ class TestFusionSearchImpl:
             == f"Bearer {API_KEY}"
         )
 
-    def test_missing_result_field_returns_empty(self, fusion, monkeypatch):
-        _install_client(monkeypatch, fusion, _ok_response({"value": []}))
-        assert _call_fusion(fusion) == []
-
-    def test_non_dict_result_returns_empty(self, fusion, monkeypatch):
-        _install_client(monkeypatch, fusion, _ok_response([1, 2, 3]))
-        assert _call_fusion(fusion) == []
-
     def test_http_error_translates_to_app_exception(self, fusion, monkeypatch):
         bad = httpx.Response(
             500,
@@ -129,3 +131,74 @@ class TestFusionSearchImpl:
         with pytest.raises(Exception) as ei:
             _call_fusion(fusion)
         assert ei.value.error_code == fusion.ErrorCode.AIDP_CONNECTION_ERROR
+
+
+class TestChunkSearchImpl:
+    """The dedicated chunk search path reuses the SDK payload builder."""
+
+    @pytest.mark.parametrize("url_fields", [{}, {"file_url": "https://example.test/demo.pdf"}])
+    def test_builds_file_name_condition_and_maps_hits(
+        self, chunk_service, monkeypatch, url_fields
+    ):
+        captured = {}
+
+        def fake_request(
+            server_url, api_key, method, path, *, context=None,
+            params=None, json_body=None,
+        ):
+            captured.update({
+                "server_url": server_url,
+                "api_key": api_key,
+                "method": method,
+                "path": path,
+                "context": context,
+                "payload": json_body,
+            })
+            return {
+                "result": [
+                    {
+                        "id": 1001,
+                        "score": 0.91,
+                        "title": "演示.pdf",
+                        "text": "检索内容",
+                        "chunk_type": "table",
+                        "pages": [2],
+                        "metadata": {"章节": "检索指标", "_source": "原文"},
+                        **url_fields,
+                    },
+                ]
+            }
+
+        monkeypatch.setattr(chunk_service, "_request_aidp_json", fake_request)
+
+        result = chunk_service.search_aidp_chunks_impl(
+            SERVER_URL, API_KEY, "aidp-kb-demo", "演示.pdf", "检索", top_k=5,
+            tenant_id="aidp",
+        )
+
+        payload = captured["payload"]
+        assert captured["method"] == "POST"
+        assert "/KnowledgeBase/Tenants/aidp/Retrieval/FusionSearch" in captured["path"]
+        assert payload["kds_list"] == ["aidp-kb-demo"]
+        assert payload["search_method"] == "vector_search|full_text_search"
+        assert payload["topk"] == 5
+        assert payload["multi_modal_enable"] is True
+        assert payload["metadata_condition"] == {
+            "logical_operator": "or",
+            "conditions": [{
+                "name": "original_file_name",
+                # The chunk search is scoped to one exact original file name;
+                # "is" prevents similarly named files from leaking in.
+                "comparison_operator": "is",
+                "value": "演示.pdf",
+            }],
+        }
+        assert result["total_count"] == 1
+        row = result["value"][0]
+        assert row["chunk_id"] == 1001
+        assert row["chunk_text"] == "检索内容"
+        assert row["chunk_type"] == "TABLE"
+        assert row["page_ids"] == [2]
+        assert row["metadata"] == {"章节": "检索指标", "_source": "原文"}
+        assert "file_url" not in row
+        assert "file_uuid" not in row

@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from infrastructure.trace.trajectory_store import parse_time
+from contracts.system.trajectory import filter_values
+
+from nexent.monitor.trajectory.store import parse_time
 
 from .access import authorize
 from .conversation_view import project
@@ -26,7 +28,7 @@ def _run_matches(run, filters):
         if business == "cancelled"
         else ("error" if business in {"failed", "interrupted"} else None)
     )
-    if filters.get("status") and status != filters["status"]:
+    if filters.get("status") and status not in filter_values(filters["status"]):
         return False
     started = parse_time(run["started_at"]) if run.get("started_at") else None
     if filters.get("started_from") and (
@@ -42,9 +44,9 @@ def _run_matches(run, filters):
 def _matches(item, nodes, filters):
     if filters.get("agent_id") and item["root_agent_id"] != filters["agent_id"]:
         return False
-    if filters.get("model") and filters["model"] not in item["models"]:
+    if filters.get("model") and set(item["models"]).isdisjoint(filter_values(filters["model"])):
         return False
-    if filters.get("status") and item["status"] != filters["status"]:
+    if filters.get("status") and item["status"] not in filter_values(filters["status"]):
         return False
     for key, predicate in [
         ("started_from", lambda a, b: a >= b),
@@ -127,7 +129,7 @@ def records(
     if (
         view not in {"execution", "conversation"}
         or (
-            view == "execution" and filters.get("status") in {"not_captured", "expired"}
+            view == "execution" and not {"not_captured", "expired"}.isdisjoint(filter_values(filters.get("status")))
         )
         or not 1 <= page_size <= 100
         or page < 1
@@ -146,7 +148,7 @@ def records(
     )
     names = service.catalog.names(tenants)
     result, ttfts, durations = [], [], []
-    validations, read_ids, conversation_durations = [], set(), []
+    validations, conversation_durations = [], []
     for candidate in candidates:
         budget.check(nodes=1)
         if candidate["tenant_id"] not in tenants:
@@ -176,7 +178,7 @@ def records(
                 manifest.get("source_coverage_verified") is True
                 and manifest.get("latest_source_captured") is False
             )
-            item, samples, model_samples, loaded = project(
+            item, samples, model_samples = project(
                 service,
                 actor,
                 row,
@@ -190,7 +192,6 @@ def records(
                 latest_execution=manifest.get("latest_execution"),
                 execution_count=manifest.get("next_turn_no", len(runs) + 1) - 1,
             )
-            read_ids.update(loaded)
             if item is not None:
                 result.append(item)
                 durations.extend(samples)
@@ -230,7 +231,7 @@ def records(
                         and node["ttft_ms"] is not None
                         and (
                             not filters.get("model")
-                            or node["model"] == filters["model"]
+                            or node["model"] in filter_values(filters["model"])
                         )
                     ):
                         ttfts.append(node["ttft_ms"])
@@ -264,25 +265,12 @@ def records(
             if _matches(placeholder, [], filters):
                 result.append(placeholder)
         validations.append((row, manifest.get("cleanup_version", 0)))
-    # Revalidate every owner and expiry before emitting a previously assembled aggregate.
-    now = service.archive.store.clock()
-    result_ids = (
-        read_ids
-        if view == "conversation"
-        else {item["trajectory_id"] for item in result if item["trajectory_id"]}
-    )
+    # Revalidate ownership and detect cleanup that ran while assembling the result.
     for row, cleanup in validations:
         service.recheck(actor, row)
         meta = service.archive.manifest(row)
         if (meta or {}).get("cleanup_version", 0) != cleanup:
             raise QueryError("snapshot_reset", 409)
-        for run in (meta or {}).get("runs", []):
-            if (
-                run.get("expires_at")
-                and parse_time(run["expires_at"]) <= now
-                and run["trajectory_id"] in result_ids
-            ):
-                raise QueryError("snapshot_reset", 409)
         budget.check()
 
     agent_ids = {str(item["root_agent_id"]) for item in result if item["root_agent_id"]}

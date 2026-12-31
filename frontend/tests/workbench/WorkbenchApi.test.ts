@@ -16,6 +16,31 @@ vi.mock("@/lib/auth", () => ({
     globalThis.fetch(...args),
 }));
 
+it("only forwards an edit origin for a new edited turn", async () => {
+  const fetch = vi.fn().mockImplementation(async () => new Response(""));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const turn = { query: "Updated", history: [], conversation_id: 42 };
+    await conversationService.runAgent({
+      ...turn,
+      edited_from_message_id: 501,
+    });
+    await conversationService.runAgent(turn);
+    await conversationService.runAgent({
+      ...turn,
+      edited_from_message_id: 501,
+      retry_user_message_id: 502,
+    });
+    expect(
+      fetch.mock.calls.map(
+        ([, options]) => JSON.parse(options.body).edited_from_message_id
+      )
+    ).toEqual([501, undefined, undefined]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("ordinary retry forwards the saved target and acknowledges user index zero", async () => {
   const fetch = vi
     .fn()
@@ -86,8 +111,11 @@ it("Workbench bootstrap and published preview carry the authenticated identity",
   vi.stubGlobal("fetch", fetch);
   await fetchWorkbenchBootstrap();
   await previewWorkbenchAgent(8, 3);
+  expect(fetch).toHaveBeenCalledTimes(2);
   for (const [, options] of fetch.mock.calls)
-    expect(options.headers.Authorization).toBe("Bearer fixture");
+    expect(new Headers(options.headers).get("Authorization")).toBe(
+      "Bearer fixture"
+    );
   expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
     agent_id: 8,
     version_no: 3,

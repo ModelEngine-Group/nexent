@@ -594,7 +594,7 @@ const ModelSelectorBody = ({
           draftScope={parameterSettingsScopeKey}
         />
       </ModelSelectorTrigger>
-      <ModelSelectorContent align="end" className={contentClassName}>
+      <ModelSelectorContent align="end" side="top" className={contentClassName}>
         {searchable && <ModelSelectorSearch />}
         <ModelSelectorAdvancedSettings
           conversationId={conversationId}

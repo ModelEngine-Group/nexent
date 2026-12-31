@@ -4,17 +4,19 @@
 import asyncio
 import logging
 import math
+from functools import partial
 
 import httpx
 import requests
 
-from infrastructure.memory_embedding_health import (
+from runtime.agentos.memory.embedding_health import (
     admit_embedding, embedding_circuit_key, record_embedding_failure, record_embedding_success, run_embedding_health,
 )
-from infrastructure.memory_io import remaining_time
-from nexent.core.gateway.modality.embedding.openai import InvalidEmbeddingResponse
-from nexent.memory.embedding_model import EmbeddingModelInfo
+from plugins.memory.io import remaining_time
 from nexent.core.gateway.modality.embedding.embedding_adapter import EmbeddingRequest
+from nexent.core.gateway.modality.embedding.openai import InvalidEmbeddingResponse, OpenAICompatibleEmbeddingAdapter
+from nexent.memory.embedding_model import EmbeddingModelInfo
+from runtime.model.embedding_http import current_embedding_pool
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,11 @@ async def compute_runtime_embedding(
     try:
         async with budget:
             if callable(getattr(client, "get_embeddings_with_deadline", None)):
-                vectors = await client.get_embeddings_with_deadline(content, timeout=timeout)
+                options = {}
+                pool = current_embedding_pool()
+                if pool is not None and isinstance(client, OpenAICompatibleEmbeddingAdapter):
+                    options["client_provider"] = partial(pool.acquire, tenant_id)
+                vectors = await client.get_embeddings_with_deadline(content, timeout=timeout, **options)
             else:
                 vectors = await client.invoke(EmbeddingRequest(
                     [content], timeout=timeout, retries=0, worker_lane="model-embedding",
@@ -56,7 +62,8 @@ async def compute_runtime_embedding(
             isinstance(exc, (TimeoutError, httpx.TimeoutException, requests.Timeout))
             and remaining_time(deadline) <= 0.05
         )
-        if not budget_exhausted and (
+        # Local pool contention does not indicate an unhealthy embedding service.
+        if not budget_exhausted and not isinstance(exc, httpx.PoolTimeout) and (
             isinstance(exc, (TimeoutError, httpx.TransportError, requests.Timeout, requests.ConnectionError, InvalidEmbeddingResponse))
             or status in (408, 429)
             or status >= 500

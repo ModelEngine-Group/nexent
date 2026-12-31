@@ -35,6 +35,7 @@ journey("CHAT-KNOWLEDGE-LABELS-D4-001", async ({ page, contract }) => {
     pinned_at: null,
   }));
   const state = await prepareWorkbench(page, 2, {
+    longDescriptions: true,
     histories: histories.filter(({ agent_id }) => agent_id === 1),
   });
   contract.deferCleanup(async () => {
@@ -112,7 +113,7 @@ journey("CHAT-KNOWLEDGE-LABELS-D4-001", async ({ page, contract }) => {
         },
       }),
   );
-  await page.route(/\/api\/conversation\/(81|82|91|92|93)$/, (route) => {
+  await page.route(/\/api\/conversation\/(81|82|91|92|93)(?:\?|$)/, (route) => {
     const id = Number(
       new URL(route.request().url()).pathname.split("/").at(-1),
     );
@@ -238,6 +239,14 @@ journey("CHAT-KNOWLEDGE-LABELS-D4-001", async ({ page, contract }) => {
   await contract.assertion(contract.expectedIds("assertions")[1], async () => {
     await checkSelection(null);
     expect(capabilityVersions).toEqual(["3", "3"]);
+    await knowledgeButton.click();
+    const option = page.getByRole("dialog").getByRole("option").first();
+    await expect(option).toBeVisible();
+    await expect.poll(async () => (await option.boundingBox())!.height).toBeLessThan(120);
+    await option.hover();
+    await expect(page.getByRole("tooltip")).toContainText("Long resource description");
+    await option.click();
+    await expect(option).toHaveAttribute("aria-selected", "true");
     expect(state.writes).toEqual([]);
   });
 });

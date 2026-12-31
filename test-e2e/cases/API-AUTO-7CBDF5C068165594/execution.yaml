@@ -6,7 +6,10 @@ implementations:
   selector: API-AUTO-7CBDF5C068165594
 acceptance_bindings:
   AC-01: [test_runtime_overload_error_contract]
-notes: In-process Management routes use synthetic identities and controlled Runtime errors. The ASGI client is closed after each scenario, and no shared assets are required.
+  AC-02: [test_direct_runtime_rejects_thread_pool_overload]
+  AC-03: [test_signed_runtime_lifecycle_preserves_thread_rejection]
+  AC-04: [test_signed_runtime_follow_reports_async_redis_connection_error]
+notes: In-process Management and Runtime routes use synthetic identities and controlled overload errors. The ASGI client is closed after each scenario, and no shared assets are required.
 preparation:
   families: []
   anchors: false

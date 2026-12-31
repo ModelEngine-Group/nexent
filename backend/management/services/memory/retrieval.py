@@ -26,7 +26,7 @@ from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchR
 from nexent.memory.policy import MemoryRetrievalPolicy
 
 from management.db.memory import long_term as memory_long_term_db
-from management.db.memory import record as memory_record_db
+from infrastructure.rdb.memory_prompt import read_active_agent_memory_ids, read_prompt_memory_hits
 from management.db.memory import retrieval_hit as memory_retrieval_hit_db
 from management.services.memory.index import (
     MemoryIndexService,
@@ -264,7 +264,15 @@ class MemoryRetrievalService:
 
         search_options = {}
         if deadline is not None:
-            from infrastructure.memory_io import remaining_time
+            from plugins.memory.io import remaining_time
+            if remaining_time(deadline) <= 0:
+                return []
+
+        eligible_ids = read_active_agent_memory_ids(request, allow_any_agent=True)
+        if not eligible_ids:
+            return []
+
+        if deadline is not None:
             remaining = remaining_time(deadline)
             if remaining <= 0:
                 return []
@@ -276,6 +284,7 @@ class MemoryRetrievalService:
             user_id=request.user_id,
             agent_id=request.agent_id,
             conversation_id=request.conversation_id,
+            eligible_ids=eligible_ids,
             top_k=top_k,
             hybrid=getattr(request, "hybrid", False),
             query_text=request.query if getattr(request, "hybrid", False) else None,
@@ -293,63 +302,36 @@ class MemoryRetrievalService:
             else MemoryRetrievalPolicy.DEFAULT_THRESHOLD
         )
 
-        results: List[MemorySearchResult] = []
-        memory_ids: List[int] = []
+        candidates: Dict[int, tuple[float, dict]] = {}
         for hit in raw_hits:
-            if hit["score"] < threshold:
-                continue
             try:
-                memory_id_int = int(hit["memory_id"])
-            except (TypeError, ValueError):
-                logger.warning(
-                    "Ignoring non-integer memory_id from ES: %r",
-                    hit.get("memory_id"),
-                )
+                memory_id = int(hit["memory_id"])
+                score = float(hit["score"])
+            except (KeyError, TypeError, ValueError):
                 continue
-            memory_ids.append(memory_id_int)
-            try:
-                layer_enum = MemoryLayer(hit.get("layer") or layer)
-            except ValueError:
-                layer_enum = MemoryLayer.AGENT
-            results.append(
-                MemorySearchResult(
-                    memory_id=memory_id_int,
-                    external_id=None,
-                    content=hit.get("content", ""),
-                    score=float(hit.get("score", 0.0)),
-                    layer=layer_enum,
-                    source="internal",
-                    is_external=False,
-                    metadata=hit.get("metadata", {}),
-                )
-            )
+            if score >= threshold:
+                candidates.setdefault(memory_id, (score, hit.get("metadata") or {}))
 
-        # Backfill the PG row so callers can fetch full record details.
-        if memory_ids:
-            rows = memory_record_db.get_memory_records_by_ids(
-                memory_ids, request.tenant_id
+        if not candidates:
+            return []
+        # PostgreSQL controls visibility even when the indexed metadata is stale.
+        records = read_prompt_memory_hits(request, list(candidates), allow_any_agent=True)
+        return [
+            MemorySearchResult(
+                memory_id=memory_id,
+                content=records[memory_id]["content"],
+                score=score,
+                layer=MemoryLayer.AGENT,
+                source="internal",
+                is_external=False,
+                metadata={**metadata, **{
+                    key: records[memory_id].get(key)
+                    for key in ("status", "memory_type", "concept_tags")
+                }},
             )
-            by_id = {row["memory_id"]: row for row in rows}
-            enriched: List[MemorySearchResult] = []
-            for result in results:
-                try:
-                    key = int(result.memory_id) if result.memory_id else None
-                except (TypeError, ValueError):
-                    key = None
-                row = by_id.get(key) if key is not None else None
-                if row is None:
-                    enriched.append(result)
-                    continue
-                result.metadata = {
-                    **result.metadata,
-                    "memory_type": row.get("memory_type"),
-                    "status": row.get("status"),
-                    "concept_tags": row.get("concept_tags") or [],
-                }
-                enriched.append(result)
-            return enriched
-
-        return results
+            for memory_id, (score, metadata) in candidates.items()
+            if memory_id in records
+        ]
 
     # ------------------------------------------------------------------ #
     # Hit logging                                                        #

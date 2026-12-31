@@ -23,7 +23,7 @@ sys.path.insert(0, backend_path)
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.constants import environment
-from backend.http.server.app_factory import create_app, register_exception_handlers
+from web.server.app_factory import create_app, register_exception_handlers
 
 class TestCreateApp:
     """Test class for create_app function."""
@@ -120,7 +120,7 @@ class TestCreateApp:
         monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
         monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", "runtime-auth-fixture-signing-key")
         monkeypatch.setattr(
-            "gateway.identity.internal_tokens.verify_internal_runtime_jwt",
+            "permission.identity.internal_tokens.verify_internal_runtime_jwt",
             lambda _authorization: ("fixture-user", "fixture-tenant"),
         )
         app = create_app(
@@ -171,7 +171,7 @@ class TestCreateApp:
         monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
         monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", "runtime-auth-fixture-signing-key")
         monkeypatch.setattr(
-            "gateway.identity.internal_tokens.verify_internal_runtime_jwt",
+            "permission.identity.internal_tokens.verify_internal_runtime_jwt",
             lambda _authorization: ("fixture-user", "fixture-tenant"),
         )
         app = create_app(
@@ -591,8 +591,8 @@ class TestMonitoringImportFailure:
         from unittest.mock import patch, MagicMock
 
         # Mock the monitoring module to raise ImportError
-        with patch('backend.http.server.app_factory.monitoring_manager', None):
-            with patch('backend.http.server.app_factory.logger') as mock_logger:
+        with patch('web.server.app_factory.monitoring_manager', None):
+            with patch('web.server.app_factory.logger') as mock_logger:
                 # Create app with monitoring enabled - import will fail
                 app = create_app(enable_monitoring=True)
 
@@ -608,7 +608,7 @@ class TestMonitoringImportFailure:
         """Test that no warning is logged when monitoring is disabled."""
         from unittest.mock import patch
 
-        with patch('backend.http.server.app_factory.logger') as mock_logger:
+        with patch('web.server.app_factory.logger') as mock_logger:
             app = create_app(enable_monitoring=False)
 
             # Warning should not be called when monitoring is disabled
@@ -627,8 +627,8 @@ class TestMonitoringImportFailure:
             "No module named 'monitoring'"
         )
 
-        with patch('backend.http.server.app_factory.monitoring_manager', mock_module.monitoring_manager):
-            with patch('backend.http.server.app_factory.logger') as mock_logger:
+        with patch('web.server.app_factory.monitoring_manager', mock_module.monitoring_manager):
+            with patch('web.server.app_factory.logger') as mock_logger:
                 app = create_app(enable_monitoring=True)
 
                 # Should log warning about monitoring utilities not available
@@ -771,7 +771,7 @@ class TestGenericExceptionHandlerAppExceptionCheck:
                 ErrorCode.COMMON_VALIDATION_ERROR, "Validation error")
 
         # Use capture to check logging
-        with patch('backend.http.server.exception_handlers.logger') as mock_logger:
+        with patch('web.server.exception_handlers.logger') as mock_logger:
             client = TestClient(app, raise_server_exceptions=False)
             response = client.get("/test-app-exc")
 
@@ -931,7 +931,7 @@ class TestAidpImportErrorBranch:
         from unittest.mock import patch
         from ext_components.aidp.consts.aidp_exceptions import AidpKbNotFoundError
 
-        with patch("backend.http.server.exception_handlers.AIDP_EXCEPTIONS_AVAILABLE", False):
+        with patch("web.server.exception_handlers.AIDP_EXCEPTIONS_AVAILABLE", False):
             fresh_app = FastAPI()
             register_exception_handlers(fresh_app)
 
@@ -943,7 +943,7 @@ class TestNexentCapabilityErrorInGenericHandler:
 
     def test_nexent_capability_error_returns_400(self):
         """Test NexentCapabilityError returns 400 via the generic handler."""
-        from adapters.exception import NexentCapabilityError
+        from contracts.errors.capabilities import NexentCapabilityError
 
         app = FastAPI()
         register_exception_handlers(app)
@@ -1007,7 +1007,7 @@ class TestGenericHandlerAppExceptionDelegation:
 
 
 class TestOpsMonitoringLifespanWiring:
-    """The shared producer from infrastructure.monitoring wraps app lifespans."""
+    """The shared producer from contracts.monitoring wraps app lifespans."""
 
     @staticmethod
     def _stub_lifespan(state):
@@ -1028,12 +1028,12 @@ class TestOpsMonitoringLifespanWiring:
         return producer_lifespan
 
     def test_enabled_combines_producer_and_lifespan(self, monkeypatch):
-        import backend.http.server.app_factory as app_factory_module
+        import web.server.app_factory as app_factory_module
 
         state = {}
         monkeypatch.setattr("contracts.constants.environment.OPS_MONITORING_ENABLED", True)
         monkeypatch.setattr(
-            "infrastructure.monitoring.runtime.producer_lifespan", self._stub_producer(state))
+            "web.server.monitoring.producer.producer_lifespan", self._stub_producer(state))
 
         app = create_app(lifespan=self._stub_lifespan(state))
         with TestClient(app):
@@ -1043,12 +1043,12 @@ class TestOpsMonitoringLifespanWiring:
         assert state["lifespan"] is True
 
     def test_disabled_keeps_lifespan_unwrapped(self, monkeypatch):
-        import backend.http.server.app_factory as app_factory_module
+        import web.server.app_factory as app_factory_module
 
         state = {}
         monkeypatch.setattr("contracts.constants.environment.OPS_MONITORING_ENABLED", False)
         monkeypatch.setattr(
-            "infrastructure.monitoring.runtime.producer_lifespan", self._stub_producer(state))
+            "web.server.monitoring.producer.producer_lifespan", self._stub_producer(state))
 
         app = create_app(lifespan=self._stub_lifespan(state))
         with TestClient(app):

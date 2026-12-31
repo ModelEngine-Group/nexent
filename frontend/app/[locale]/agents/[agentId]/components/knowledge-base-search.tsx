@@ -45,7 +45,7 @@ type KnowledgeSelectorType = "knowledge_base_search" | "aidp_search";
 export interface KnowledgeToolProfile {
   toolName: ManagedKnowledgeToolName;
   selectorType: KnowledgeSelectorType;
-  selectionParam: "index_names" | "kds_list";
+  selectionParam: "index_names";
   maxSelect?: number;
 }
 
@@ -58,7 +58,7 @@ const LOCAL_KNOWLEDGE_PROFILE: KnowledgeToolProfile = {
 const AIDP_KNOWLEDGE_PROFILE: KnowledgeToolProfile = {
   toolName: "aidp_search",
   selectorType: "aidp_search",
-  selectionParam: "kds_list",
+  selectionParam: "index_names",
   maxSelect: 10,
 };
 
@@ -87,20 +87,15 @@ export function parseSelection(
   tool: Tool | undefined,
   profile: KnowledgeToolProfile
 ): string[] {
-  const value = tool?.initParams?.find(
-    (param) => param.name === profile.selectionParam
-  )?.value;
+  const params = tool?.initParams ?? [];
+  const value =
+    params.find((param) => param.name === profile.selectionParam)?.value ??
+    params.find((param) => param.name === "kds_list")?.value;
   return parseStringListValue(value);
 }
 
-export function serializeSelection(
-  ids: string[],
-  profile: KnowledgeToolProfile
-): string[] | string {
-  const normalizedIds = normalizeIds(ids);
-  return profile.selectionParam === "kds_list"
-    ? JSON.stringify(normalizedIds)
-    : normalizedIds;
+export function serializeSelection(ids: string[]): string[] {
+  return normalizeIds(ids);
 }
 
 function getParamValue(tool: Tool | undefined, name: string): unknown {
@@ -151,7 +146,7 @@ interface SelectedKnowledgeBase {
 
 interface KnowledgeBaseConfigState {
   profile: KnowledgeToolProfile;
-  selectedIds: string[];
+  selectorSelectedIds: string[];
   selectedKnowledgeBases: SelectedKnowledgeBase[];
   knowledgeBases: KnowledgeBase[];
   configurableParams: ToolParam[];
@@ -191,17 +186,20 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
       ),
     [availableTools, profile.toolName]
   );
-  const selectedKnowledgeSearchTool = useMemo(
+  const boundKnowledgeSearchTool = useMemo(
     () =>
       selectedTools.find(
         (tool) => getSemanticToolName(tool) === profile.toolName
       ),
     [selectedTools, profile.toolName]
   );
+  const selectedKnowledgeSearchTool = boundKnowledgeSearchTool?.is_skill_dependency_only
+    ? undefined
+    : boundKnowledgeSearchTool;
   const configuredKnowledgeSearchTool =
-    selectedKnowledgeSearchTool || availableKnowledgeSearchTool
+    boundKnowledgeSearchTool || availableKnowledgeSearchTool
       ? sanitizeManagedTool(
-          (selectedKnowledgeSearchTool || availableKnowledgeSearchTool) as Tool,
+          (boundKnowledgeSearchTool || availableKnowledgeSearchTool) as Tool,
           profile
         )
       : undefined;
@@ -221,6 +219,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
   ).filter(
     (param) =>
       param.name !== profile.selectionParam &&
+      param.name !== "kds_list" &&
       !AIDP_NON_PERSISTED_PARAM_NAMES.has(param.name)
   );
   const selectedKnowledgeBases = selectedIds.map((id, index) => {
@@ -247,6 +246,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
     selectedTools.some(
       (tool) =>
         isManagedKnowledgeTool(tool) &&
+          !tool.is_skill_dependency_only &&
         getSemanticToolName(tool) !== profile.toolName
     );
 
@@ -275,11 +275,12 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
     const updatedTool = updateParam(
       configuredKnowledgeSearchTool,
       profile.selectionParam,
-      serializeSelection(ids, profile),
-      profile.selectionParam === "kds_list" ? "string" : "array"
+      serializeSelection(ids),
+      "array"
     );
     replaceManagedKnowledgeTool({
       ...updatedTool,
+      is_skill_dependency_only: false,
       display_names: displayNames,
     });
   };
@@ -315,7 +316,7 @@ function useKnowledgeBaseConfigState(): KnowledgeBaseConfigState | null {
 
   return {
     profile,
-    selectedIds,
+    selectorSelectedIds: parseSelection(boundKnowledgeSearchTool, profile),
     selectedKnowledgeBases,
     knowledgeBases,
     configurableParams,
@@ -396,7 +397,7 @@ export function KnowledgeBaseConfigActions() {
           state.onKnowledgeBaseConfirm(knowledgeBaseList);
           setSelectorOpen(false);
         }}
-        selectedIds={state.selectedIds}
+        selectedIds={state.selectorSelectedIds}
         maxSelect={state.profile.maxSelect}
         isAidpSearch={state.profile.selectorType === "aidp_search"}
         knowledgeBases={state.knowledgeBases}
@@ -567,9 +568,9 @@ export default function KnowledgeBaseConfig({
     const selectedKnowledgeBases = state?.selectedKnowledgeBases ?? [];
     const canTestRetrieval = Boolean(
       state?.hasCurrentTool &&
-        !state.isError &&
-        !isReadOnly &&
-        selectedKnowledgeBases.some(({ knowledgeBase }) => knowledgeBase)
+      !state.isError &&
+      !isReadOnly &&
+      selectedKnowledgeBases.some(({ knowledgeBase }) => knowledgeBase)
     );
     const isAidpSearch = state?.profile.selectorType === "aidp_search";
     const content = (
@@ -694,15 +695,6 @@ export default function KnowledgeBaseConfig({
     const actions = (
       <div className="flex h-6 items-center gap-2">
         <Button
-          type="link"
-          disabled={!canTestRetrieval}
-          icon={<FlaskConical size={14} aria-hidden="true" />}
-          onClick={() => setRetrievalTestOpen(true)}
-          className="!h-[22px] !p-0 !text-sm !font-normal !leading-[22px]"
-        >
-          {t("agent.knowledge.test.title")}
-        </Button>
-        <Button
           type="text"
           size="small"
           icon={<Settings size={14} />}
@@ -711,6 +703,15 @@ export default function KnowledgeBaseConfig({
           onClick={() => setConfigOpen(true)}
           className="!size-6 !p-0 !text-[#191919]"
         />
+        <Button
+          type="link"
+          disabled={!canTestRetrieval}
+          icon={<FlaskConical size={14} aria-hidden="true" />}
+          onClick={() => setRetrievalTestOpen(true)}
+          className="!h-[22px] !p-0 !text-sm !font-normal !leading-[22px]"
+        >
+          {t("agent.knowledge.test.title")}
+        </Button>
         <Button
           type="link"
           disabled={isReadOnly}
@@ -749,7 +750,7 @@ export default function KnowledgeBaseConfig({
                 state.onKnowledgeBaseConfirm(knowledgeBaseList);
                 setSelectorOpen(false);
               }}
-              selectedIds={state.selectedIds}
+              selectedIds={state.selectorSelectedIds}
               maxSelect={state.profile.maxSelect}
               isAidpSearch={state.profile.selectorType === "aidp_search"}
               knowledgeBases={state.knowledgeBases}

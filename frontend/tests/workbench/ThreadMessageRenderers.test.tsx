@@ -2,13 +2,26 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
+import { renderWithRouter as render } from "../renderWithRouter";
+import { beforeEach, expect, it, vi } from "vitest";
 import {
   ThreadMessageRenderProvider,
   threadMessageRenderers,
 } from "@/app/newchat/assistant-ui/thread-message-renderers";
 import type { Agent, PublishedAgent } from "@/types/agentConfig";
+
+const runtime = vi.hoisted(() => ({ state: {} as unknown }));
+vi.mock("@assistant-ui/react", () => ({
+  useAuiState: (selector: (state: unknown) => unknown) => selector(runtime.state),
+}));
+
+beforeEach(() => {
+  runtime.state = {
+    message: { metadata: { custom: {} }, content: [] },
+    thread: { messages: [] },
+  };
+});
 
 const agent = { id: 1, name: "First Agent" } as unknown as Agent;
 function UserLeaf({ readOnly }: { readOnly?: boolean }) {
@@ -27,13 +40,16 @@ function AssistantLeaf({
   readOnly,
   onSkillFileSelect,
   showAgentCreationResult = true,
+  compactResourceCard,
 }: {
   agent: Agent | PublishedAgent;
   readOnly?: boolean;
   onSkillFileSelect?: (path: string) => void;
   showAgentCreationResult?: boolean;
+  compactResourceCard?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  if (compactResourceCard) return <div>Updated resource card</div>;
   return (
     <div>
       <span>{agent.name}</span>
@@ -119,4 +135,51 @@ it("rejects rendering outside the message context", () => {
   expect(() => render(<User />)).toThrow(
     "Thread message renderer provider is missing"
   );
+});
+
+it("hides the refresh request and pending reply and renders only the updated resource card", () => {
+  const request = {
+    id: "refresh",
+    role: "user",
+    metadata: { custom: { nl2agentCardAction: {
+      type: "nl2agent_card_action",
+      subtype: "requirement_resources",
+      action: "refresh_user_confirmed_coverage",
+    } } },
+  };
+  const reply = {
+    parentId: request.id,
+    content: [],
+    status: { type: "running" },
+    metadata: { custom: {} },
+  };
+  const { UserMessage, AssistantMessage } = threadMessageRenderers;
+  const view = (showReply: boolean) => (
+    <ThreadMessageRenderProvider agent={agent} UserMessage={UserLeaf} AssistantMessage={AssistantLeaf}>
+      {showReply ? <AssistantMessage /> : <UserMessage />}
+    </ThreadMessageRenderProvider>
+  );
+
+  runtime.state = { message: request, thread: { messages: [request] } };
+  const { rerender } = render(view(false));
+  expect(screen.queryByRole("textbox")).toBeNull();
+
+  runtime.state = { message: reply, thread: { messages: [request, reply] } };
+  rerender(view(true));
+  expect(screen.queryByText(agent.name)).toBeNull();
+
+  runtime.state = {
+    message: { ...reply, metadata: { custom: { nl2a: { content: { subtype: "requirement_resources" } } } } },
+    thread: { messages: [request, reply] },
+  };
+  rerender(view(true));
+  expect(screen.getByText("Updated resource card")).toBeVisible();
+  expect(screen.queryByText(agent.name)).toBeNull();
+
+  runtime.state = {
+    message: { ...reply, status: { type: "incomplete", reason: "error" } },
+    thread: { messages: [request, reply] },
+  };
+  rerender(view(true));
+  expect(screen.getByText(agent.name)).toBeVisible();
 });

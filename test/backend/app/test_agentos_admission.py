@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from functools import partial
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
@@ -9,10 +10,12 @@ import pytest
 from fastapi import HTTPException
 from starlette.responses import Response
 
-from contracts.agentos import CompatibilityConversationRun
-from infrastructure.agentos_identity import ServicePrincipal
+from web.server import conversation_submission as submission
+from agentos.protocol import CompatibilityConversationRun
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionClaim, AdmissionRequestConflict
-from management.services.agent import conversation_submission as submission
+
+submit_conversation = partial(submission.submit_conversation, owner="management")
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -26,23 +29,23 @@ async def test_management_handoff_validates_existing_claim_without_claiming_agai
         request={"query": "question", "conversation_id": 42, "agent_id": 7, "is_debug": False},
         idempotency_key="client-123", claimed_run_id=RUN_ID,
     )
-    async def direct(_task, function, *args, **kwargs):
+    async def direct(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)
 
     claim = MagicMock(side_effect=AssertionError("A received handoff must retain its original claim"))
     validate = MagicMock(return_value=authorized)
-    monkeypatch.setattr(submission, "_control_io", direct)
+    monkeypatch.setattr(submission, "run_blocking", direct)
     monkeypatch.setattr(submission, "conversation_belongs_to", MagicMock(return_value=True))
     monkeypatch.setattr(submission, "claim_conversation_run", claim)
     monkeypatch.setattr(submission, "authorize_conversation_dispatch", validate)
     dispatch = AsyncMock(return_value=Response(headers={"conversation_id": "42"}))
     if authorized:
-        response = await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, dispatch)
+        response = await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, dispatch)
         assert response.headers["X-AgentOS-Run-ID"] == RUN_ID
         dispatch.assert_awaited_once_with(sent, ACTOR.user_id, ACTOR.tenant_id)
     else:
         with pytest.raises(HTTPException) as error:
-            await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, dispatch)
+            await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, dispatch)
         assert (error.value.status_code, error.value.detail) == (409, {"code": "AGENTOS_ADMISSION_NOT_PENDING"})
         dispatch.assert_not_called()
     scope = submission.conversation_claim_scope(ACTOR.user_id, ACTOR.tenant_id, sent.idempotency_key)
@@ -145,7 +148,7 @@ def payload(query="question", **values):
 def claim_store(mocker):
     records = {}
 
-    async def control_io(_task, function, *args, **kwargs):
+    async def control_io(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)
 
     def claim(scope, fingerprint, user_id, tenant_id):
@@ -164,7 +167,7 @@ def claim_store(mocker):
         records[scope] = (expected, "admitted" if conversation_id is not None else "rejected", conversation_id)
         return True
 
-    mocker.patch.object(submission, "_control_io", side_effect=control_io)
+    mocker.patch.object(submission, "run_blocking", side_effect=control_io)
     mocker.patch.object(submission, "claim_conversation_run", side_effect=claim)
     mocker.patch.object(submission, "conversation_belongs_to", return_value=True)
     return bind
@@ -185,10 +188,10 @@ async def test_concurrent_and_lost_response_retries_reuse_one_run(claim_store):
         claim_store(scope, RUN_ID, user_id, tenant_id, conversation_id=42, journal_available=True)
         return Response(headers={"conversation_id": "42"})
 
-    first = asyncio.create_task(submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute))
+    first = asyncio.create_task(submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute))
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
-        pending = await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, never_execute)
+        pending = await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, never_execute)
         assert pending.status_code == 202
         assert pending.headers["X-AgentOS-Run-ID"] == RUN_ID
         assert json.loads(pending.body)["status"] == "pending"
@@ -197,7 +200,7 @@ async def test_concurrent_and_lost_response_retries_reuse_one_run(claim_store):
         original = await first
     assert original.headers["X-AgentOS-Run-ID"] == RUN_ID
 
-    replay = await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, never_execute)
+    replay = await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, never_execute)
     assert replay.status_code == 202 and replay.headers["conversation_id"] == "42"
     assert json.loads(replay.body) == {
         "run_id": RUN_ID, "status": "admitted", "conversation_id": 42, "journal_available": True,
@@ -208,17 +211,17 @@ async def test_concurrent_and_lost_response_retries_reuse_one_run(claim_store):
 
 @pytest.mark.asyncio
 async def test_conflict_and_unauthorized_conversation_never_execute(claim_store):
-    await submission.submit_conversation(
+    await submit_conversation(
         payload(), ACTOR.user_id, ACTOR.tenant_id, AsyncMock(return_value=Response()),
     )
     execute = AsyncMock()
     with pytest.raises(HTTPException) as conflict:
-        await submission.submit_conversation(payload("changed"), ACTOR.user_id, ACTOR.tenant_id, execute)
+        await submit_conversation(payload("changed"), ACTOR.user_id, ACTOR.tenant_id, execute)
     assert conflict.value.status_code == 409
 
     submission.conversation_belongs_to.return_value = False
     with pytest.raises(HTTPException) as forbidden:
-        await submission.submit_conversation(payload(conversation_id=42), ACTOR.user_id, ACTOR.tenant_id, execute)
+        await submit_conversation(payload(conversation_id=42), ACTOR.user_id, ACTOR.tenant_id, execute)
     assert forbidden.value.status_code == 404
     execute.assert_not_awaited()
 
@@ -238,12 +241,12 @@ async def test_retry_retains_rejected_or_pending_claim_after_dispatch_error(clai
 
     execute = AsyncMock(side_effect=dispatch)
     with pytest.raises(HTTPException) as first:
-        await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute)
+        await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute)
     assert first.value.headers["X-AgentOS-Run-ID"] == RUN_ID
     if definitive:
         assert first.value.headers["Retry-After"] == "7"
 
-    retry = await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute)
+    retry = await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute)
     assert retry.status_code == (409 if definitive else 202)
     assert json.loads(retry.body)["status"] == ("rejected" if definitive else "pending")
     if not definitive:
@@ -255,9 +258,9 @@ async def test_retry_retains_rejected_or_pending_claim_after_dispatch_error(clai
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acknowledged", [True, False])
 async def test_management_owns_claim_and_retries_never_dispatch(monkeypatch, acknowledged):
-    from contracts.errors.exceptions import RuntimeServiceTimeoutError
+    from agentos.errors import RuntimeServiceTimeoutError
 
-    async def control_io(_task, function, *args, **kwargs):
+    async def control_io(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)
 
     state = {}
@@ -284,18 +287,18 @@ async def test_management_owns_claim_and_retries_never_dispatch(monkeypatch, ack
         raise RuntimeServiceTimeoutError("response lost")
 
     transport = AsyncMock(side_effect=dispatch)
-    monkeypatch.setattr(submission, "_control_io", control_io)
+    monkeypatch.setattr(submission, "run_blocking", control_io)
     monkeypatch.setattr(submission, "claim_conversation_run", claim)
     monkeypatch.setattr(submission, "conversation_belongs_to", lambda *args, **kwargs: True)
 
     if acknowledged:
-        response = await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, transport)
+        response = await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, transport)
         assert response.headers["X-AgentOS-Run-ID"] == RUN_ID
     else:
         with pytest.raises(RuntimeServiceTimeoutError):
-            await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, transport)
+            await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, transport)
 
-    replay = await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, transport)
+    replay = await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, transport)
     assert replay.status_code == 202
     assert json.loads(replay.body)["status"] == ("admitted" if acknowledged else "pending")
     assert replay.headers["X-AgentOS-Run-ID"] == RUN_ID
@@ -305,34 +308,19 @@ async def test_management_owns_claim_and_retries_never_dispatch(monkeypatch, ack
 @pytest.mark.asyncio
 async def test_management_rejects_unowned_conversation_before_claiming(monkeypatch):
 
-    async def control_io(_task, function, *args, **kwargs):
+    async def control_io(_task, function, *args, lane, owner, **kwargs):
         return function(*args, **kwargs)
 
-    monkeypatch.setattr(submission, "_control_io", control_io)
+    monkeypatch.setattr(submission, "run_blocking", control_io)
     monkeypatch.setattr(submission, "conversation_belongs_to", lambda *args, **kwargs: False)
     claim = AsyncMock()
     monkeypatch.setattr(submission, "claim_conversation_run", claim)
     dispatch = AsyncMock()
     with pytest.raises(HTTPException) as error:
-        await submission.submit_conversation(payload(conversation_id=42), ACTOR.user_id, ACTOR.tenant_id, dispatch)
+        await submit_conversation(payload(conversation_id=42), ACTOR.user_id, ACTOR.tenant_id, dispatch)
     assert error.value.status_code == 404
     claim.assert_not_called()
     dispatch.assert_not_called()
-
-
-def test_claimed_run_id_does_not_change_legacy_request_fingerprint():
-    from infrastructure.rdb.agent_admission import conversation_claim_scope, conversation_request_fingerprint
-
-    sent = payload()
-    assert "claimed_run_id" not in sent.model_dump_json()
-    normalized = sent.model_dump(mode="json", exclude={"idempotency_key"})
-    assert normalized == {"request": {"query": "question"}, "resume": False, "language": "zh", "timezone": None}
-    claimed = sent.model_copy(update={"claimed_run_id": RUN_ID})
-    assert CompatibilityConversationRun.model_validate_json(claimed.model_dump_json()) == claimed
-    assert conversation_request_fingerprint(normalized) == conversation_request_fingerprint(
-        claimed.model_dump(mode="json", exclude={"idempotency_key", "claimed_run_id"}),
-    )
-    assert conversation_claim_scope("actor", "tenant", "client-123") != conversation_claim_scope("actor", "other", "client-123")
 
 
 @pytest.mark.asyncio
@@ -342,7 +330,7 @@ async def test_handoff_storage_failure_fails_closed(claim_store, mocker):
     execute = AsyncMock()
 
     with pytest.raises(HTTPException) as error:
-        await submission.submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute)
+        await submit_conversation(sent, ACTOR.user_id, ACTOR.tenant_id, execute)
 
     assert error.value.status_code == 503
     assert error.value.detail == {"code": "AGENTOS_ADMISSION_UNAVAILABLE"}

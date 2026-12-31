@@ -29,7 +29,7 @@ yarn-error.log*
 # Node
 frontend/node_modules/
 frontend/.next/
-frontend/package-lock.json
+frontend/dist/
 frontend/tsconfig.tsbuildinfo
 doc/node_modules/
 doc/package-lock.json

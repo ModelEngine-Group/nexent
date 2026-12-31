@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from threading import Lock
 from typing import Dict, List, Optional, AsyncGenerator
 
 from contracts.constants.environment import (
@@ -341,6 +342,20 @@ class MCPContainerManager:
         Yields:
             Log lines as strings
         """
+        stream_holder = {}
+        stream_lock = Lock()
+
+        def _close_stream():
+            # The producer and cancellation callback may both try to release the stream.
+            with stream_lock:
+                stream = stream_holder.pop("stream", None)
+            close = getattr(stream, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as error:
+                    logger.warning("Failed to close container log stream: %s", type(error).__name__)
+
         try:
             if IS_DEPLOYED_BY_KUBERNETES:
                 # Kubernetes mode: use SDK's read_namespaced_pod_log with follow
@@ -363,7 +378,6 @@ class MCPContainerManager:
                     # (same pattern as Docker)
                     loop = asyncio.get_event_loop()
                     log_queue = asyncio.Queue()
-                    stream_holder = {}
 
                     def _stream_logs_sync(cancel_event):
                         """Run blocking Kubernetes log stream in thread"""
@@ -378,7 +392,11 @@ class MCPContainerManager:
                                 _preload_content=False,
                                 tail_lines=0,  # Only new logs after initial batch
                             )
-                            stream_holder["stream"] = log_stream
+                            with stream_lock:
+                                stream_holder["stream"] = log_stream
+                            # Cancellation may have run its close hook while opening the stream.
+                            if cancel_event.is_set():
+                                return
                             for log_line in log_stream:
                                 if cancel_event.is_set():
                                     break
@@ -390,21 +408,14 @@ class MCPContainerManager:
                                     asyncio.run_coroutine_threadsafe(
                                         log_queue.put(log_line.rstrip("\n")), loop
                                     )
-                            # Signal end of stream
-                            asyncio.run_coroutine_threadsafe(
-                                log_queue.put(None), loop
-                            )
                         except Exception as e:
-                            logger.error(f"Error in Kubernetes log stream thread: {e}")
+                            if not cancel_event.is_set():
+                                logger.error(f"Error in Kubernetes log stream thread: {e}")
+                        finally:
+                            _close_stream()
                             asyncio.run_coroutine_threadsafe(
                                 log_queue.put(None), loop
                             )
-
-                    def _close_stream():
-                        stream = stream_holder.get("stream")
-                        close = getattr(stream, "close", None)
-                        if callable(close):
-                            close()
 
                     execution = self.thread_manager.register_service(
                         ManagedThreadSpec(
@@ -457,7 +468,6 @@ class MCPContainerManager:
                 if follow:
                     # Create a queue to pass log chunks from thread to async generator
                     log_queue = asyncio.Queue()
-                    stream_holder = {}
 
                     def _stream_logs_sync(cancel_event):
                         """Run blocking log stream in thread"""
@@ -470,7 +480,11 @@ class MCPContainerManager:
                                 timestamps=False,
                                 tail=0,  # Only new logs
                             )
-                            stream_holder["stream"] = log_stream
+                            with stream_lock:
+                                stream_holder["stream"] = log_stream
+                            # Cancellation may have run its close hook while opening the stream.
+                            if cancel_event.is_set():
+                                return
                             for log_chunk in log_stream:
                                 if cancel_event.is_set():
                                     break
@@ -478,21 +492,14 @@ class MCPContainerManager:
                                 asyncio.run_coroutine_threadsafe(
                                     log_queue.put(log_chunk), loop
                                 )
-                            # Signal end of stream
-                            asyncio.run_coroutine_threadsafe(
-                                log_queue.put(None), loop
-                            )
                         except Exception as e:
-                            logger.error(f"Error in log stream thread: {e}")
+                            if not cancel_event.is_set():
+                                logger.error(f"Error in log stream thread: {e}")
+                        finally:
+                            _close_stream()
                             asyncio.run_coroutine_threadsafe(
                                 log_queue.put(None), loop
                             )
-
-                    def _close_stream():
-                        stream = stream_holder.get("stream")
-                        close = getattr(stream, "close", None)
-                        if callable(close):
-                            close()
 
                     execution = self.thread_manager.register_service(
                         ManagedThreadSpec(

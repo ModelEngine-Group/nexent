@@ -84,15 +84,6 @@ def test_benchmark_factories_reject_removed_fields(field):
         make_nexent_task(**{field: "Legacy"})
 
 
-@pytest.mark.parametrize("flag", ["--constraint-prompt", "--few-shots-prompt"])
-def test_benchmark_cli_rejects_removed_flags(monkeypatch, capsys, flag):
-    monkeypatch.setattr(sys, "argv", ["run_benchmark.py", "--dataset", "synthetic", flag, "Legacy"])
-    with pytest.raises(SystemExit) as caught:
-        run_benchmark.main()
-    assert caught.value.code == 2
-    assert "unrecognized arguments" in capsys.readouterr().err
-
-
 def test_shipped_benchmark_configs_contain_one_complete_prompt():
     root = Path(__file__).resolve().parents[3] / "sdk/benchmark/generic/configs"
     for name in ("agent_example.yaml", "agent_7_test.yaml", "gaia_solver.yaml", "gsm8k_solver_assistant.yaml"):

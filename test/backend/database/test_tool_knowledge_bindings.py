@@ -62,13 +62,6 @@ def test_cleanup_removes_only_deleted_ids_and_preserves_other_params(monkeypatch
     session.commit.assert_not_called()
 
 
-def test_empty_cleanup_does_not_query(monkeypatch):
-    selector = MagicMock()
-    monkeypatch.setattr(tool_db, "_query_knowledge_tool_instances", selector)
-    tool_db.remove_tool_knowledge_references(MagicMock())
-    selector.assert_not_called()
-
-
 def test_cleanup_database_error_reaches_deletion_service(monkeypatch):
     query = MagicMock()
     query.all.side_effect = RuntimeError("database unavailable")

@@ -20,17 +20,25 @@ import {
   ConfigProvider,
   Form,
   Space,
+  Steps,
 } from "antd";
 
+import {
+  validKbName,
+  validKbDescription,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { AidpGraphConfig } from "@/ext_components/aidp/shared/types/management";
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { ApiError } from "@/services/api";
 import { useErrorHandler } from "@/hooks/useErrorHandler";
+import { toGrantPayload } from "@/services/resourceGrantService";
+import type { GrantDraft } from "@/types/resourceGrant";
 import {
   getAidpErrorMessage,
   isAidpDuplicateError,
 } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { useAidpGroupOptions } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
+import { scrollToFirstAidpFormError } from "@/ext_components/aidp/shared/utils/aidpFormErrors";
 import {
   useAidpModels,
   useAidpGraphTemplate,
@@ -50,6 +58,8 @@ import {
 } from "@/ext_components/aidp/shared/utils/aidpChunking";
 
 import AidpCreateKbSections from "@/ext_components/aidp/pages/knowledge-create/AidpCreateKbSections";
+import AidpCreateOntologyStep from "@/ext_components/aidp/pages/knowledge-create/AidpCreateOntologyStep";
+import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import styles from "@/ext_components/aidp/pages/knowledge-create/AidpCreateKbSections.module.css";
 import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypography.module.css";
 import { aidpKnowledgeTypographyTheme } from "@/ext_components/aidp/shared/styles/aidpKnowledgeVisualTheme";
@@ -57,9 +67,11 @@ import { aidpKnowledgeTypographyTheme } from "@/ext_components/aidp/shared/style
 /**
  * Default AIDP knowledge base configuration.
  *
- * The creation screen uses AIDP's defaults (512 tokens, 10% overlap, similarity
- * 0, Top K 10 and captioning off). Model identifiers and graph defaults come
- * from AIDP's model and graph template endpoints.
+ * The creation screen uses AIDP's defaults (512 tokens, 10% overlap and
+ * captioning off). Similarity and Top K are legacy AIDP fields: they are not
+ * shown but keep their defaults when creating a knowledge base. Model
+ * identifiers and graph defaults come from AIDP's model and graph template
+ * endpoints.
  */
 const AIDP_CREATE_DEFAULTS = {
   chunk_token_num: AIDP_DEFAULT_CHUNK_TOKEN_NUM,
@@ -70,7 +82,9 @@ const AIDP_CREATE_DEFAULTS = {
   topk: AIDP_DEFAULT_TOPK,
   similarity: AIDP_DEFAULT_SIMILARITY,
   caption_enable: 0,
+  summary_enable: false,
   is_exist_graph: false,
+  sensitive_intercept_enable: false,
   graph_domain: "常规" as const,
   graph_hop: 2,
   /** UI switch; the submitted `no_think_mode` is its inverse. */
@@ -98,6 +112,8 @@ const AidpCreateKbPage: React.FC = () => {
   const [form] = Form.useForm();
   const [validating, setValidating] = useState(false);
   const [invalidFields, setInvalidFields] = useState<string[]>([]);
+  const [step, setStep] = useState(0);
+  const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
   const createMutation = useCreateAidpKnowledgeBase();
   const loading = validating || createMutation.isPending;
   /** Guards against a second create while one submission is in flight. */
@@ -112,16 +128,17 @@ const AidpCreateKbPage: React.FC = () => {
     }
   }, [enableAidpKnowledge, isDeploymentReady, locale, router]);
 
-  // ---- Permissions and groups ----
-  const {
-    isUser,
-    canConfigureGroupPermissions,
-    canReadGroups,
-    groupOptions,
-    groupsLoading,
-    groupsError,
-  } = useAidpGroupOptions();
-  const ingroupPermission = Form.useWatch("ingroup_permission", form);
+  // ---- Grant ----
+  const { user } = useAuthorizationContext();
+  const tenantId = user?.tenantId || null;
+  /** Undefined until the user confirms a grant in the dialog. */
+  const [grant, setGrant] = useState<GrantDraft>();
+
+  const name = Form.useWatch("name", form);
+  const description = Form.useWatch("description", form);
+  const invalidInputs =
+    step === 0 &&
+    (!validKbName(name) || !validKbDescription(description, true));
 
   const modelsQuery = useAidpModels();
   const llmModelOptions = useMemo(
@@ -209,10 +226,11 @@ const AidpCreateKbPage: React.FC = () => {
       chunk_token_num: AIDP_CREATE_DEFAULTS.chunk_token_num,
       chunk_overlap_percent: AIDP_CREATE_DEFAULTS.chunk_overlap_percent,
       chunk_mode: AIDP_CREATE_DEFAULTS.chunk_mode,
-      topk: AIDP_CREATE_DEFAULTS.topk,
-      similarity: AIDP_CREATE_DEFAULTS.similarity,
       caption_enable: AIDP_CREATE_DEFAULTS.caption_enable === 1,
+      summary_enable: AIDP_CREATE_DEFAULTS.summary_enable,
       is_exist_graph: AIDP_CREATE_DEFAULTS.is_exist_graph,
+      sensitive_intercept_enable:
+        AIDP_CREATE_DEFAULTS.sensitive_intercept_enable,
       graph_domain: AIDP_CREATE_DEFAULTS.graph_domain,
       graph_hop: AIDP_CREATE_DEFAULTS.graph_hop,
       graph_thinking: AIDP_CREATE_DEFAULTS.graph_thinking,
@@ -220,10 +238,8 @@ const AidpCreateKbPage: React.FC = () => {
       graph_synonym_merge: AIDP_CREATE_DEFAULTS.graph_synonym_merge,
       graph_disambiguation: AIDP_CREATE_DEFAULTS.graph_disambiguation,
       graph_prompt_text: "",
-      ingroup_permission: isUser ? "PRIVATE" : "READ_ONLY",
-      group_ids: [],
     });
-  }, [form, isUser]);
+  }, [form]);
 
   const goBackToList = () => router.push(`/${locale}/knowledges`);
 
@@ -232,21 +248,28 @@ const AidpCreateKbPage: React.FC = () => {
     router.push(`/${locale}/knowledges/detail?kb=${encodeURIComponent(kbId)}`);
   };
 
+  const goNext = async () => {
+    if (step === 0) {
+      try {
+        // Step 0 owns every creation field; it is unmounted on step 1, so the
+        // whole form must pass validation before advancing.
+        await form.validateFields();
+      } catch (error) {
+        scrollToFirstAidpFormError(form, error);
+        return;
+      }
+    }
+    setStep((previous) => Math.min(previous + 1, 1));
+  };
+
   const handleSubmit = async () => {
     if (submittingRef.current) return;
     submittingRef.current = true;
     setValidating(true);
     try {
-      const values = await form.validateFields();
-      const permission = isUser
-        ? "PRIVATE"
-        : values.ingroup_permission || "READ_ONLY";
-      const groupIds =
-        isUser || permission === "PRIVATE"
-          ? []
-          : Array.isArray(values.group_ids)
-            ? values.group_ids
-            : [];
+      // Direct creation skips goNext. On step 1 the validated fields are unmounted.
+      if (step === 0) await form.validateFields();
+      const values = form.getFieldsValue(true);
 
       const chunkTokens =
         values.chunk_token_num ?? AIDP_CREATE_DEFAULTS.chunk_token_num;
@@ -278,39 +301,45 @@ const AidpCreateKbPage: React.FC = () => {
 
       setValidating(false);
       const created = await createMutation.mutateAsync({
-        name: values.name.trim(),
-        description: values.description.trim(),
+        name: (values.name ?? "").trim(),
+        description: (values.description ?? "").trim(),
         chunk_token_num: chunkTokens,
         chunk_overlap_num: overlapTokens,
         chunk_mode: values.chunk_mode ?? AIDP_CREATE_DEFAULTS.chunk_mode,
         embedding_model: values.embedding_model,
-        topk: values.topk ?? AIDP_CREATE_DEFAULTS.topk,
-        similarity: values.similarity ?? AIDP_CREATE_DEFAULTS.similarity,
+        topk: AIDP_CREATE_DEFAULTS.topk,
+        similarity: AIDP_CREATE_DEFAULTS.similarity,
         is_personal: AIDP_CREATE_DEFAULTS.is_personal,
         caption_enable: values.caption_enable ? 1 : 0,
         vlm_model: values.caption_enable ? values.vlm_model || "" : "",
+        summary_enable: values.summary_enable === true,
+        summary_preview: values.summary_enable === true,
+        summary_model: values.summary_enable
+          ? values.summary_model || undefined
+          : undefined,
+        sensitive_intercept_enable: values.sensitive_intercept_enable ? 1 : 0,
         is_exist_graph: !!values.is_exist_graph,
         graph_config: graphConfig,
-        ingroup_permission: permission,
-        group_ids: groupIds,
+        // Without a confirmed grant the knowledge base is created without one.
+        ...(grant ? { grant: toGrantPayload(grant) } : {}),
       });
 
       message.success(t("aidpKnowledge.createKbSuccess"));
-      const createdId = String(created.kds_id || "");
-      if (createdId) openCreatedKb(createdId);
+      const createdId = created.kds_id;
+      if (selectedDomainId) {
+        try {
+          await aidpOntologyService.createBinding(selectedDomainId, createdId);
+        } catch {
+          message.warning(t("aidpKnowledge.createBindingFailed"), 8);
+        }
+      }
+      openCreatedKb(createdId);
     } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "errorFields" in error
-      ) {
-        const fields = (error as { errorFields: { name: string[] }[] })
-          .errorFields;
-        const names = fields.map((field) => field.name[0]);
-        setInvalidFields(names);
-        window.requestAnimationFrame(() => {
-          if (fields[0]) form.scrollToField(fields[0].name, { focus: true });
-        });
+      if (scrollToFirstAidpFormError(form, error, { defer: true })) {
+        const fields = (
+          error as { errorFields: { name: (string | number)[] }[] }
+        ).errorFields;
+        setInvalidFields(fields.map((field) => String(field.name[0])));
         return;
       }
       handleError(error, {
@@ -359,6 +388,14 @@ const AidpCreateKbPage: React.FC = () => {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-4">
+        <Steps
+          className="mb-5"
+          current={step}
+          items={[
+            { title: t("aidpKnowledge.createStepConfig") },
+            { title: t("aidpKnowledge.createStepOntology") },
+          ]}
+        />
         {(modelsQuery.isError || (graphEnabled && templateQuery.isError)) && (
           <Alert
             type="error"
@@ -376,23 +413,6 @@ const AidpCreateKbPage: React.FC = () => {
             }
           />
         )}
-        {canConfigureGroupPermissions &&
-          (groupsError || (!canReadGroups && !groupsLoading)) && (
-            <Alert
-              className="mb-4"
-              type="error"
-              showIcon
-              title={
-                groupsError
-                  ? getAidpErrorMessage(
-                      groupsError,
-                      t,
-                      t("aidpKnowledge.groupsLoadFailed")
-                    )
-                  : t("aidpKnowledge.groupsPermissionRequired")
-              }
-            />
-          )}
         {modelsQuery.isSuccess && embeddingModelOptions.length === 0 && (
           <Alert
             className="mb-4"
@@ -401,24 +421,30 @@ const AidpCreateKbPage: React.FC = () => {
             title={t("aidpKnowledge.createEmbeddingUnavailable")}
           />
         )}
-        <AidpCreateKbSections
-          form={form}
-          invalidFields={invalidFields}
-          groupsLoading={groupsLoading}
-          groupsUnavailable={!!groupsError || !canReadGroups}
-          t={t}
-          canConfigureGroupPermissions={canConfigureGroupPermissions}
-          groupOptions={groupOptions}
-          ingroupPermission={ingroupPermission}
-          llmModelOptions={llmModelOptions}
-          llmModelsLoading={modelsQuery.isLoading}
-          vlmModelOptions={vlmModelOptions}
-          vlmModelsLoading={modelsQuery.isLoading}
-          embeddingModelOptions={embeddingModelOptions}
-          embeddingModelsLoading={modelsQuery.isLoading}
-          graphTemplate={templateQuery.data}
-          onRestorePrompt={restoreDefaultPrompt}
-        />
+        {step === 0 && (
+          <AidpCreateKbSections
+            form={form}
+            invalidFields={invalidFields}
+            tenantId={tenantId}
+            grant={grant}
+            onGrantChange={setGrant}
+            t={t}
+            llmModelOptions={llmModelOptions}
+            llmModelsLoading={modelsQuery.isLoading}
+            vlmModelOptions={vlmModelOptions}
+            vlmModelsLoading={modelsQuery.isLoading}
+            embeddingModelOptions={embeddingModelOptions}
+            embeddingModelsLoading={modelsQuery.isLoading}
+            graphTemplate={templateQuery.data}
+            onRestorePrompt={restoreDefaultPrompt}
+          />
+        )}
+        {step === 1 && (
+          <AidpCreateOntologyStep
+            selectedDomainId={selectedDomainId}
+            onSelect={setSelectedDomainId}
+          />
+        )}
       </div>
 
       <footer className={styles.createFooter}>
@@ -427,16 +453,30 @@ const AidpCreateKbPage: React.FC = () => {
           <Button onClick={goBackToList} disabled={loading}>
             {t("common.cancel")}
           </Button>
+          {step > 0 && (
+            <Button
+              disabled={loading}
+              onClick={() => setStep((previous) => Math.max(previous - 1, 0))}
+            >
+              {t("aidpKnowledge.createPrevious")}
+            </Button>
+          )}
+          {step < 1 && (
+            <Button
+              disabled={loading || invalidInputs}
+              onClick={() => void goNext()}
+            >
+              {t("aidpKnowledge.createNext")}
+            </Button>
+          )}
           <Button
             type="primary"
             loading={loading}
             disabled={
+              invalidInputs ||
               modelsQuery.isPending ||
               modelsQuery.isError ||
               (modelsQuery.isSuccess && embeddingModelOptions.length === 0) ||
-              (canConfigureGroupPermissions &&
-                ingroupPermission !== "PRIVATE" &&
-                (groupsLoading || !!groupsError || !canReadGroups)) ||
               (graphEnabled &&
                 (templateQuery.isPending || templateQuery.isError))
             }

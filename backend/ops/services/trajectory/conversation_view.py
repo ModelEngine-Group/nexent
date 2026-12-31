@@ -1,6 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Project a conversation without letting historical matches replace its latest state."""
 
+from contracts.system.trajectory import filter_values
+
+
 def sum_usage(items):
     usages = [item.get("usage") for item in items]
     if not any(usages):
@@ -46,7 +49,7 @@ def project(
     latest_execution=None,
     execution_count=None,
 ):
-    executions, ttfts, durations, read_ids = [], [], [], []
+    executions, ttfts, durations = [], [], []
     matched_count = 0
     execution_filters = {
         key: value for key, value in filters.items() if key != "status"
@@ -59,7 +62,6 @@ def project(
             nodes, root, coverage = service.load(
                 actor, row, run["trajectory_id"], budget
             )
-            read_ids.append(run["trajectory_id"])
         item = row_factory(service, row, meta, run, nodes, root, coverage)
         executions.append(item)
         if matches(item, nodes, execution_filters):
@@ -71,7 +73,7 @@ def project(
                 for node in nodes
                 if node["kind"] == "model"
                 and node.get("ttft_ms") is not None
-                and (not filters.get("model") or node.get("model") == filters["model"])
+                and (not filters.get("model") or node.get("model") in filter_values(filters["model"]))
             )
     latest = (
         dict(executions[-1])
@@ -129,11 +131,11 @@ def project(
     if latest["availability"] not in {"available", "partial"}:
         latest["status"] = None
     state = latest["status"] or latest["availability"]
-    if filters.get("status") and filters["status"] != state:
-        return None, [], [], read_ids
+    if filters.get("status") and state not in filter_values(filters["status"]):
+        return None, [], []
     # Missing archives only match predicates proven by their retained metadata.
     if not matched_count and not matches(latest, [], execution_filters):
-        return None, [], [], read_ids
+        return None, [], []
     reasons = list(service.coverage(meta).get("reasons", []))
     for execution in executions:
         reasons.extend(execution["coverage"].get("reasons", []))
@@ -171,4 +173,4 @@ def project(
             "scope": "conversation",
         },
     )
-    return latest, durations, ttfts, read_ids
+    return latest, durations, ttfts

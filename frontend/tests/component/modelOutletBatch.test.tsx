@@ -39,7 +39,37 @@ vi.mock("../../services/modelService", () => ({
 const translate = vi.hoisted(() =>
   vi.fn((key: string, _options?: unknown) => key)
 );
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: translate }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: translate, i18n: { language: "en" } }),
+}));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "home" } }),
+}));
+vi.mock("@/services/groupService", () => ({
+  fetchGroupTree: async (tenantId: string) => [
+    { group_id: 7, group_name: tenantId + " team" },
+  ],
+}));
+vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
+  getGrantConfig: async () => ({
+    actions: [{ code: "use", name_en: "Can use" }],
+    scopes: [{ code: "all" }, { code: "groups" }],
+    default_action: "use",
+    default_scope: "all",
+  }),
+}));
+
+const teamGrant = { scope: "groups", items: [{ group_id: 7, action: "use" }] };
+
+async function selectTeam(tenant: string) {
+  fireEvent.click(
+    await screen.findByRole("radio", { name: "resourceGrant.specificGroups" })
+  );
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: tenant + " team" })
+  );
+}
 
 async function waitForConfigurationReady() {
   const button = screen.getByRole("button", { name: "common.save" });
@@ -71,6 +101,63 @@ beforeEach(() => {
   legacy.suggestCapacity.mockResolvedValue(null);
   legacy.backfillDefaults.mockResolvedValue({});
 });
+
+it.each([undefined, "other-tenant"])(
+  "applies one batch grant to language and embedding models for tenant %s",
+  async (tenantId) => {
+    const discover = tenantId
+      ? legacy.addManageProviderModel
+      : legacy.addProviderModel;
+    discover.mockResolvedValue([
+      { id: "model-a", model_type: "llm" },
+      { id: "model-b", model_type: "embedding" },
+    ]);
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <App>
+          <ModelAddDialog
+            isOpen
+            initialTab="batch"
+            tenantId={tenantId}
+            onClose={onClose}
+            onSuccess={vi.fn()}
+          />
+        </App>
+      </QueryClientProvider>
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("https://api.example.com/v1"),
+      {
+        target: { value: "https://models.invalid/v1" },
+      }
+    );
+    fireEvent.click(screen.getByText("modelConfig.addDialog.fetchModels"));
+    fireEvent.click(await screen.findByText("modelConfig.addDialog.toggleAll"));
+    expect(
+      await screen.findByRole("radio", { name: "resourceGrant.tenantPublic" })
+    ).toBeChecked();
+    await selectTeam(tenantId ?? "home");
+    fireEvent.click(screen.getByText("modelConfig.addDialog.addSelected"));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    if (tenantId) {
+      expect(legacy.createManageTenantModel).toHaveBeenCalledTimes(2);
+      for (const [body] of legacy.createManageTenantModel.mock.calls) {
+        expect(body).toMatchObject({ tenantId, grant: teamGrant });
+      }
+    } else {
+      expect(api.createModelOutlet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          request_model_id: "model-a",
+          grant: teamGrant,
+        })
+      );
+      expect(legacy.addCustomModel).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "model-b", grant: teamGrant })
+      );
+    }
+  }
+);
 
 it("S-01 saves unchecked batch models without waiting for the probe and closes", async () => {
   let finishFirstSave!: (value: {
@@ -135,6 +222,9 @@ it("S-01 saves unchecked batch models without waiting for the probe and closes",
   finishFirstSave({ model_id: 11, config_revision: 1 });
   await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  for (const [body] of api.createModelOutlet.mock.calls) {
+    expect(body.grant).toBeUndefined();
+  }
   expect(translate).toHaveBeenCalledWith(
     "modelConfig.addDialog.batchSuccess",
     expect.objectContaining({ created: 2 })
@@ -306,6 +396,7 @@ it.each([false, true])(
       screen.getAllByRole("button", { name: "common.cancel" }).at(-1)!
     );
     fireEvent.click(screen.getByText("modelConfig.addDialog.toggleAll"));
+    await selectTeam("home");
     fireEvent.click(
       screen.getByRole("button", { name: "modelConfig.addDialog.batchCheck" })
     );
@@ -356,6 +447,9 @@ it.each([false, true])(
       ).toEqual(["model-a", "model-b", "model-b"]);
     } else {
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    }
+    for (const [body] of api.createModelOutlet.mock.calls) {
+      expect(body.grant).toEqual(teamGrant);
     }
     expect(api.validateModelOutlet).toHaveBeenCalledTimes(2);
   },

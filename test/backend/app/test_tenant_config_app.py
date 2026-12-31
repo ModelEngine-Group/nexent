@@ -4,7 +4,7 @@ import unittest
 import json
 import os
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from http import HTTPStatus
 
 # Add backend path to sys.path
@@ -47,11 +47,12 @@ const_mock.DEPLOYMENT_VERSION = 'test_version'
 const_mock.APP_VERSION = 'v1.2.3'
 const_mock.ENABLE_AIDP_KNOWLEDGE = False
 const_mock.ENABLE_AGENT_WORKBENCH = False
+const_mock.ENABLE_INVITATION = True
 const_mock.HIDE_HOME_PAGE = False
 const_mock.NEXENT_AGENT_CORE = 'jiuwen'
 
 sys.modules['services.tenant_config_service'] = services_mock
-sys.modules['management.services.permission.identity.session'] = auth_mock
+sys.modules['permission.authentication.session'] = auth_mock
 sys.modules['contracts.constants.environment'] = const_mock
 install_business_constant_stubs(const_mock)
 
@@ -81,6 +82,11 @@ class TestTenantConfigApp(unittest.TestCase):
         tenant_app.get_current_user_id = cls.mock_get_user_id
         tenant_app.get_selected_knowledge_list = cls.mock_get_knowledge_list
         tenant_app.update_selected_knowledge = cls.mock_update_knowledge
+        snapshot = MagicMock()
+        snapshot.get.side_effect = lambda key: {
+            "HIDE_HOME_PAGE": False,
+        }[key]
+        tenant_app.get_config_snapshot = lambda: snapshot
 
         # Set up default mock returns
         cls.mock_get_user_id.return_value = ("test_user", "test_tenant")
@@ -138,8 +144,26 @@ class TestTenantConfigApp(unittest.TestCase):
         self.assertIn("enable_aidp_knowledge", data)
         self.assertIs(data["enable_agent_workbench"], False)
         self.assertIs(data["hide_home_page"], False)
+        self.assertIs(data["enable_invitation"], True)
         self.assertEqual(data["agent_core"], "jiuwen")
-        self.assertEqual(len(data.keys()), 7)
+        self.assertEqual(len(data.keys()), 8)
+
+    def test_hide_home_page_reads_changed_snapshot(self):
+        values = {"HIDE_HOME_PAGE": False}
+        snapshot = MagicMock()
+        snapshot.get.side_effect = lambda key: values[key]
+
+        with patch.object(
+            tenant_app,
+            "get_config_snapshot",
+            lambda: snapshot,
+        ):
+            first = self.client.get("/tenant_config/deployment_version")
+            values["HIDE_HOME_PAGE"] = True
+            second = self.client.get("/tenant_config/deployment_version")
+
+        self.assertIs(first.json()["hide_home_page"], False)
+        self.assertIs(second.json()["hide_home_page"], True)
 
 
 if __name__ == '__main__':

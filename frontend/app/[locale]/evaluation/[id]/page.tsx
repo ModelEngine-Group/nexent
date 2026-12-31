@@ -161,6 +161,52 @@ export default function EvaluationDetailPage() {
   // `analyzing` drives the spinner on the "Regenerate" button.
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisReport, setAnalysisReport] = useState<any>(null);
+
+  // Defensive normalization: the report is free-form LLM JSON persisted as-is
+  // (older runs may hold unexpected shapes), so every section is coerced to
+  // its expected type and the block is hidden when nothing usable remains —
+  // a malformed report must never crash the whole detail page.
+  const report = useMemo(() => {
+    if (
+      !analysisReport ||
+      typeof analysisReport !== "object" ||
+      Array.isArray(analysisReport)
+    ) {
+      return null;
+    }
+    const topIssues = Array.isArray(analysisReport.top_issues)
+      ? analysisReport.top_issues
+          .filter(
+            (x: unknown): x is Record<string, unknown> =>
+              !!x &&
+              typeof x === "object" &&
+              typeof (x as Record<string, unknown>).problem === "string"
+          )
+          // Normalize every rendered field to string|undefined: historical
+          // reports persisted before the backend type gate may carry object
+          // values in detail/fix/severity, which crash React when rendered
+          // as text children.
+          .map((x: Record<string, unknown>) => ({
+            problem: x.problem as string,
+            severity: typeof x.severity === "string" ? x.severity : undefined,
+            detail: typeof x.detail === "string" ? x.detail : undefined,
+            fix: typeof x.fix === "string" ? x.fix : undefined,
+          }))
+      : [];
+    const suggestions = Array.isArray(analysisReport.suggestions)
+      ? analysisReport.suggestions.filter(
+          (x: unknown): x is Record<string, unknown> =>
+            !!x &&
+            typeof x === "object" &&
+            typeof (x as Record<string, unknown>).action === "string"
+        )
+      : [];
+    const summary =
+      typeof analysisReport.summary === "string" ? analysisReport.summary : "";
+    return topIssues.length || suggestions.length || summary
+      ? { top_issues: topIssues, suggestions, summary }
+      : null;
+  }, [analysisReport]);
   // `scoreEvaluator` selects which single evaluator to show as a compact
   // number column in the case table; when null, the Score column shows
   // "name:0.95 / name2:0.60" joined text.
@@ -218,6 +264,9 @@ export default function EvaluationDetailPage() {
         for (const [caseId, anns] of Object.entries(grouped)) {
           map[Number(caseId)] = {};
           for (const a of anns as any[]) {
+            // Blank legacy rows are not real annotations — skip them so a
+            // number input does not render "0" for a cleared value.
+            if (a.value == null || a.value === "") continue;
             map[Number(caseId)][a.schema_id] = a.value;
           }
         }
@@ -291,28 +340,41 @@ export default function EvaluationDetailPage() {
       value: string,
       previousValue?: string
     ) => {
-      // Optimistic update
-      setAnnotations((prev) => ({
-        ...prev,
-        [caseId]: { ...(prev[caseId] || {}), [schemaId]: value },
-      }));
+      // Optimistic update (a cleared value removes the local entry — the
+      // backend deletes the annotation row when the value is blank).
+      setAnnotations((prev) => {
+        const caseAnnos = { ...(prev[caseId] || {}) };
+        if (value === "") delete caseAnnos[schemaId];
+        else caseAnnos[schemaId] = value;
+        return { ...prev, [caseId]: caseAnnos };
+      });
       try {
-        await fetch(API_ENDPOINTS.evaluationAnnotations.annotations(id), {
-          method: "PUT",
-          headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-          body: JSON.stringify({
-            annotations: [{ case_id: caseId, schema_id: schemaId, value }],
-          }),
-        });
+        const res = await fetch(
+          API_ENDPOINTS.evaluationAnnotations.annotations(id),
+          {
+            method: "PUT",
+            headers: {
+              ...getAuthHeaders(),
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              annotations: [{ case_id: caseId, schema_id: schemaId, value }],
+            }),
+          }
+        );
+        if (!res.ok) {
+          throw new Error(`Annotation save failed: HTTP ${res.status}`);
+        }
         fetchAnnoStats(schemaId);
       } catch {
-        // Rollback on failure
-        if (previousValue !== undefined) {
-          setAnnotations((prev) => ({
-            ...prev,
-            [caseId]: { ...(prev[caseId] || {}), [schemaId]: previousValue },
-          }));
-        }
+        // Rollback on failure: restore the previous value, or drop the
+        // entry entirely when there was none.
+        setAnnotations((prev) => {
+          const caseAnnos = { ...(prev[caseId] || {}) };
+          if (previousValue) caseAnnos[schemaId] = previousValue;
+          else delete caseAnnos[schemaId];
+          return { ...prev, [caseId]: caseAnnos };
+        });
         msg.error(t("agentEvaluation.annotationSaveFailed"));
       }
     },
@@ -1331,7 +1393,7 @@ export default function EvaluationDetailPage() {
       </Flex>
 
       {/* ── Analysis Report ── */}
-      {analysisReport && (
+      {report && (
         <div
           style={{
             marginTop: 24,
@@ -1358,12 +1420,12 @@ export default function EvaluationDetailPage() {
           </Flex>
           <Flex vertical gap={16}>
             {/* ── Top issues ── */}
-            {analysisReport.top_issues?.length > 0 && (
+            {report.top_issues?.length > 0 && (
               <Flex vertical gap={8}>
                 <Text strong>{t("agentEvaluation.hotQuestions")}</Text>
                 <List
                   size="small"
-                  dataSource={analysisReport.top_issues}
+                  dataSource={report.top_issues}
                   renderItem={(item: any, i: number) => {
                     const severityTagColor =
                       item.severity === "medium" ? "orange" : "blue";
@@ -1415,14 +1477,14 @@ export default function EvaluationDetailPage() {
             )}
 
             {/* ── Overall review ── */}
-            {analysisReport.summary && (
+            {report.summary && (
               <Alert
                 type="info"
                 showIcon
                 title={t("agentEvaluation.overallReview")}
                 description={
                   <Text style={{ fontSize: 13, color: "#555" }}>
-                    {analysisReport.summary}
+                    {report.summary}
                   </Text>
                 }
                 style={{ background: "#f0f7ff", border: "1px solid #d6e8ff" }}
@@ -1430,14 +1492,14 @@ export default function EvaluationDetailPage() {
             )}
 
             {/* ── Suggestions ── */}
-            {analysisReport.suggestions?.length > 0 && (
+            {report.suggestions?.length > 0 && (
               <Flex vertical gap={8}>
                 <Text strong>
                   {t("agentEvaluation.optimizationSuggestions")}
                 </Text>
                 <List
                   size="small"
-                  dataSource={analysisReport.suggestions}
+                  dataSource={report.suggestions}
                   renderItem={(s: any, i: number) => (
                     <List.Item
                       key={`${s.action}_${i}`}
@@ -1901,7 +1963,7 @@ export default function EvaluationDetailPage() {
             schemas.map((s: any) => {
               const active = activeSchemaIds.includes(s.schema_id);
               const typeLabelMap: Record<string, string> = {
-                classification: t("分类"),
+                classification: t("agentEvaluation.classificationLabel"),
                 boolean: t("agentEvaluation.booleanLabel"),
                 number: t("agentEvaluation.numberLabel"),
                 text: t("agentEvaluation.textLabel"),

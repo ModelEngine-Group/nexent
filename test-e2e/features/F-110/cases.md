@@ -4,3 +4,4 @@
 
 - D3 [API-110](../../cases/API-110/case.yaml) · active
 - D3 [API-111](../../cases/API-111/case.yaml) · active
+- D5 [KB-SEARCH-SCOPE-D5-001](../../cases/KB-SEARCH-SCOPE-D5-001/case.yaml) · active

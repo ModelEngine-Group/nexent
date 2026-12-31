@@ -4,6 +4,7 @@ import {
   TrajectoryModelTable,
   TrajectoryModelText,
 } from "./TrajectoryModelTable";
+import { parseModelBodyJson, type ModelTableRows } from "./trajectoryModelBody";
 
 type ResultValue = { kind: "markdown" | "json"; text: string };
 type ResultRow<Value> = { key: number; label: string; value: Value };
@@ -14,7 +15,7 @@ type ModelResultRow = ResultRow<
 const MAX_RESULT_LENGTH = 1024 * 1024;
 const MAX_TEXT_LENGTH = 128 * 1024;
 const MAX_ROWS = 200;
-const TEXT_FIELDS = new Set([
+export const TEXT_FIELDS = new Set([
   "content",
   "content_parts",
   "reasoning",
@@ -42,7 +43,7 @@ function responseText(value: unknown): string {
     .join("");
 }
 
-function fieldValue(field: string, value: unknown): ResultValue {
+export function fieldValue(field: string, value: unknown): ResultValue {
   const text = TEXT_FIELDS.has(field) ? responseText(value) : "";
   return text.trim()
     ? { kind: "markdown", text }
@@ -82,22 +83,25 @@ function choiceRows(choices: unknown[]): ResultRow<ResultValue>[] {
 export function modelResultRows(
   source: string,
   slot: "output" | "reasoning"
-): ModelResultRow[] | null {
-  if (!source.trim() || source.length > MAX_RESULT_LENGTH) return null;
+): ModelTableRows<ModelResultRow> {
+  if (source.length > MAX_RESULT_LENGTH)
+    return { unavailable: "tablePreviewLimit" };
+  if (!source.trim()) return { unavailable: "tableUnsupportedFormat" };
   let result: unknown;
   try {
-    result = JSON.parse(source);
+    result = parseModelBodyJson(source);
   } catch {
     result = source;
   }
 
   if (result == null || (typeof result === "string" && !result.trim()))
-    return null;
+    return { unavailable: "tableUnsupportedFormat" };
   const record = asObject(result);
   const fields: [string, unknown][] = record
     ? Object.entries(record)
     : [[slot === "output" ? "content" : "reasoning", result]];
-  if (!fields.length || fields.length > MAX_ROWS) return null;
+  if (!fields.length) return { unavailable: "tableUnsupportedFormat" };
+  if (fields.length > MAX_ROWS) return { unavailable: "tablePreviewLimit" };
 
   const rows: ModelResultRow[] = [];
   let rowCount = fields.length;
@@ -105,7 +109,8 @@ export function modelResultRows(
   try {
     for (const [label, entry] of fields) {
       if (label === "choices" && Array.isArray(entry) && entry.length) {
-        if (entry.length > MAX_ROWS) return null;
+        if (entry.length > MAX_ROWS)
+          return { unavailable: "tablePreviewLimit" };
         const choices = choiceRows(entry);
         rowCount += choices.length;
         for (const { value } of choices) {
@@ -121,12 +126,13 @@ export function modelResultRows(
         if (value.kind === "markdown") textLength += value.text.length;
         rows.push({ key: rows.length, label, value });
       }
-      if (rowCount > MAX_ROWS || textLength > MAX_TEXT_LENGTH) return null;
+      if (rowCount > MAX_ROWS || textLength > MAX_TEXT_LENGTH)
+        return { unavailable: "tablePreviewLimit" };
     }
   } catch {
-    return null;
+    return { unavailable: "tableUnsupportedFormat" };
   }
-  return rows;
+  return { rows };
 }
 
 function renderValue(value: ResultValue) {

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.saved_imports import SavedImports
 from trajectory_exchange import http_app
 

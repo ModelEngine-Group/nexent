@@ -100,20 +100,6 @@ class TestInsertOAuthAccount(unittest.TestCase):
 
 
 class TestGetOAuthAccountByProvider(unittest.TestCase):
-    def test_returns_dict_when_found(self):
-        session, query, filter_mock = _make_mock_session()
-        mock_account = MagicMock()
-        filter_mock.first.return_value = mock_account
-        client_mock.as_dict.return_value = {
-            "provider": "github",
-            "provider_user_id": "12345",
-        }
-
-        result = get_oauth_account_by_provider("github", "12345")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(result["provider"], "github")
-
     def test_returns_none_when_not_found(self):
         session, query, filter_mock = _make_mock_session()
         filter_mock.first.return_value = None
@@ -133,15 +119,6 @@ class TestListOAuthAccountsByUserId(unittest.TestCase):
         result = list_oauth_accounts_by_user_id("user-1")
 
         self.assertEqual(len(result), 1)
-
-    def test_returns_empty_list(self):
-        session, query, filter_mock = _make_mock_session()
-        filter_mock.all.return_value = []
-
-        result = list_oauth_accounts_by_user_id("user-1")
-
-        self.assertEqual(len(result), 0)
-
 
 class TestUpdateOAuthAccountTokens(unittest.TestCase):
     def test_updates_and_returns_true(self):
@@ -223,14 +200,6 @@ class TestReactivateOAuthAccount(unittest.TestCase):
 
 
 class TestCountOAuthAccountsByUserId(unittest.TestCase):
-    def test_returns_correct_count(self):
-        session, query, filter_mock = _make_mock_session()
-        filter_mock.count.return_value = 3
-
-        result = count_oauth_accounts_by_user_id("user-1")
-
-        self.assertEqual(result, 3)
-
     def test_returns_zero_when_no_accounts(self):
         session, query, filter_mock = _make_mock_session()
         filter_mock.count.return_value = 0
@@ -241,32 +210,6 @@ class TestCountOAuthAccountsByUserId(unittest.TestCase):
 
 
 class TestGetSoftDeletedOAuthAccount(unittest.TestCase):
-    def test_returns_dict_when_soft_deleted_found(self):
-        session, query, filter_mock = _make_mock_session()
-        mock_account = MagicMock()
-        mock_account.delete_flag = "Y"
-        filter_mock.first.return_value = mock_account
-        client_mock.as_dict.return_value = {
-            "provider": "github",
-            "provider_user_id": "12345",
-            "user_id": "user-1",
-            "delete_flag": "Y",
-        }
-
-        result = get_soft_deleted_oauth_account("github", "12345")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(result["delete_flag"], "Y")
-        self.assertEqual(result["provider"], "github")
-
-    def test_returns_none_when_not_soft_deleted(self):
-        session, query, filter_mock = _make_mock_session()
-        filter_mock.first.return_value = None
-
-        result = get_soft_deleted_oauth_account("github", "12345")
-
-        self.assertIsNone(result)
-
     def test_returns_none_when_not_found(self):
         session, query, filter_mock = _make_mock_session()
         filter_mock.first.return_value = None

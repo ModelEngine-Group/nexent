@@ -64,7 +64,7 @@ Nexent separates configuration management, agent runtime, MCP, northbound APIs, 
 
 ### 🌐 Layered Architecture Design
 
-- **Frontend Layer** — Modern user interface built with Next.js + React + TypeScript
+- **Frontend Layer** — Vite builds the React and TypeScript UI. Nginx serves the static application.
 - **API Service Layer** — FastAPI-based configuration, runtime, MCP, northbound, and data-processing APIs
 - **Business Logic Layer** — Manages agents, conversations, knowledge bases, models, memory, permissions, and the asset repository
 - **Data Layer** — PostgreSQL, Elasticsearch, Redis, and MinIO store different types of data

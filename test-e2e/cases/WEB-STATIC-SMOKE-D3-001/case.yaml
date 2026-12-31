@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: WEB-STATIC-SMOKE-D3-001
+  feature_id: F-173
+  business_rule_ids: [F-173-RULE-08]
+  requirement_ids: [WEB-NGINX-STATIC-20261202]
+  title: 已部署的 Web 入口保留语言跳转并正确代理 Gateway
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: 在当前 Web 入口只读验证前端路由、同源 API、公开配置和错误响应。
+  preconditions:
+  - 测试环境已配置 Web 地址并部署 Web 和 Gateway。
+  test_data:
+    routes: ["/newchat?from=d3", /zh/newchat, /en/newchat]
+  steps:
+  - order: 1
+    action: 组合语言 Cookie 和浏览器首选语言，请求会话入口并读取中英文页面和缺失的静态文件。
+    expected: 跳转按语言优先级保留路径前缀和查询参数。页面加载正确，缺失文件返回 404。
+  - order: 2
+    action: 从同一入口读取部署版本、公开配置和不存在的 API。
+    expected: 部署版本有效，公开配置仅包含允许的字段且禁止缓存，未知接口返回 JSON 404。
+  expected_results:
+  - 语言、站点前缀、查询参数和缺失静态资源的状态码正确。
+  - 版本接口可通过代理访问，公开配置仅包含 shareBaseUrl，未知 API 返回 JSON 错误。
+  forbidden_side_effects:
+  - 缺失资源或 API 返回前端应用页面。
+  - 公开配置暴露额外字段或允许缓存。
+  acceptance:
+  - id: AC-02
+    description: 当前部署前缀下的语言跳转、页面与缺失资源
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-05
+    description: 同源版本接口、公开配置及未知 API 的响应边界
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  integration_boundary:
+  - 客户端通过真实 Web Nginx 访问页面及 Gateway。
+  observations:
+  - 记录语言跳转检查数、页面数量和状态码，不记录配置内容。
+  cleanup:
+  - 只发起匿名 GET，按测试关闭 HTTP 客户端，不创建资源。
+  source:
+    spec_path: nexent-doc/docs/Developing/deploy-nginx-static-web/proposal.md
+    primary_domain: deployment
+    preparation_plan: 复用当前 Web 地址，无需账户、独占部署或可写夹具。

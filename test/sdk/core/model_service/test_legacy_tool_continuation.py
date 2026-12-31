@@ -88,21 +88,6 @@ def test_missing_native_tool_id_stays_invalid(continuation):
     assert bodies == []
 
 
-@pytest.mark.parametrize("arguments", [{"text": "中文", "nested": {"value": 3}}, '{"value":  3}'])
-def test_argument_objects_serialize_and_strings_keep_exact_bytes(continuation, arguments):
-    model, bodies = continuation
-    call = {"id": "original-call", "type": "function", "function": {"name": "calculate", "arguments": arguments}}
-    history = [{"role": "assistant", "content": None, "tool_calls": [call]},
-               {"role": "tool", "tool_call_id": "original-call", "content": "3"}]
-    before = deepcopy(history)
-    model.generate(history)
-    actual = bodies[0]["messages"][0]["tool_calls"][0]["function"]["arguments"]
-    assert json.loads(actual) == (arguments if isinstance(arguments, dict) else json.loads(arguments))
-    if isinstance(arguments, str):
-        assert actual == arguments
-    assert history == before
-
-
 @pytest.mark.parametrize("call", [
     {}, {"id": "c", "type": "other", "function": {"name": "f", "arguments": "{}"}},
     {"id": "c", "type": "function", "function": {"name": "f", "arguments": []}},

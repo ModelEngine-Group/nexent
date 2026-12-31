@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: NB-IDENTITY-D2-001
+timeout_seconds: 240
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_northbound_account_lifecycle
+acceptance_bindings:
+  AC-01: [test_northbound_account_lifecycle]
+  AC-02: [test_northbound_account_lifecycle]
+  AC-03: [test_northbound_account_lifecycle]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained using local_auth_http and user_import_http with NEXENT_AUTH_TEST_DSN on isolated PostgreSQL. The fixtures drop the owned database and cancel cached workbook timers. Tag provisioning, knowledge cleanup and audit transport are controlled boundaries.

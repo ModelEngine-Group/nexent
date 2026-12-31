@@ -10,7 +10,7 @@ import pytest
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("version", ["1", "7"])
 async def test_a2a_forwards_published_version_without_chat_persistence(mocker, streaming, version):
-    from management.services.agent.a2a import service as module
+    from management.services.a2a import service as module
 
     service = module.A2AServerService()
     registration = {"agent_id": 7, "tenant_id": "tenant", "version": version, "is_enabled": True}
@@ -53,7 +53,7 @@ def test_explicit_published_version_takes_precedence_over_debug(mocker):
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("version", [None, "", "0", "-1", "1.0.0", "draft", " 1", "1.5", True, 1, "１"])
 async def test_a2a_invalid_version_never_dispatches_draft(mocker, streaming, version):
-    from management.services.agent.a2a import service as module
+    from management.services.a2a import service as module
 
     service = module.A2AServerService()
     registration = {"agent_id": 7, "tenant_id": "tenant", "version": version, "is_enabled": True}
@@ -75,8 +75,8 @@ async def test_a2a_invalid_version_never_dispatches_draft(mocker, streaming, ver
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("metadata", [None, {}, {"session": "s1"}])
 async def test_a2a_preserves_absent_vs_explicit_metadata(mocker, streaming, metadata):
-    from management.services.agent.a2a import service as module
-    from contracts.agent import AgentRequest
+    from management.services.a2a import service as module
+    from contracts.agent.requests import AgentRequest
 
     service = module.A2AServerService()
     mocker.patch.object(module.a2a_agent_db, "get_server_agent_by_endpoint", return_value={

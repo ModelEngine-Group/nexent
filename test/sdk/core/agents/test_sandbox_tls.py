@@ -283,12 +283,13 @@ def test_rejects_invalid_certificate_archives(kind):
 
 
 @pytest.mark.parametrize('failure', ['legacy', 'old_tls', 'certificate', 'handshake'])
-def test_recovery_security_failure_preserves_running_owner(monkeypatch, failure):
+def test_recovery_security_failure_preserves_running_owner(monkeypatch, failure, docker_system_inspect):
     container = Mock(status='running', labels={'com.nexent.sandbox': 'runtime'})
     container.name = sandbox.SANDBOX_CONTAINER_NAME
     container.attrs = {'NetworkSettings': {'Ports': {'8888/tcp': [
         {'HostIp': '127.0.0.1', 'HostPort': '49000'},
     ]}}}
+    docker_system_inspect(container)
     if failure != 'legacy':
         container.labels[tls.TLS_LABEL] = tls.TLS_VERSION
     if failure == 'old_tls':

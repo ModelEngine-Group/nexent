@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import null
+from sqlalchemy import JSON, null
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
@@ -21,8 +21,8 @@ with patch(
     return_value=MagicMock(),
 ), patch("nexent.storage.minio_config.MinIOStorageConfig.validate", lambda self: None):
     from infrastructure.rdb.client import db_client
-    from management.api.conversation import conversation_management as routes
-    from management.db.identity import conversation_agent_history_db
+    from management.api.conversation import management as routes
+    from infrastructure.rdb import conversation_agent_history as conversation_agent_history_db
     from management.db.models import AgentInfo, ConversationRecord
 
 
@@ -66,7 +66,8 @@ def history_app(monkeypatch, request):
                     created_by="owner",
                     updated_by="owner",
                     agent_id=7,
-                    workbench_config=null(),
+                    # A persisted Agent history may contain a legacy JSON null.
+                    workbench_config=JSON.NULL if identity == 50 else null(),
                     workbench_pinned_at=base + timedelta(days=2)
                     if identity == 1
                     else None,

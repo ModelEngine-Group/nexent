@@ -2,9 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "families"
-  ],
+  "required": ["families"],
   "properties": {
     "anchors": {
       "type": "boolean",
@@ -29,7 +27,8 @@
           "knowledge",
           "mcp",
           "file_chat",
-          "aidp_knowledge"
+          "aidp_knowledge",
+          "planning_chat"
         ]
       }
     },

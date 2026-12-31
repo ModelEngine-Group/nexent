@@ -76,10 +76,10 @@ def _mock_all_models(stt_success=True, tts_success=True, stt_exc=None, tts_exc=N
         _shared_tts.generate_speech = AsyncMock(side_effect=tts_exc)
 
     patches = [
-        patch("runtime.model.voice.VolcSTTModel", return_value=_shared_stt),
-        patch("runtime.model.voice.AliSTTModel", return_value=_shared_stt),
-        patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
-        patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
+        patch("nexent.core.models.voice.VolcSTTModel", return_value=_shared_stt),
+        patch("nexent.core.models.voice.AliSTTModel", return_value=_shared_stt),
+        patch("nexent.core.models.voice.VolcTTSModel", return_value=_shared_tts),
+        patch("nexent.core.models.voice.AliTTSModel", return_value=_shared_tts),
     ]
     return patches, _shared_stt, _shared_tts
 
@@ -506,10 +506,10 @@ class TestStreamTTSToWebSocket:
 
         _shared_tts = SyncIterTTSModel()
         patches = [
-            patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
-            patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
-            patch("runtime.model.voice.VolcSTTModel", return_value=MockSTTModel()),
-            patch("runtime.model.voice.AliSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.AliTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.VolcSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.AliSTTModel", return_value=MockSTTModel()),
         ]
         for p in patches:
             p.start()
@@ -541,10 +541,10 @@ class TestStreamTTSToWebSocket:
         _reset_singleton()
         _shared_tts = SingleChunkTTSModel()
         patches = [
-            patch("runtime.model.voice.VolcTTSModel", return_value=_shared_tts),
-            patch("runtime.model.voice.AliTTSModel", return_value=_shared_tts),
-            patch("runtime.model.voice.VolcSTTModel", return_value=MockSTTModel()),
-            patch("runtime.model.voice.AliSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.VolcTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.AliTTSModel", return_value=_shared_tts),
+            patch("nexent.core.models.voice.VolcSTTModel", return_value=MockSTTModel()),
+            patch("nexent.core.models.voice.AliSTTModel", return_value=MockSTTModel()),
         ]
         for p in patches:
             p.start()

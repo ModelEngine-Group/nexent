@@ -1,0 +1,29 @@
+schema_version: '1.0'
+case_id: MCP-GRANT-D3-001
+implementations:
+- framework: pytest
+  file: test_mcp_grant_access.py
+  selector: MCP-GRANT-D3-001
+acceptance_bindings:
+  AC-01: [test_the_signed_identity_names_the_caller]
+  AC-02: [test_grant_takes_effect_for_every_reader]
+  AC-03: [test_revoking_a_grant_ends_access]
+  AC-04: [test_cross_tenant_access_is_rejected_without_side_effects]
+  AC-05: [test_delete_removes_the_service_and_its_grants]
+  AC-06: [test_a_service_public_before_the_upgrade_stays_editable_by_everyone]
+  AC-07: [test_declared_permission_points_take_effect]
+  AC-08: [test_tool_and_container_routes_follow_the_same_grants]
+  AC-09: [test_a_grant_lets_a_reader_bind_the_tools_of_the_service]
+  AC-10: [test_a_caller_without_a_grant_cannot_bind_the_tools_of_the_service]
+  AC-11: [test_revoking_a_grant_ends_the_right_to_bind_and_keeps_bound_tools]
+  AC-12: [test_an_inventory_reader_binds_nothing_and_a_tenant_wide_grant_binds_for_everyone]
+  AC-13: [test_the_tools_of_an_api_type_service_follow_its_grant]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Configure NEXENT_GRANT_TEST_POSTGRES_DSN in the test environment. Each test creates a unique schema and owns the
+  signing configuration of its Gateway signatures. The MCP endpoint and the Docker daemon are replaced by fakes inside
+  the test process. The Agent save and the tool configuration routes run against the Agent drafts the case stores for
+  its accounts of the service tenant. Teardown drops only that schema. No shared prepared assets are used.

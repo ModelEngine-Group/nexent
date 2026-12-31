@@ -2,6 +2,7 @@
 
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatModelRunOptions } from "@assistant-ui/react";
+import { createVersionCompareAdapter } from "@/app/agents/versions/useVersionCompareRuntime";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { ApiError } from "@/services/api";
 import { subscribeRejectedSelection } from "@/features/model-controls/rejectedSelection";
@@ -58,8 +59,11 @@ function debugOptions(config: Record<string, unknown>) {
   } as unknown as ChatModelRunOptions;
 }
 
-async function consume(input: ChatModelRunOptions) {
-  const run = remoteChatModelAdapter.run(input);
+async function consume(
+  input: ChatModelRunOptions,
+  adapter = remoteChatModelAdapter
+) {
+  const run = adapter.run(input);
   if (Symbol.asyncIterator in run) {
     for await (const result of run) {
       void result;
@@ -67,6 +71,28 @@ async function consume(input: ChatModelRunOptions) {
   } else await run;
   return service.runAgent.mock.calls.at(-1)![0];
 }
+
+it.each([
+  { versionNo: 3, modelId: undefined },
+  { versionNo: 4, modelId: "22" },
+])(
+  "sends only the explicit model override for version $versionNo",
+  async ({ versionNo, modelId }) => {
+    const input = {
+      ...debugOptions({}),
+      runConfig: { custom: modelId ? { modelId } : {} },
+    };
+    const adapter = createVersionCompareAdapter(7, versionNo);
+    const body = JSON.parse(JSON.stringify(await consume(input, adapter)));
+    expect(body).toMatchObject({
+      agent_id: 7,
+      version_no: versionNo,
+      is_debug: true,
+    });
+    if (modelId === undefined) expect(body).not.toHaveProperty("model_id");
+    else expect(body.model_id).toBe(Number(modelId));
+  }
+);
 
 it.each([
   { enable_thinking: false, temperature: 0, top_p: 0.8 },

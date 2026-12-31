@@ -15,7 +15,6 @@ logger = logging.getLogger("community_mcp_db")
 def get_mcp_community_records(
     *,
     search: str | None = None,
-    tag: str | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     limit: int = 30,
@@ -28,9 +27,6 @@ def get_mcp_community_records(
 
         if transport_type:
             query = query.filter(McpCommunityRecord.transport_type == transport_type)
-
-        if tag:
-            query = query.filter(McpCommunityRecord.tags.any(tag))
 
         if search:
             keyword = f"%{search}%"
@@ -66,24 +62,6 @@ def get_mcp_community_records(
             "nextCursor": next_cursor,
             "items": [as_dict(row) for row in page_rows],
         }
-
-
-def get_mcp_community_tag_stats() -> List[Dict[str, Any]]:
-    with get_db_session() as session:
-        rows = (
-            session.query(
-                func.unnest(McpCommunityRecord.tags).label("tag"),
-                func.count(McpCommunityRecord.community_id).label("count"),
-            )
-            .filter(
-                McpCommunityRecord.delete_flag != "Y",
-                McpCommunityRecord.review_status == "approved",
-            )
-            .group_by("tag")
-            .order_by(func.count(McpCommunityRecord.community_id).desc(), "tag")
-            .all()
-        )
-        return [{"tag": str(row.tag), "count": int(row.count)} for row in rows if row.tag]
 
 
 def create_mcp_community_record(mcp_data: Dict[str, Any], tenant_id: str, user_id: str) -> int:
@@ -192,7 +170,6 @@ def list_mcp_community_review_records(
     tenant_id: str | None,
     status: str | None = None,
     search: str | None = None,
-    tag: str | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     limit: int = 30,
@@ -208,8 +185,6 @@ def list_mcp_community_review_records(
             query = query.filter(McpCommunityRecord.review_status == status)
         if transport_type:
             query = query.filter(McpCommunityRecord.transport_type == transport_type)
-        if tag:
-            query = query.filter(McpCommunityRecord.tags.any(tag))
         if search:
             keyword = f"%{search}%"
             query = query.filter(
@@ -256,21 +231,3 @@ def update_mcp_community_review_status(
         if tenant_id is not None:
             query = query.filter(McpCommunityRecord.tenant_id == tenant_id)
         query.update({"review_status": review_status, "updated_by": user_id})
-
-
-def get_mcp_community_tag_stats_by_tenant(tenant_id: str) -> List[Dict[str, Any]]:
-    with get_db_session() as session:
-        rows = (
-            session.query(
-                func.unnest(McpCommunityRecord.tags).label("tag"),
-                func.count(McpCommunityRecord.community_id).label("count"),
-            )
-            .filter(
-                McpCommunityRecord.tenant_id == tenant_id,
-                McpCommunityRecord.delete_flag != "Y",
-            )
-            .group_by("tag")
-            .order_by(func.count(McpCommunityRecord.community_id).desc(), "tag")
-            .all()
-        )
-        return [{"tag": str(row.tag), "count": int(row.count)} for row in rows if row.tag]

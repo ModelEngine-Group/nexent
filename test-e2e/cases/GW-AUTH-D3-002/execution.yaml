@@ -13,11 +13,14 @@ acceptance_bindings:
   - test_gateway_exposure_network_boundary
   AC-03:
   - test_gateway_exposure_network_boundary
+  AC-04:
+  - test_gateway_exposure_network_boundary
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
-notes: Starts local Gateway and separate upstream recording listeners. Authentication
+notes: Starts local Gateway and separate Management, Runtime and Ops recording listeners. Authentication
   is disabled for exposure isolation; GW-AUTH-D3-001 covers signed authentication.
-  No real DB/model proof.
+  No real DB/model proof. All listeners use case-owned ephemeral loopback sockets and
+  are stopped/joined in finally blocks; clients close and the test asserts thread and transport cleanup.

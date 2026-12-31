@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 import test_collection as collection_fixtures
-from contracts.trajectory import RecordsQuery
+from contracts.system.trajectory import RecordsQuery
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.collection import records
 from ops.services.trajectory.primitives import QueryError
@@ -13,6 +13,21 @@ from ops.services.trajectory.primitives import QueryError
 service = collection_fixtures.service
 
 ACTOR = Actor("admin", "t", "OPS")
+
+
+@pytest.mark.parametrize("view", ["execution", "conversation"])
+def test_multiselect_uses_any_model_and_any_status_without_double_counting(service, view):
+    meta = service.archive.manifest.return_value
+    meta["runs"][0]["business_status"] = "failed"
+    selected = {"status": ["success", "cancelled"], "model": ["model", "missing"]}
+    result = records(service, ACTOR, selected, view=view)
+    assert result["total"] == (1 if view == "conversation" else 2)
+    assert result["summary"]["ttft"]["sample_count"] == (3 if view == "conversation" else 2)
+    if view == "conversation":
+        assert result["items"][0]["matching_execution_count"] == 3
+        assert result["items"][0]["duration_ms"] == 30
+        assert records(service, ACTOR, {"status": ["error", "cancelled"]}, view=view)["total"] == 0
+    assert records(service, ACTOR, {"model": ["mod", "other"]}, view=view)["total"] == 0
 
 
 def test_latest_cancelled_round_is_not_grouped_with_failed_rounds(service):
@@ -175,14 +190,15 @@ def test_legacy_manifest_with_missing_latest_execution_stays_unknown(service):
     assert response["items"][0]["trajectory_id"] is None
 
 
-def test_naturally_expired_latest_is_a_filterable_row_not_a_snapshot_error(service):
+def test_latest_run_past_retention_remains_readable_until_cleanup(service):
     from datetime import timedelta
 
     meta = service.archive.manifest.return_value
     meta["runs"][-1]["expires_at"] = (
         service.archive.store.clock() - timedelta(seconds=1)
     ).isoformat()
-    response = records(service, ACTOR, {"status": "expired"}, view="conversation")
+    assert records(service, ACTOR, {"status": "expired"}, view="conversation")["total"] == 0
+    response = records(service, ACTOR, {"status": "success"}, view="conversation")
     assert response["total"] == 1
-    assert response["items"][0]["availability"] == "expired"
-    assert response["items"][0]["cleanup_reason"] == "retention"
+    assert response["items"][0]["availability"] == "available"
+    assert response["items"][0]["cleanup_reason"] is None

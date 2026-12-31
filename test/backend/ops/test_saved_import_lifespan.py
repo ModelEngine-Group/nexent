@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
-from ops import lifespan
+from ops.lifecycle import lifespan
 
 
 @pytest.mark.asyncio

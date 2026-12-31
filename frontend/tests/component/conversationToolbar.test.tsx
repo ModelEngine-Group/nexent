@@ -1,9 +1,14 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { ActionBarMorePrimitive } from "@assistant-ui/react";
 import { App } from "antd";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { ConversationToolbar } from "@/app/newchat/assistant-ui/conversation-toolbar";
+import {
+  ConversationIdMenuItem,
+  ConversationToolbar,
+} from "@/app/newchat/assistant-ui/conversation-toolbar";
 import { ConversationArtifactsEntryProvider } from "@/app/newchat/ui/conversation-artifacts-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import en from "@/public/locales/en/common.json";
@@ -24,6 +29,22 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn() }));
 
 const copy = vi.mocked(copyToClipboard);
+
+function ReplyMenu({ conversationId }: { conversationId?: number }) {
+  return (
+    <App>
+      <ActionBarMorePrimitive.Root>
+        <ActionBarMorePrimitive.Trigger>
+          Reply actions
+        </ActionBarMorePrimitive.Trigger>
+        <ActionBarMorePrimitive.Content>
+          <ActionBarMorePrimitive.Item>Export</ActionBarMorePrimitive.Item>
+          <ConversationIdMenuItem conversationId={conversationId} />
+        </ActionBarMorePrimitive.Content>
+      </ActionBarMorePrimitive.Root>
+    </App>
+  );
+}
 
 it.each([undefined, 0, -1, 10.5, NaN, Number.MAX_SAFE_INTEGER + 1])(
   "does not expose an unsaved or invalid conversation ID: %s",
@@ -84,5 +105,55 @@ it("shows a localized failure message and leaves the ID visible", async () => {
   fireEvent.click(button);
   expect(await screen.findByText("复制会话 ID 失败")).toBeVisible();
   expect(button).toHaveTextContent("会话 ID: 77");
+  expect(copy).toHaveBeenCalledExactlyOnceWith("77");
+});
+
+it("copies the current saved ID from the reply menu after switching conversations", async () => {
+  locale.current = "en";
+  copy.mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  const { rerender } = render(<ReplyMenu conversationId={42} />);
+
+  await user.click(screen.getByRole("button", { name: "Reply actions" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Copy conversation ID" })
+  );
+  expect(await screen.findByText("Conversation ID copied")).toBeVisible();
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  rerender(<ReplyMenu conversationId={43} />);
+  await user.click(screen.getByRole("button", { name: "Reply actions" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Copy conversation ID" })
+  );
+  expect(copy.mock.calls).toEqual([["42"], ["43"]]);
+});
+
+it.each([undefined, 0])(
+  "omits the reply menu item for an unsaved ID (%s)",
+  async (conversationId) => {
+    locale.current = "en";
+    const user = userEvent.setup();
+    render(<ReplyMenu conversationId={conversationId} />);
+    await user.click(screen.getByRole("button", { name: "Reply actions" }));
+
+    const menu = within(screen.getByRole("menu"));
+    expect(menu.getByRole("menuitem", { name: "Export" })).toBeVisible();
+    expect(
+      menu.queryByRole("menuitem", { name: "Copy conversation ID" })
+    ).toBeNull();
+    expect(copy).not.toHaveBeenCalled();
+  }
+);
+
+it("reports a clipboard failure when the localized reply menu item is selected", async () => {
+  locale.current = "zh";
+  copy.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+  const user = userEvent.setup();
+  render(<ReplyMenu conversationId={77} />);
+  await user.click(screen.getByRole("button", { name: "Reply actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "复制会话 ID" }));
+
+  expect(await screen.findByText("复制会话 ID 失败")).toBeVisible();
   expect(copy).toHaveBeenCalledExactlyOnceWith("77");
 });

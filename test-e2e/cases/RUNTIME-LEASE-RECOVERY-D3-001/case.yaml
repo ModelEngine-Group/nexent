@@ -1,0 +1,61 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SCALING
+case:
+  case_id: RUNTIME-LEASE-RECOVERY-D3-001
+  feature_id: RUNTIME-REPLICAS
+  requirement_ids: [RUNTIME-UNIFY-EXECUTION-20261125]
+  business_rule_ids: [RUNTIME-REPLICAS-RULE-04, RUNTIME-REPLICAS-RULE-08]
+  title: Deleted conversations release expired Agent reservations across replicas
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Exercise the periodic Runtime reconciliation entry point and durable quota admission with independent PostgreSQL transactions.
+  preconditions:
+  - PostgreSQL permits a case-owned schema. Redis terminal delivery is controlled.
+  test_data:
+    profile: mock
+    fixtures: Private tenant and conversations with deleted, visible, locked, renewed and differently owned runs.
+  steps:
+  - order: 1
+    action: Fill the Agent quota with an expired run on a deleted conversation. Lock it from a peer transaction and run reconciliation.
+    expected: Admission initially fails and the locked row remains unchanged.
+  - order: 2
+    action: Release the peer lock, reconcile twice and admit a fresh conversation for the same Agent.
+    expected: The abandoned run fails once, a cancelled Workbench reservation stops and the new admission succeeds. Runtime Creator recovery remains available.
+  - order: 3
+    action: Check protected reservations and the journal, then check the new lease before and after cancellation.
+    expected: A healthy lease, an accessible conversation, a different owner, a missing conversation and a Management reservation keep their state. Only recovered AgentOS runs receive terminal repairs. The batch check includes the new run only until cancellation.
+  - order: 4
+    action: Reconcile 544 expired reservations across 12 Agents until the backlog is empty, then run again.
+    expected: A single scanner processes at most 100 per pass. Six passes finish the backlog and a seventh issues no additional repairs.
+  expected_results:
+  - PostgreSQL capacity is returned after expiry and deletion without double recovery.
+  - Only eligible runs are finalized with the correct terminal status.
+  forbidden_side_effects:
+  - Never modify peer-locked or protected reservations, or replay a business request.
+  - Do not leave test schemas, connections or journal work behind.
+  acceptance:
+  - id: AC-01
+    description: Respect row locks and recover quota exactly once.
+    steps: [1, 2, 4]
+    expected_results: [1]
+    forbidden_side_effects: [1, 2]
+  - id: AC-02
+    description: Distinguish eligible and protected executions and deliver terminal repairs once.
+    steps: [3]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  source:
+    spec_path: nexent-doc/docs/Developing/runtime-replica-scaling/design.md
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  integration_boundary:
+  - Runtime reconciliation, durable PostgreSQL row locking and admission against an isolated schema with controlled Redis writes.
+  observations:
+  - Admission refusal and success, protected states, terminal statuses and journal repair calls.
+  cleanup:
+  - Close sessions, remove the unique schema, check its absence and dispose case-owned connections.

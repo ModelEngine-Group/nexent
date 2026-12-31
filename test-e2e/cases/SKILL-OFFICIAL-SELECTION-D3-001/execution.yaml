@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-SELECTION-D3-001
+timeout_seconds: 420
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_
+acceptance_bindings:
+  AC-CANONICAL: [test_creator_prefers_installed_pairs_and_preserves_identity]
+  AC-OPERATIONS: [test_creator_prefers_installed_pairs_and_preserves_identity]
+  AC-MAIL-RUNTIME: [test_published_and_mounted_email]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The existing model runtime owns a schema, workspace, Redis scope and loopback listeners. Use disposable PostgreSQL and Redis connections. Pytest restores the in-memory IMAP and SMTP transports after each run.

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
+import { readPreparedTrajectory } from "@/services/trajectoryPreparation";
 import type {
   ImportedTrajectory,
   SavedTrajectory,
@@ -14,6 +15,7 @@ import type {
   RecordsPage,
   RecordsRequest,
   SnapshotPage,
+  SnapshotPreparation,
   TrajectoryFacet,
   TrajectoryFilters,
   TrajectoryRecord,
@@ -22,8 +24,10 @@ import type {
 function queryUrl(endpoint: string, params: object): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== "")
-      search.set(key, String(value));
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== undefined && item !== null && item !== "")
+        search.append(key, String(item));
+    }
   }
   return `${endpoint}?${search}`;
 }
@@ -185,15 +189,21 @@ export const trajectoryService = {
     ),
   snapshot: (
     row: TrajectoryRecord,
-    params: { snapshot_id?: string; cursor?: string; node_id?: string },
+    params: {
+      snapshot_id?: string;
+      cursor?: string;
+      node_id?: string;
+      resume_cursor?: string;
+    },
     signal?: AbortSignal
   ) =>
-    read<SnapshotPage>(
+    read<SnapshotPage | SnapshotPreparation>(
       queryUrl(API_ENDPOINTS.trajectory.snapshot(row.conversation_id), {
         tenant_id: row.tenant_id,
         target_user_id: row.user_id,
         trajectory_id: row.trajectory_id,
         limit: 500,
+        progressive: true,
         ...params,
       }),
       signal
@@ -204,11 +214,20 @@ export const trajectoryService = {
     offset: number,
     signal?: AbortSignal
   ) =>
-    read<ContentChunk>(
-      queryUrl(API_ENDPOINTS.trajectory.content(conversationId, contentId), {
-        offset,
-        limit: 65536,
-      }),
+    readPreparedTrajectory(
+      (resumeCursor) =>
+        read<ContentChunk | SnapshotPreparation>(
+          queryUrl(
+            API_ENDPOINTS.trajectory.content(conversationId, contentId),
+            {
+              offset,
+              limit: 65536,
+              progressive: true,
+              resume_cursor: resumeCursor,
+            }
+          ),
+          signal
+        ),
       signal
     ),
   async cleanup(

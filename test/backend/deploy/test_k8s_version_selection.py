@@ -23,7 +23,7 @@ def resolve_options(options, *arguments):
     environment.update(DEPLOYMENT_LANG="en", NEXENT_DEPLOY_CONFIG_MODE="defaults")
     script = r'''
 set -e
-source "$1" --help "${@:3}" >/dev/null
+source "$1" --help --sandbox-network-policy-verified "${@:3}" >/dev/null
 DEPLOY_OPTIONS_FILE="$2"
 ORIGINAL_ARGS=(--defaults --local-config "$2" "${@:3}")
 apply_deployment_common_config >/dev/null
@@ -104,7 +104,7 @@ def test_persisted_options_do_not_pin_an_application_version(tmp_path):
     options = tmp_path / "deploy.options"
     script = r'''
 set -e
-source "$1" --help >/dev/null
+source "$1" --help --sandbox-network-policy-verified >/dev/null
 DEPLOY_OPTIONS_FILE="$2"
 APP_VERSION="v2.5.0"
 DEPLOYMENT_COMPONENTS="infrastructure,application"
@@ -125,6 +125,8 @@ persist_deploy_options
     )
     assert result.returncode == 0, result.stderr
     persisted = yaml.safe_load(options.read_text())
+    assert "sandboxNetworkPolicyVerified" not in persisted
+    assert "sandboxNetworkPolicyVerified" not in persisted["k8s"]
     assert "appVersion" not in persisted
     assert "appVersion" not in persisted["k8s"]
     assert persisted["k8s"]["persistenceMode"] == "dynamic"

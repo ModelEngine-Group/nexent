@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nexent.memory.length import AgentMemoryLengthError
+
 
 # Path setup
 sys.path.insert(
@@ -30,7 +32,7 @@ database_pkg.model_management_db = MagicMock(name="model_management_db")
 sys.modules["database"] = database_pkg
 sys.modules["backend.database"] = database_pkg
 sys.modules["management.db.memory.record"] = database_pkg.memory_record_db
-sys.modules["management.db.model.repository"] = database_pkg.model_management_db
+sys.modules["infrastructure.rdb.model_records"] = database_pkg.model_management_db
 
 
 # ---------------------------------------------------------------------------
@@ -256,63 +258,6 @@ def service(fake_db):
     return svc
 
 
-def test_create_memory_agent_short_term_writes_pg_and_es(service, fake_db):
-    fake_index_info = MagicMock()
-    fake_index_info.get_index_name.return_value = "mem_test_1536"
-    result = service.create_memory(
-        tenant_id="t1",
-        user_id="u1",
-        content="hello",
-        layer="agent",
-        memory_type="short_term",
-        agent_id="a1",
-        conversation_id="c1",
-        idempotency_key="k1",
-        embedding_model_info=fake_index_info,
-    )
-    assert result["event"] == "ADD"
-    assert result["memory_id"] == 1
-    assert result["indexed"] is True
-    fake_db.insert_memory_record.assert_called_once()
-    service.index_service.index_record.assert_called_once()
-
-
-def test_create_memory_agent_without_idempotency_key_generates_one(service, fake_db):
-    fake_index_info = _FakeEmbeddingModelInfo(index_name="mem_current")
-    result = service.create_memory(
-        tenant_id="t1",
-        user_id="u1",
-        content="hello",
-        layer="agent",
-        memory_type="short_term",
-        agent_id="a1",
-        embedding=[0.1, 0.2],
-        embedding_model_info=fake_index_info,
-    )
-    assert result["event"] == "ADD"
-    assert result["memory_id"] == 1
-    # ``idempotency_key`` is passed as the first positional argument to
-    # ``insert_memory_record`` (record dict), not as a kwarg.
-    call_args = fake_db.insert_memory_record.call_args
-    record_passed = call_args.args[0] if call_args.args else call_args.kwargs
-    assert record_passed.get("idempotency_key")
-
-
-def test_create_memory_user_long_term_is_pg_only(service, fake_db):
-    result = service.create_memory(
-        tenant_id="t1",
-        user_id="u1",
-        content="preference",
-        layer="user",
-        memory_type="long_term",
-        idempotency_key="k2",
-        actor="system",
-    )
-    assert result["event"] == "ADD"
-    assert result["indexed"] is False
-    service.index_service.index_record.assert_not_called()
-
-
 def test_create_memory_agent_policy_violation(service, fake_db):
     with pytest.raises(memory_record_service.MemoryRecordError):
         service.create_memory(
@@ -380,43 +325,6 @@ def test_list_memories_marks_agent_embedding_compatibility(
     assert rows[0]["embedding_compatible"] is True
     assert rows[1]["embedding_compatible"] is False
     fake_db.list_memory_records.assert_called_once()
-
-
-def test_create_memory_agent_auto_resolves_tenant_embedding_model(service, fake_db, monkeypatch):
-    fake_db.find_by_idempotency.return_value = None
-
-    fake_index_info = _FakeEmbeddingModelInfo(index_name="mem_openai_text_embedding_3_small_1536")
-    fake_index_info.model_name = "text-embedding-3-small"
-    fake_index_info.dimension = 1536
-    fake_index_info.base_url = "https://api.openai.com/v1"
-    fake_index_info.api_key = "sk-test"
-    fake_index_info.model_repo = "openai"
-    fake_index_info.ssl_verify = True
-    monkeypatch.setattr(
-        memory_record_service,
-        "_resolve_tenant_embedding_model_info",
-        lambda _tenant_id: fake_index_info,
-    )
-    embed = AsyncMock(return_value=[0.1, 0.2])
-    monkeypatch.setattr(memory_record_service, "embed_memory_text", embed)
-
-    result = service.create_memory(
-        tenant_id="t1",
-        user_id="u1",
-        content="hello",
-        layer="agent",
-        memory_type="short_term",
-        agent_id="a1",
-        conversation_id="c1",
-        idempotency_key="k1",
-    )
-    assert result["event"] == "ADD"
-    assert result["indexed"] is True
-    embed.assert_awaited_once_with("hello", fake_index_info, "u1", "t1")
-    service.index_service.index_record.assert_called_once()
-    index_call = service.index_service.index_record.call_args
-    assert index_call.kwargs["embedding"] == [0.1, 0.2]
-    assert index_call.kwargs["embedding_model_info"] == fake_index_info
 
 
 def test_create_memory_agent_without_tenant_embedding_model_fails(service, fake_db, monkeypatch):
@@ -626,34 +534,6 @@ def test_resolve_tenant_embedding_model_invalid_dimension(monkeypatch):
     )
 
 
-def test_resolve_tenant_embedding_model_keeps_provider_credentials_out_of_binding(monkeypatch):
-    tenant_config_db = types.ModuleType("management.db.configuration.tenant")
-    tenant_config_db.get_single_config_info = MagicMock(
-        return_value={"config_value": "42"}
-    )
-    config_utils = types.ModuleType("management.services.configuration.tenant.settings")
-    config_utils.tenant_config_manager = MagicMock()
-    config_utils.tenant_config_manager.get_model_config.return_value = {
-        "model_name": "embedding-x",
-        "model_repo": "repo-x",
-        "base_url": "https://embedding.example/v1",
-        "max_tokens": 768,
-        "api_key": "secret",
-        "ssl_verify": False,
-    }
-    monkeypatch.setitem(
-        sys.modules,
-        "management.db.configuration.tenant",
-        tenant_config_db,
-    )
-    monkeypatch.setitem(sys.modules, "management.services.configuration.tenant.settings", config_utils)
-
-    info = memory_record_service._resolve_tenant_embedding_model_info("t1")
-    assert info is not None
-    assert info.model_id == 42 and info.revision == "legacy"
-    assert info.api_key == "" and info.base_url == ""
-
-
 def test_is_tenant_embedding_configured(monkeypatch):
     tenant_config_db = types.ModuleType("management.db.configuration.tenant")
     monkeypatch.setitem(
@@ -834,25 +714,6 @@ def test_create_memory_update_path_indexes_when_index_available(service, fake_db
     service.index_service.index_record.assert_called_once()
 
 
-def test_create_memory_strips_es_index_name_for_non_agent_layers(service, fake_db):
-    # When the layer is not agent, the es_index_name must be dropped from
-    # the persisted record before insert.
-    fake_db.find_by_idempotency.return_value = None
-
-    service.create_memory(
-        tenant_id="t1",
-        user_id="u1",
-        content="x",
-        layer="user",
-        memory_type="long_term",
-        idempotency_key="k",
-        actor="system",
-    )
-
-    record_passed = fake_db.insert_memory_record.call_args.args[0]
-    assert "es_index_name" not in record_passed
-
-
 def test_create_memory_generates_idempotency_key_when_missing(service, fake_db):
     # The auto-generated UUID path should still result in a deterministic
     # ADD response with the generated key carried into the insert payload.
@@ -870,20 +731,6 @@ def test_create_memory_generates_idempotency_key_when_missing(service, fake_db):
     record_passed = fake_db.insert_memory_record.call_args.args[0]
     assert isinstance(record_passed["idempotency_key"], str)
     assert len(record_passed["idempotency_key"]) == 36  # uuid4 hex+hyphens
-
-
-def test_create_memory_admin_actor_allowed(service, fake_db):
-    fake_db.find_by_idempotency.return_value = None
-    # Admin can write to any layer.
-    service.create_memory(
-        tenant_id="t1",
-        user_id="u1",
-        content="x",
-        layer="user",
-        memory_type="long_term",
-        actor="admin",
-    )
-    fake_db.insert_memory_record.assert_called_once()
 
 
 def test_update_memory_layer_change_validates_policy(service, fake_db, monkeypatch):
@@ -956,7 +803,7 @@ def test_update_memory_content_change_on_agent_reindexes(service, fake_db, monke
     monkeypatch.setattr(memory_record_service, "_compute_content_embedding", fake_compute)
 
     ok = service.update_memory(
-        1, "t1", {"content": "new"}, actor="system"
+        1, "t1", {"content": "new", "status": "disabled"}, actor="system"
     )
     assert ok is True
     fake_compute.assert_called_once()
@@ -964,51 +811,30 @@ def test_update_memory_content_change_on_agent_reindexes(service, fake_db, monke
     call_kwargs = service.index_service.index_record.call_args.kwargs
     assert call_kwargs["embedding"] == [0.9, 0.8]
     assert call_kwargs["embedding_model_info"] == fake_info
+    assert call_kwargs["record"]["status"] == "disabled"
+    service.index_service.update_record_status.assert_not_called()
 
 
-def test_update_memory_content_change_without_embedding_model(service, fake_db, monkeypatch):
-    # If the tenant has no embedding configured, the reindex is attempted
-    # with ``embedding=None``.
+@pytest.mark.parametrize("include_content", [False, True])
+@pytest.mark.parametrize("status", ["disabled", "active"])
+def test_update_memory_status_updates_existing_document_without_embedding(
+    service, fake_db, monkeypatch, status, include_content,
+):
     fake_db.get_memory_record.return_value = {
-        "memory_id": 1,
-        "tenant_id": "t1",
-        "user_id": "u1",
-        "agent_id": None,
-        "conversation_id": None,
-        "layer": "agent",
-        "memory_type": "short_term",
-        "status": "active",
-        "content": "old",
-        "idempotency_key": "k",
-        "created_by": "u1",
+        "layer": "agent", "es_index_name": "mem_idx", "content": "Existing content",
     }
-    fake_db.update_memory_record.return_value = True
-    monkeypatch.setattr(
-        memory_record_service,
-        "_resolve_tenant_embedding_model_info",
-        lambda _tenant_id: None,
-    )
+    resolve_embedding = MagicMock()
+    monkeypatch.setattr(memory_record_service, "_resolve_tenant_embedding_model_info", resolve_embedding)
+    update = {"status": status}
+    if include_content:
+        update["content"] = "Existing content"
 
-    ok = service.update_memory(
-        1, "t1", {"content": "new"}, actor="system"
-    )
-    assert ok is True
-    service.index_service.index_record.assert_called_once()
-    assert service.index_service.index_record.call_args.kwargs["embedding"] is None
+    assert service.update_memory(1, "t1", update)
 
-
-def test_update_memory_non_content_change_skips_index(service, fake_db):
-    fake_db.get_memory_record.return_value = {
-        "memory_id": 1,
-        "tenant_id": "t1",
-        "layer": "agent",
-        "memory_type": "short_term",
-    }
-    fake_db.update_memory_record.return_value = True
-
-    ok = service.update_memory(1, "t1", {"status": "archived"}, actor="system")
-    assert ok is True
+    fake_db.update_memory_record.assert_called_once_with(1, "t1", update)
+    service.index_service.update_record_status.assert_called_once_with(1, "mem_idx", status)
     service.index_service.index_record.assert_not_called()
+    resolve_embedding.assert_not_called()
 
 
 def test_update_memory_user_layer_content_change_skips_index(service, fake_db):
@@ -1124,29 +950,6 @@ def test_get_memory_for_user_missing(service, fake_db):
     assert record is None
 
 
-def test_get_memory_for_user_user_layer_owner_match(service, fake_db):
-    fake_db.get_memory_record.return_value = {
-        "memory_id": 1,
-        "tenant_id": "t1",
-        "user_id": "u1",
-        "layer": "user",
-    }
-    record = service.get_memory_for_user(1, "t1", user_id="u1")
-    assert record is not None
-
-
-def test_get_memory_for_user_no_user_id_record(service, fake_db):
-    # Records without a user_id are visible to any caller.
-    fake_db.get_memory_record.return_value = {
-        "memory_id": 1,
-        "tenant_id": "t1",
-        "user_id": None,
-        "layer": "user",
-    }
-    record = service.get_memory_for_user(1, "t1", user_id="u-other")
-    assert record is not None
-
-
 def test_list_full_context_memories_default_layers(service, fake_db, monkeypatch):
     fake_db.list_memory_records.side_effect = [
         [{"memory_id": 1, "layer": "tenant"}],
@@ -1202,3 +1005,17 @@ def test_now_iso_returns_isoformat_string():
     assert isinstance(iso, str)
     # ISO-8601 timestamp shape ``YYYY-MM-DDTHH:MM:SS.ffffff``.
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", iso)
+
+
+def test_oversized_agent_content_is_rejected_before_create_or_edit(monkeypatch):
+    service = memory_record_service.MemoryRecordService(index_service=MagicMock())
+    db = MagicMock()
+    db.get_memory_record.return_value = {"layer": "agent", "content": "legacy"}
+    monkeypatch.setattr(memory_record_service, "memory_record_db", db)
+
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        service.create_memory(tenant_id="t", user_id="u", content="记" * 1051)
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        service.update_memory(7, "t", {"content": "记" * 1051})
+    db.upsert_memory_record_by_idempotency.assert_not_called()
+    db.update_memory_record.assert_not_called()

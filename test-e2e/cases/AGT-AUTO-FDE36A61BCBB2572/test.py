@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 '''D3 AGENT-IT for F-137: evaluation Run scoring fans multiple LLM evaluators
 out through the runtime evaluation managed lane and isolates a single failing
 evaluator to 0.0 plus a reason without losing the surviving results.
@@ -242,6 +244,11 @@ async def _scenario_parallel_scoring(identity, agent_id, agent_version_no, judge
         assert items, 'evaluation run produced no case rows'
         expected = set(names)
         for item in items:
+            assert item.get('status') == 'COMPLETED', (
+                'evaluation case did not complete: '
+                f"status={item.get('status')!r} pass={item.get('pass_status')!r} "
+                f"error={item.get('error_message')!r} reason={item.get('reason')!r}"
+            )
             score = item.get('score')
             assert isinstance(score, dict), 'per-case score must be keyed by evaluator name: ' + repr(score)
             assert expected.issubset(set(score)), 'missing evaluator scores: ' + repr(score)
@@ -276,6 +283,11 @@ async def _scenario_failure_isolation(identity, agent_id, agent_version_no, judg
         items = await _fetch_cases(identity, run_id)
         assert items, 'isolation run produced no case rows'
         for item in items:
+            assert item.get('status') == 'COMPLETED', (
+                'isolation case did not complete: '
+                f"status={item.get('status')!r} pass={item.get('pass_status')!r} "
+                f"error={item.get('error_message')!r} reason={item.get('reason')!r}"
+            )
             score = item.get('score')
             assert isinstance(score, dict), 'per-case score must be keyed by evaluator name: ' + repr(score)
             assert poison_name in score, 'poison evaluator missing from score: ' + repr(score)
@@ -297,7 +309,10 @@ async def _scenario_failure_isolation(identity, agent_id, agent_version_no, judg
 @pytest.mark.case_id(CASE_ID)
 @pytest.mark.stage(STAGE)
 async def test_multi_llm_evaluator_parallel_scoring_and_failure_isolation(tenant_a_admin) -> None:
+    from d3.assets import model_id
+
     identity = tenant_a_admin
+    await model_id('llm', identity, force_health=True)
     inputs = _asset('inputs')
     if not isinstance(inputs, dict):
         raise AssertionError('evaluation.inputs asset must be a mapping: ' + repr(inputs))

@@ -64,7 +64,7 @@ async def test_graph_fallback_and_normalized_scores_against_authorized_provider(
         "top_k": 10,
         "graph_score_threshold": 0.0,
         "reranking_enable": True,
-        "graph_reranking_enable": True,
+        "graph_reranking_enable": True, "with_logic_chain": True,
     }
     for tool in _tools(graph_only):
         _clear_wire()
@@ -76,7 +76,7 @@ async def test_graph_fallback_and_normalized_scores_against_authorized_provider(
         assert payload["search_method"] == "graph_search"
         assert "hybrid_search_config" not in payload
         assert payload["graph_search_config"] == {
-            "graph_score_threshold": 0.0, "graph_reranking_enable": True,
+            "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True,
         }, "a zero graph cap must be normalized to the provider default and omitted"
         assert result["results"] == [], "the controlled provider has no graph edge for this seed"
         assert chunks == []
@@ -88,7 +88,7 @@ async def test_graph_fallback_and_normalized_scores_against_authorized_provider(
         "vector_score_threshold": 0.0,
         "graph_score_threshold": 0.0,
         "reranking_enable": False,
-        "graph_reranking_enable": False,
+        "graph_reranking_enable": False, "with_logic_chain": True,
         "multi_modal": False,
     }
     for tool in _tools(hybrid_graph):
@@ -102,7 +102,7 @@ async def test_graph_fallback_and_normalized_scores_against_authorized_provider(
         assert "hybrid_top_k" not in hybrid
         assert hybrid["vector_candidates"] == 10 and hybrid["vector_score_threshold"] == 0.0
         assert payload["graph_search_config"] == {
-            "graph_score_threshold": 0.0, "graph_reranking_enable": False,
+            "graph_score_threshold": 0.0, "graph_reranking_enable": False, "with_logic_chain": True,
         }
         assert result["results"], "the hybrid provider path returned no seed chunk"
         for chunk in chunks:

@@ -10,15 +10,26 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+import permission.authorization.rbac as rbac
 from management.api.skill import skill as skill_api
 from management.db.skill import repository as skill_db
 from management.services.skill import service as skill_service
+from permission.authorization.grants import GrantAction
+from test.common.skill_grants import SkillGrants
+
+
+@pytest.fixture(autouse=True)
+def grants(mocker, monkeypatch):
+    """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    return SkillGrants(mocker, full_scope_roles=None)
 
 
 def metadata(skill_id=1, creator="viewer"):
     return dict(
         skill_id=skill_id, name=f"Skill {skill_id}", tenant_id="tenant-a",
-        description="Mount description", tags=["test"], source="local",
+        description="Mount description", tags=["test"], source="local", source_repository_id=None,
         config_schemas=[{"name": "region", "type": "string", "required": True}],
         config_values={"region": "west"}, group_ids=[], ingroup_permission="PRIVATE",
         created_by=creator, updated_by=creator, create_time=None, update_time=None,
@@ -72,22 +83,13 @@ def test_mount_query_excludes_body_and_tool_relations(mocker, repository_session
     assert len(query.order_by.call_args.args) == 2
 
 
-def test_mount_query_empty_catalog_never_queries_relations(mocker, repository_session):
-    _, query = repository_session
-    query.all.return_value = []
-    relations = mocker.patch.object(skill_db, "_get_tool_ids")
-    assert skill_db.list_skill_mount_summaries("tenant-a") == []
-    relations.assert_not_called()
-
-
 @pytest.mark.parametrize("include_content", [False, True])
-def test_mount_service_retains_visibility_and_configuration(mocker, include_content):
+def test_mount_service_retains_visibility_and_configuration(mocker, grants, include_content):
     summaries = mocker.patch.object(skill_service.skill_db, "list_skill_mount_summaries", create=True,
                                    return_value=[metadata(), metadata(2, "other")])
     full = mocker.patch.object(skill_service.skill_db, "list_skills")
     tools = mocker.patch.object(skill_service.skill_db, "get_tool_ids_by_skill_ids")
-    mocker.patch.object(skill_service, "_get_user_role", return_value="USER")
-    mocker.patch.object(skill_service, "query_group_ids_by_user", return_value=[])
+    mocker.patch.object(skill_service, "get_user_role_by_tenant", return_value="USER")
     service = skill_service.SkillService(tenant_id="tenant-a", skill_manager=MagicMock())
     enrich = mocker.patch.object(service, "_enrich_configs_from_yaml", side_effect=lambda skill, **kwargs: skill)
 
@@ -108,6 +110,25 @@ def test_mount_service_retains_visibility_and_configuration(mocker, include_cont
     assert isinstance(enrich.call_args.kwargs["path_context"], skill_service.SkillConfigPaths)
 
 
+@pytest.mark.parametrize("grant", [GrantAction.VIEW, GrantAction.EDIT])
+def test_mount_service_lists_a_granted_skill_of_another_creator(mocker, grants, grant):
+    """A skill another user shared through a grant is listed for the mount picker with the granted access."""
+    grants.grant(2, grant, tenant_id="tenant-a", user_id="viewer")
+    mocker.patch.object(skill_service.skill_db, "list_skill_mount_summaries", create=True,
+                        return_value=[metadata(), metadata(2, "other")])
+    mocker.patch.object(skill_service, "get_user_role_by_tenant", return_value="USER")
+    service = skill_service.SkillService(tenant_id="tenant-a", skill_manager=MagicMock())
+    mocker.patch.object(service, "_enrich_configs_from_yaml", side_effect=lambda skill, **kwargs: skill)
+
+    rows = service.list_visible_skills(tenant_id="tenant-a", user_id="viewer", for_mount=True)
+
+    assert [(row["skill_id"], row["permission"]) for row in rows] == [
+        (1, "EDIT"), (2, "READ_ONLY" if grant == GrantAction.VIEW else "EDIT"),
+    ]
+    # One grant query answers the whole mount list.
+    assert grants.list_for_resources.call_count == 1
+
+
 def test_mount_service_maps_database_failure(mocker):
     mocker.patch.object(skill_service.skill_db, "list_skill_mount_summaries", create=True,
                       side_effect=RuntimeError("unavailable"))
@@ -119,9 +140,9 @@ def test_mount_service_maps_database_failure(mocker):
 @pytest.mark.parametrize("view", [None, "full", "mount"])
 @pytest.mark.parametrize("include_content", [None, False, True])
 def test_skill_api_routes_opt_in_without_changing_full_default(mocker, view, include_content):
-    from management.services.configuration.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
-    policy = mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
+    policy = mocker.patch("permission.resources.denylist.load_tool_denylist",
                           return_value=ToolDenylist(frozenset(), frozenset({"skill:1"})))
     mocker.patch.object(skill_api, "get_current_user_id", return_value=("viewer", "tenant-a"))
     mocker.patch.object(skill_api, "resource_read_tenant", return_value=None)

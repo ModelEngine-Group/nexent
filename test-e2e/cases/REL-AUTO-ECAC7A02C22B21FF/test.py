@@ -2,7 +2,7 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from management.api import northbound_application as nba
+from management.api.northbound import application as nba
 
 
 @pytest.mark.stage('D5')
@@ -17,11 +17,11 @@ async def test_northbound_startup_recovery_and_shutdown_contract():
     with (
         patch.object(nba, 'config_thread_manager', manager),
         patch(
-            'management.recovery.recover_northbound_tasks',
+            'management.services.system.recovery.recover_northbound_tasks',
             recover,
         ),
         patch(
-            'management.recovery.schedule_interrupted_upload_cleanup',
+            'management.services.system.recovery.schedule_interrupted_upload_cleanup',
             cleanup,
         ),
     ):
@@ -32,7 +32,7 @@ async def test_northbound_startup_recovery_and_shutdown_contract():
     assert profile == 'control-io'
     assert isinstance(spec, nba.ManagedTaskSpec)
     assert spec.task_name == 'recover-northbound-tasks'
-    assert spec.owner == 'management.api.northbound_application'
+    assert spec.owner == 'management.api.northbound.application'
     assert fn is recover
     assert [call.args[0] for call in cleanup.await_args_list] == [nba.CONFIG_SERVICE_NAME, nba.NORTHBOUND_SERVICE_NAME]
     assert all(call.kwargs["thread_manager"] is manager for call in cleanup.await_args_list)
@@ -48,11 +48,11 @@ async def test_northbound_startup_recovery_and_shutdown_contract():
     with (
         patch.object(nba, 'config_thread_manager', manager),
         patch(
-            'management.recovery.recover_northbound_tasks',
+            'management.services.system.recovery.recover_northbound_tasks',
             recover,
         ),
         patch(
-            'management.recovery.schedule_interrupted_upload_cleanup',
+            'management.services.system.recovery.schedule_interrupted_upload_cleanup',
             cleanup,
         ),
         patch.object(nba, 'set_default_thread_manager') as set_default,
@@ -85,11 +85,11 @@ async def test_northbound_startup_recovery_and_shutdown_contract():
     with (
         patch.object(nba, 'config_thread_manager', manager),
         patch(
-            'management.recovery.recover_northbound_tasks',
+            'management.services.system.recovery.recover_northbound_tasks',
             _failing_recover,
         ),
         patch(
-            'management.recovery.schedule_interrupted_upload_cleanup',
+            'management.services.system.recovery.schedule_interrupted_upload_cleanup',
             AsyncMock(return_value=None),
         ),
         patch.object(nba, 'set_default_thread_manager'),

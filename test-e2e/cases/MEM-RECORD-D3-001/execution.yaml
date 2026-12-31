@@ -1,0 +1,13 @@
+schema_version: '1.0'
+case_id: MEM-RECORD-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_record_search_respects_lifecycle
+acceptance_bindings:
+  AC-01: [test_record_search_respects_lifecycle]
+preparation:
+  families: [basic_agent]
+  anchors: true
+  special_assets: false
+  d4_groups: []

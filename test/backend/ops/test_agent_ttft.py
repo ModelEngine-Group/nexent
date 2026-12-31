@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from ops.monitoring.agent import AGENT_MONITORING, AgentFact, accumulate_agent, summarize_agent
-from ops.monitoring.contracts import MAX_LONG
+from ops.services.monitoring.agent import AGENT_MONITORING, AgentFact, accumulate_agent, summarize_agent
+from ops.contracts.monitoring import MAX_LONG
 
 
 def document(run_id, **values):

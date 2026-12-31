@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.evaluation import CreateEvaluatorRequest, EvaluatorFields, ExportEvaluatorsRequest, GenerateEvaluatorRequest, UpdateEvaluatorRequest
-from contracts.constants.constants import _UNAUTHORIZED_MESSAGE
+from contracts.evaluation.requests import CreateEvaluatorRequest, EvaluatorFields, ExportEvaluatorsRequest, GenerateEvaluatorRequest, UpdateEvaluatorRequest
+from contracts.constants.constants import MODEL_USE_PERMISSION, _UNAUTHORIZED_MESSAGE
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError
 import io
@@ -8,12 +8,13 @@ import json
 import logging
 from http import HTTPStatus
 
-from fastapi import APIRouter, Body, File, Header, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Header, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError
+from permission.authorization.dependencies import require
 from management.services.evaluation.evaluators import (
     create_evaluator_impl,
     delete_evaluator_impl,
@@ -28,7 +29,8 @@ from management.services.evaluation.evaluators import (
     restore_evaluator_version_impl,
     update_evaluator_impl,
 )
-from management.services.permission.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
+from nexent.core.concurrency import run_blocking
 
 
 logger = logging.getLogger("evaluator_app")
@@ -92,7 +94,14 @@ async def create_evaluator_api(
 ):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        data = create_evaluator_impl(
+        # Code-type validation runs user code in a sandbox child process with
+        # a hard timeout; still offload to the control-io lane so the bounded
+        # wait never blocks the service event loop.
+        data = await run_blocking(
+            "evaluator-create",
+            create_evaluator_impl,
+            lane="control-io",
+            owner="management",
             tenant_id=tenant_id,
             user_id=user_id,
             name=payload.name,
@@ -128,7 +137,16 @@ async def update_evaluator_api(
         exists = get_evaluator_impl(evaluator_id=evaluator_id, tenant_id=tenant_id)
         if not exists:
             raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND, "Evaluator not found")
-        data = update_evaluator_impl(evaluator_id=evaluator_id, tenant_id=tenant_id, **kwargs)
+        # Offloaded for the same sandboxed-validation reason as create.
+        data = await run_blocking(
+            "evaluator-update",
+            update_evaluator_impl,
+            lane="control-io",
+            owner="management",
+            evaluator_id=evaluator_id,
+            tenant_id=tenant_id,
+            **kwargs,
+        )
         if not data:
             raise AppException(
                 ErrorCode.COMMON_VALIDATION_ERROR,
@@ -297,7 +315,13 @@ async def import_evaluators_api(
             data = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, f"Invalid JSON file: {exc}") from exc
-        result = import_evaluators_impl(
+        # Import revalidates every code-type evaluator, so it can wait for
+        # multiple sandbox runs; keep it off the event loop.
+        result = await run_blocking(
+            "evaluator-import",
+            import_evaluators_impl,
+            lane="control-io",
+            owner="management",
             tenant_id=tenant_id,
             user_id=user_id,
             export_data=data,
@@ -312,7 +336,7 @@ async def import_evaluators_api(
         raise AppException(ErrorCode.SYSTEM_INTERNAL_ERROR, "Failed to import evaluators")
 
 
-@router.post("/generate")
+@router.post("/generate", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def generate_evaluator_api(
     payload: GenerateEvaluatorRequest,
     authorization: str | None = Header(None),

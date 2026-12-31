@@ -12,30 +12,50 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 from nexent.core.agents.contracts.config import AgentConfig
 
-from contracts.errors.exceptions import RuntimeMetadataVersionConflict, ValidationError, WorkbenchConfigVersionConflict, WorkbenchError
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_PRIVATE
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from infrastructure.workbench_skill_execution import resolve_skill_config, select_workbench_skill_ids
-from contracts.agent import WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.identity import ServicePrincipal
+from permission.authorization.workbench_plan import (
+    ResolvedAgentPlan,
+    ResolvedSkillMount,
+    RootRuntimeOverlay,
+    RuntimeAgentIdentity,
+    bind_workbench_skill_tools,
+    create_workbench_plan,
+    read_shared_workbench_records,
+    resolve_runtime_workbench_plan,
+    resolve_workbench_agent_mounts,
+)
+from permission.authorization.tool_access import load_tool_denylist
+from tools.skill.execution import model_readable_skill_files
+from infrastructure.workbench_credentials import (
+    conversation_mount_scope, open_workbench_config, prepare_workbench_config_input, public_workbench_config,
+)
+from infrastructure.official_skill_packages import OFFICIAL_EMAIL_PACKAGE
+from permission.authorization.workbench_skills import (
+    resolve_skill_config, select_workbench_skill_ids, workbench_email_mount, workbench_shared_tool,
+)
 from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
     CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_PRIVATE,
 )
 from contracts.errors.exceptions import (
+    RuntimeMetadataVersionConflict,
     ValidationError,
     WorkbenchConfigVersionConflict,
     WorkbenchError,
 )
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.roles import has_any_role
-from management.services.agent.runtime_config import clone_runtime_config
-from management.db.agent.repository import search_agent_info_by_agent_id
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from contracts.access.roles import has_any_role
+from management.services.agent.preparation.config_clone import clone_runtime_config
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
+from permission.authorization.agent_debug import require_agent_runnable
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import query_tools_by_ids
-from management.services.agent.system import (
+from management.services.agent.system.provider import (
     system_agent_provider,
 )
 from management.services.knowledge_base.scope import (
@@ -44,30 +64,8 @@ from management.services.knowledge_base.scope import (
     resolve_executable_knowledge_scope,
     resolve_root_version,
 )
-from management.services.skill.permission import (
-    _get_user_role,
-    _to_group_id_set,
-    can_view_skill,
-)
+from management.services.skill.permission import skill_access_map
 from management.services.skill.service import SkillService
-
-
-@dataclass(frozen=True)
-class RuntimeAgentIdentity:
-    runtime_ref: str
-    agent_id: int | str | None
-    version_no: int | None
-    invocation_name: str
-    display_name: str
-    origin: str
-
-
-@dataclass(frozen=True)
-class PublishedRootDescriptor:
-    """Authorized immutable input used only by the persisted-root preparation step."""
-
-    identity: RuntimeAgentIdentity
-    published_snapshot: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
@@ -76,34 +74,6 @@ class RuntimeRootDescriptor:
 
     identity: RuntimeAgentIdentity
     agent_config: AgentConfig
-
-
-@dataclass(frozen=True)
-class RootRuntimeOverlay:
-    model_id: Optional[int]
-    requested_output_tokens: Optional[int]
-    skill_mounts: Tuple[Mapping[str, Any], ...]
-    knowledge_scope: Optional[Mapping[str, Any]]
-
-
-@dataclass(frozen=True)
-class ResolvedSkillMount:
-    skill_id: int
-    name: str
-    description: str
-    tool_ids: Tuple[int, ...]
-    config_values: Mapping[str, Any]
-    tool_definitions: Tuple[Mapping[str, Any], ...] = ()
-    files: Tuple[Tuple[str, bytes], ...] = ()
-
-
-@dataclass(frozen=True)
-class ResolvedAgentPlan:
-    root: PublishedRootDescriptor
-    overlay: RootRuntimeOverlay
-    root_skills: Tuple[ResolvedSkillMount, ...]
-    child_mounts: Tuple[RuntimeAgentIdentity, ...] = ()
-    knowledge_tree: Tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -189,72 +159,82 @@ def _resolve_skill_mounts(
     if not mounts and not published_instances:
         return ()
     runtime_mounts = {int(mount["skill_id"]): mount.get("config_values") or {} for mount in mounts}
-    published = {}
+    published, shared_bindings = {}, {}
     for instance in published_instances:
-        published.setdefault(int(instance["skill_id"]), instance.get("config_values") or {})
+        skill_id = int(instance["skill_id"])
+        published.setdefault(skill_id, instance.get("config_values") or {})
+        if instance.get("uses_shared_tool_config"):
+            shared_bindings[skill_id] = instance.get("selected_tool_ids")
 
     candidates: Dict[int, tuple[Dict[str, Any], str]] = {}
-    role = _get_user_role(user_id) if user_id else None
-    groups = set(query_group_ids_by_user(user_id) or []) if user_id else set()
     for skill_id in dict.fromkeys([*published, *runtime_mounts]):
         resource_owner = (published_tenant_id or tenant_id) if skill_id in published else tenant_id
         skill = skill_db.get_skill_by_id(skill_id, resource_owner)
         if skill is None:
             raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
-        platform_default = skill_id in published and resource_owner == ASSET_OWNER_TENANT_ID
-        if not platform_default and user_id and not can_view_skill(
-            skill=skill, user_id=user_id, user_role=role, user_group_ids=groups,
-        ):
-            raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
         candidates[skill_id] = skill, resource_owner
+
+    # A default skill the platform published on the Workbench root stays
+    # available to every member of the tenant. Every other mounted skill needs
+    # a grant for the caller; access comes from the unified grant table.
+    platform_defaults = {
+        skill_id for skill_id in published if candidates[skill_id][1] == ASSET_OWNER_TENANT_ID
+    }
+    mounted = [skill for skill_id, (skill, _) in candidates.items() if skill_id not in platform_defaults]
+    if user_id and mounted:
+        access = skill_access_map(mounted, user_id=user_id, tenant_id=tenant_id)
+        if any(skill.get("skill_id") not in access for skill in mounted):
+            raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
 
     names = {skill_id: str(skill.get("name") or skill_id) for skill_id, (skill, _) in candidates.items()}
     resolved = []
     for skill_id in select_workbench_skill_ids(names, runtime_mounts):
         skill, resource_owner = candidates[skill_id]
-        config_values = resolve_skill_config(
+        tool_ids = tuple(int(value) for value in skill.get("tool_ids") or [])
+        if skill.get("source") == "official" and skill.get("name") == OFFICIAL_EMAIL_PACKAGE:
+            definitions = [tool for tool in query_tools_by_ids(list(tool_ids))
+                           if tool.get("author") == resource_owner and tool.get("source") == "local"
+                           and tool.get("is_available") is True and tool.get("tool_id") in tool_ids]
+            shared = workbench_email_mount(
+                definitions, runtime_mounts.get(skill_id), shared_bindings.get(skill_id), skill_id in shared_bindings,
+            )
+            tool_ids = tuple(sorted(int(key) for key in shared["operations"]))
+        else:
+            shared = workbench_shared_tool(
+                skill.get("config_source") == "tool",
+                tool_ids, runtime_mounts.get(skill_id), skill_id in shared_bindings,
+            )
+        config_values = {} if shared else resolve_skill_config(
             skill.get("config_schemas") or [],
             skill.get("config_values") or {},
             published.get(skill_id, {}),
             runtime_mounts.get(skill_id, {}),
+            skill_name=names[skill_id] if skill.get("source") == "official" else None,
         )
         resolved.append(
             ResolvedSkillMount(
                 skill_id=skill_id,
                 name=names[skill_id],
                 description=str(skill.get("description") or ""),
-                tool_ids=tuple(int(value) for value in (skill.get("tool_ids") or [])),
+                tool_ids=tool_ids,
                 config_values=config_values,
-                files=_capture_skill_file_snapshot(
-                    names[skill_id],
-                    resource_owner,
-                ),
+                files=tuple(model_readable_skill_files(
+                    dict(_capture_skill_file_snapshot(names[skill_id], resource_owner)), shared=bool(shared),
+                ).items()),
+                shared_tool=shared,
             )
         )
-    tool_ids = sorted({tool_id for skill in resolved for tool_id in skill.tool_ids})
-    definitions = {int(tool["tool_id"]): deepcopy(tool) for tool in query_tools_by_ids(tool_ids)} if tool_ids else {}
-    tool_names: Dict[str, int] = {}
-    for tool_id in tool_ids:
-        tool = definitions.get(tool_id)
-        if not tool or tool.get("is_available") is not True or str(tool.get("author")) not in (tenant_id, ASSET_OWNER_TENANT_ID):
-            raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
-        tool_name = str(tool.get("name") or tool.get("class_name") or "")
-        if tool_name and tool_name in tool_names and tool_names[tool_name] != tool_id:
-            raise WorkbenchError("RUNTIME_SKILL_TOOL_CONFLICT")
-        if tool_name:
-            tool_names[tool_name] = tool_id
-        values: Dict[str, Any] = {}
-        parameter_names = {param.get("name") for param in tool.get("params") or []}
+    resolved = bind_workbench_skill_tools(resolved, tenant_id, query_tools_by_ids)
+    if any(skill.shared_tool for skill in resolved):
+        policy = load_tool_denylist(tenant_id)
         for skill in resolved:
-            if tool_id not in skill.tool_ids:
-                continue
-            for name, value in skill.config_values.items():
-                if name not in parameter_names:
-                    continue
-                if name in values and values[name] != value:
-                    raise WorkbenchError("RUNTIME_SKILL_TOOL_CONFLICT")
-                values[name] = value
-    return tuple(replace(skill, tool_definitions=tuple(deepcopy(definitions[tool_id]) for tool_id in skill.tool_ids)) for skill in resolved)
+            if skill.shared_tool:
+                for definition in skill.tool_definitions:
+                    if (definition.get("author") != candidates[skill.skill_id][1]
+                            or definition.get("source") != "local" or policy.blocks_skill(skill.name, skill.skill_id)
+                            or policy.blocks(definition.get("name"), definition["tool_id"])):
+                        raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE")
+    return resolved
 
 
 def build_workbench_main_profile(tenant_id: str) -> Dict[str, Any]:
@@ -369,50 +349,11 @@ def resolve_workbench_config(
 ) -> tuple[WorkbenchSessionConfig, ResolvedAgentPlan]:
     """Lock the root version and compile the canonical Workbench declaration."""
 
-    if config.mode in {"skill_create", "agent_create"}:
-        raise WorkbenchError("WORKBENCH_MODE_RESOURCE_CONFLICT")
-    canonical_payload = config.model_dump(mode="json")
-    child_identities: list[RuntimeAgentIdentity] = []
-    for index, mount in enumerate(config.agent_mounts):
-        resolved_version = resolve_root_version(
-            mount.agent_id,
-            tenant_id,
-            mount.version_no,
-            is_debug,
-        )
-        if not is_debug and resolved_version <= 0:
-            raise WorkbenchError("AGENT_VERSION_UNAVAILABLE")
-        try:
-            selected_snapshot = deepcopy(
-                search_agent_info_by_agent_id(
-                    mount.agent_id, tenant_id, resolved_version
-                )
-            )
-        except ValueError as exc:
-            raise WorkbenchError("AGENT_VERSION_UNAVAILABLE") from exc
-        if user_id:
-            authorize_workbench_agent(selected_snapshot, user_id)
-        if selected_snapshot.get("enabled") is False:
-            raise WorkbenchError("AGENT_NOT_RUNNABLE")
-        if selected_snapshot.get("system_key") is not None:
-            raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
-        canonical_payload["agent_mounts"][index]["version_no"] = resolved_version
-        child_identities.append(
-            RuntimeAgentIdentity(
-                runtime_ref=f"agent:{mount.agent_id}:v{resolved_version}",
-                agent_id=mount.agent_id,
-                version_no=resolved_version,
-                invocation_name=f"agent_{mount.agent_id}_v{resolved_version}",
-                display_name=str(
-                    selected_snapshot.get("display_name")
-                    or selected_snapshot.get("name")
-                    or mount.agent_id
-                ),
-                origin="PERSISTED",
-            )
-        )
-
-    canonical = WorkbenchSessionConfig.model_validate(canonical_payload)
+    canonical, child_mounts = resolve_workbench_agent_mounts(
+        config, tenant_id=tenant_id, is_debug=is_debug,
+        resolve_version=resolve_root_version, read_agent=search_agent_info_by_agent_id,
+        authorize=(lambda snapshot: authorize_workbench_agent(snapshot, user_id, tenant_id)) if user_id else None,
+    )
     try:
         system_ref = system_agent_provider.get_workbench_main_ref(tenant_id)
         snapshot = deepcopy(
@@ -426,56 +367,34 @@ def resolve_workbench_config(
         raise WorkbenchError("WORKBENCH_SYSTEM_AGENT_UNAVAILABLE", status_code=503) from exc
     if snapshot.get("enabled") is False:
         raise WorkbenchError("WORKBENCH_SYSTEM_AGENT_UNAVAILABLE", status_code=503)
-    root_identity = RuntimeAgentIdentity(
-        runtime_ref=f"agent:{system_ref.agent_id}:v{system_ref.version_no}",
-        agent_id=system_ref.agent_id,
-        version_no=system_ref.version_no,
-        invocation_name="workbench_main",
-        display_name="智能工作台",
-        origin="SYSTEM",
-    )
-    child_mounts = tuple(child_identities)
     snapshot["skill_instances"] = skill_db.search_skills_for_agent(
-        agent_id=int(root_identity.agent_id), tenant_id=system_ref.tenant_id,
-        version_no=int(root_identity.version_no),
+        agent_id=system_ref.agent_id, tenant_id=system_ref.tenant_id, version_no=system_ref.version_no,
     )
-    root = PublishedRootDescriptor(
-        identity=root_identity,
-        published_snapshot=deepcopy(snapshot),
-    )
-    overlay = RootRuntimeOverlay(
-        model_id=None,
-        requested_output_tokens=canonical.requested_output_tokens,
-        skill_mounts=tuple(
-            value.model_dump(mode="json") for value in canonical.skill_mounts
+    return canonical, create_workbench_plan(
+        canonical, snapshot, system_ref.agent_id, system_ref.version_no, child_mounts,
+        _resolve_skill_mounts(
+            tuple(value.model_dump(mode="json") for value in canonical.skill_mounts),
+            tenant_id, tuple(snapshot.get("skill_instances") or []),
+            user_id=user_id, published_tenant_id=system_ref.tenant_id,
         ),
-        knowledge_scope=(
-            canonical.knowledge_scope.model_dump(mode="json")
-            if canonical.knowledge_scope is not None
-            else None
-        ),
-    )
-    return canonical, ResolvedAgentPlan(
-        root=root,
-        overlay=overlay,
-        root_skills=_resolve_skill_mounts(
-            overlay.skill_mounts, tenant_id,
-            tuple(root.published_snapshot.get("skill_instances") or []),
-            user_id=user_id,
-            published_tenant_id=system_ref.tenant_id,
-        ),
-        child_mounts=child_mounts,
     )
 
 
-def authorize_workbench_agent(snapshot: Mapping[str, Any], user_id: str) -> None:
-    """Apply the Agent list's creator/group visibility rules before resolving resources."""
-    role = _get_user_role(user_id)
-    if has_any_role(role, CAN_EDIT_ALL_USER_ROLES) or str(snapshot.get("created_by")) == str(user_id):
-        return
-    groups = set(query_group_ids_by_user(user_id) or [])
-    if snapshot.get("ingroup_permission") == PERMISSION_PRIVATE or not groups.intersection(_to_group_id_set(snapshot.get("group_ids"))):
-        raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
+def authorize_workbench_agent(
+    snapshot: Mapping[str, Any], user_id: str, tenant_id: Optional[str] = None
+) -> None:
+    """Apply the Agent grant before resolving resources; an invisible Agent cannot run.
+
+    The caller's roles are read within the tenant that owns the Agent (``tenant_id``
+    when supplied, else the snapshot), so a role held in another tenant grants nothing.
+    """
+    require_agent_runnable(
+        snapshot,
+        user_id=user_id,
+        user_role=get_user_role_by_tenant(
+            user_id=user_id, tenant_id=tenant_id or snapshot.get("tenant_id") or ""
+        ),
+    )
 
 
 def build_workbench_capability_preview(
@@ -492,7 +411,7 @@ def build_workbench_capability_preview(
         snapshot = search_agent_info_by_agent_id(agent_id, tenant_id, locked_version)
     except ValueError as exc:
         raise WorkbenchError("AGENT_VERSION_UNAVAILABLE") from exc
-    authorize_workbench_agent(snapshot, user_id)
+    authorize_workbench_agent(snapshot, user_id, tenant_id)
     if snapshot.get("enabled") is False:
         raise WorkbenchError("AGENT_NOT_RUNNABLE")
     capabilities = get_agent_knowledge_capabilities(
@@ -509,16 +428,15 @@ def build_workbench_capability_preview(
         tenant_id=tenant_id,
         version_no=locked_version,
     )
-    role = _get_user_role(user_id)
-    groups = set(query_group_ids_by_user(user_id) or [])
-    for skill in default_skills:
-        authorized_skill = skill_db.get_skill_by_id(int(skill["skill_id"]), tenant_id)
-        if not authorized_skill or not can_view_skill(
-            skill=authorized_skill,
-            user_id=user_id,
-            user_role=role,
-            user_group_ids=groups,
-        ):
+    # Every default skill of the root must be one the caller holds a grant for.
+    authorized_skills = [
+        skill_db.get_skill_by_id(int(skill["skill_id"]), tenant_id) for skill in default_skills
+    ]
+    access = skill_access_map(
+        [skill for skill in authorized_skills if skill], user_id=user_id, tenant_id=tenant_id
+    )
+    for skill in authorized_skills:
+        if not skill or skill.get("skill_id") not in access:
             raise WorkbenchError("RUNTIME_SKILL_FORBIDDEN", status_code=403)
     return {
         "agent_id": int(agent_id),
@@ -551,14 +469,14 @@ def assert_workbench_version(
     if expected_version is None or int(expected_version) != current_version:
         raise WorkbenchConfigVersionConflict(
             current_version,
-            deepcopy(conversation.get("workbench_config")),
+            public_workbench_config(conversation.get("workbench_config")),
         )
 
 
 def prepare_portable_workbench(
     request: AgentRequest, conversation: Mapping[str, Any] | None, user_id: str, tenant_id: str,
 ) -> PreparedWorkbench | None:
-    from management.services.model.run_controls import validate_agent_model_selection
+    from management.services.model.run.controls import validate_agent_model_selection
 
     if not ENABLE_AGENT_WORKBENCH:
         raise WorkbenchError("WORKBENCH_DISABLED", status_code=404)
@@ -571,13 +489,16 @@ def prepare_portable_workbench(
         metadata_version = int(conversation.get("runtime_metadata_version") or 0)
         if request.metadata is not None and request.expected_metadata_version not in (None, metadata_version):
             raise RuntimeMetadataVersionConflict(metadata_version)
-    requested = request.workbench
-    if requested is None and stored is not None:
-        requested = WorkbenchSessionConfig.model_validate(stored)
+    scope = conversation_mount_scope(user_id, (conversation or {}).get("conversation_id", request.conversation_id))
+    requested = prepare_workbench_config_input(
+        request.workbench.model_dump(mode="json") if request.workbench is not None else None, stored, scope,
+    )
     if requested is None:
         raise ValidationError("Workbench configuration is required")
-    canonical, plan = resolve_workbench_config(requested, tenant_id=tenant_id, user_id=user_id)
-    version = previous_version + int(canonical.model_dump(mode="json") != stored)
+    canonical, plan = resolve_runtime_workbench_plan(
+        WorkbenchSessionConfig.model_validate(requested), ServicePrincipal(user_id, tenant_id),
+    )
+    version = previous_version + int(canonical.model_dump(mode="json") != open_workbench_config(stored, scope))
     if canonical.knowledge_scope is None:
         return PreparedWorkbench(canonical, plan, previous_version, version)
 
@@ -594,7 +515,8 @@ def resolve_workbench_knowledge(
     root = plan.root.identity
     # Workbench scopes apply only to the root, even when the run has mounted Agents.
     tree = snapshot_runtime_knowledge_tree(int(root.agent_id), tenant_id, int(root.version_no))[:1]
-    tools = mount_knowledge_records(tree[0]["tools"], canonical.knowledge_scope, tenant_id)
+    records = read_shared_workbench_records(plan, tenant_id)
+    tools = mount_knowledge_records(tree[0]["tools"] if records is None else records, canonical.knowledge_scope, tenant_id)
     tree[0]["tools"] = tools
     knowledge = resolve_knowledge_scope(
         scope=canonical.knowledge_scope, agent_id=int(root.agent_id), tenant_id=tenant_id, user_id=user_id,
@@ -604,16 +526,12 @@ def resolve_workbench_knowledge(
     return knowledge, tools
 
 
-def runtime_skill_snapshot(tree: ResolvedAgentPlan | ResolvedAgentTree) -> list[Dict[str, Any]]:
-    return [
-        {
-            "skill_id": skill.skill_id,
-            "name": skill.name,
-            "description": skill.description,
-            "tool_ids": list(skill.tool_ids),
-            "config_values": deepcopy(dict(skill.config_values)),
-            "tool_definitions": [deepcopy(dict(tool)) for tool in skill.tool_definitions],
-            "files": [(path, bytes(content)) for path, content in skill.files],
-        }
-        for skill in tree.root_skills
-    ]
+def resolve_skill_mounts(lookup, actor):
+    """Debug grants and published agent versions have separate sources of authority."""
+    from agentos.protocol import WorkbenchDebugSkillLookup
+    from infrastructure.rdb.workbench_mounts import read_workbench_skill_mounts
+    from infrastructure.redis.workbench_debug_grant import read_workbench_debug_grant
+
+    if isinstance(lookup, WorkbenchDebugSkillLookup):
+        return read_workbench_debug_grant(lookup, actor)
+    return read_workbench_skill_mounts(lookup, actor.user_id, actor.tenant_id)

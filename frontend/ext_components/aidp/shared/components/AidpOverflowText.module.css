@@ -1,0 +1,41 @@
+/* Keep the vertical inset outside the scrollable text. */
+.tooltip .content {
+  max-height: min(360px, 40vh);
+  padding: 0 8px;
+  border-block: 8px solid transparent !important;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  overscroll-behavior: contain;
+
+  /* The app hides idle scrollbars. Keep long tooltip text discoverable. */
+  --track: color-mix(in srgb, var(--color-text-inverse) 15%, transparent);
+  --thumb: color-mix(in srgb, var(--color-text-inverse) 65%, transparent);
+  scrollbar-color: var(--thumb) var(--track) !important;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .tooltip .content {
+    scrollbar-color: auto !important;
+  }
+
+  .tooltip .content::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  .tooltip .content::-webkit-scrollbar-track {
+    background-color: var(--track);
+  }
+
+  .tooltip .content::-webkit-scrollbar-thumb {
+    background-color: var(--thumb) !important;
+    background-clip: content-box;
+    border: 3px solid transparent;
+    border-radius: 8px;
+  }
+
+  .tooltip .content::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-text-inverse) !important;
+  }
+}

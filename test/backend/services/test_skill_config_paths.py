@@ -84,7 +84,7 @@ def test_list_resolves_local_directory_once_and_observes_changes(tmp_path, monke
     root = mocker.patch.object(reader, "_resolve_local_skills_dir_for_overlay", return_value=str(tmp_path))
     rows = [{"skill_id": number, "name": f"skill-{number}", "config_values": {"db": True}} for number in range(3)]
     mocker.patch.object(service.skill_db, "list_skills", side_effect=lambda *args, **kwargs: [dict(row) for row in rows])
-    assert all("config_values" not in row for row in reader.list_skills())
+    assert reader.list_skills() == rows
     root.assert_called_once()
     folder = tmp_path / "skill-1/config"
     folder.mkdir(parents=True)

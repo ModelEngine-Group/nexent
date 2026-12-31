@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-T04-001
+  change_type: requirement
+  requirement_id: SH-R03
+  title: Coordinate authorized workspace mutations and uncertain outcomes
+  description: SH-T04 implements the mutation and concurrency portions of AC-SH-01 through AC-SH-06.
+  affected_features:
+    existing: [KSM-SYSTEM, SBE-001, TFP-001]
+    modified: [SHW-001]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [SHW-LANDLOCK-D5-001, KSM-EXECUTION-D3-001, SBE-ACQUIRE-D3-001]
+    added: [SHW-WRITE-D3-001, SHW-STOP-D5-001]
+    modified: [SHW-READ-D3-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_command_execution.py
+      - test/sdk/core/agents/test_sandbox_launcher.py
+      - test/sdk/core/agents/test_kubernetes_sandbox_exec.py
+    behaviors:
+      - Exercise immutable inputs, atomic publication, partial writes, bounded data and safe parent descriptors.
+      - Check explicit mutation authority, simultaneous readers, exclusive tools, cancellation and unknown outcome fencing.
+      - Verify transport separation, generation, redaction, retention and no replay.
+    reason: UT injects faults while D3 proves real transports and D5 observes execution and resulting files.
+  notes: Isolated SDK coverage with disposable offline Docker fixtures. Kubernetes transport and loss of status are covered separately.

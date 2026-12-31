@@ -342,6 +342,9 @@ async def _annotations(identity) -> None:
 
 
 async def _analysis_report(identity, dependency_failure: bool) -> None:
+    if not dependency_failure:
+        from d3.assets import model_id
+        await model_id("llm", identity, force_health=True)
     run_id = int(get_test_asset("evaluation", "completed_run_id"))
     async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         analyzed = await api.post(f"/agent-evaluations/{run_id}/analyze", params={"force": dependency_failure})

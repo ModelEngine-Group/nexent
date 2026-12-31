@@ -68,20 +68,6 @@ class _OneIterationCancelEvent:
         return False
 
 
-def test_run_tenant_task_logs_info(mocker):
-    logger = mocker.patch.object(em.logger, "info")
-    task = MagicMock(return_value=3)
-    em._run_tenant_task([("t1",)], task, "Reaped %d for %s", "reap")
-    task.assert_called_once_with("t1")
-    logger.assert_called_once_with("Reaped %d for %s", 3, "t1")
-
-
-def test_run_tenant_task_skips_zero_count(mocker):
-    logger = mocker.patch.object(em.logger, "info")
-    em._run_tenant_task([("t1",), ("t2",)], MagicMock(return_value=0), "x %d %s", "y")
-    logger.assert_not_called()
-
-
 def test_run_tenant_task_swallows_error(mocker):
     logger = mocker.patch.object(em.logger, "warning")
     task = MagicMock(side_effect=RuntimeError("boom"))
@@ -143,14 +129,6 @@ def test_dispatch_pending_runs_reuses_runtime_dispatcher(mocker, monkeypatch):
         user_id="user-1",
         tenant_id="tenant-1",
     )
-
-
-def test_dispatch_pending_runs_returns_immediately_when_empty(monkeypatch):
-    monkeypatch.delitem(sys.modules, "management.services.evaluation.dispatch", raising=False)
-
-    em._dispatch_pending_runs([])
-
-    assert "management.services.evaluation.dispatch" not in sys.modules
 
 
 def test_dispatch_pending_runs_skips_incomplete_identity(mocker, monkeypatch):

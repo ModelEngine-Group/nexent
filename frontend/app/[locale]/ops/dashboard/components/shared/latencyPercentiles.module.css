@@ -1,0 +1,18 @@
+.values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0;
+}
+
+.values dt,
+.note {
+  color: var(--color-text-secondary);
+}
+
+.values dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

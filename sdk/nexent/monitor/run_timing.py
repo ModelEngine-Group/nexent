@@ -77,6 +77,11 @@ class RunTiming:
             return self._started_at
 
     @property
+    def execution_started_at(self) -> datetime | None:
+        with self._lock:
+            return self._execution_started_at
+
+    @property
     def started_at_ns(self) -> int | None:
         with self._lock:
             return _unix_ns(self._started_at) if self._started_at is not None else None

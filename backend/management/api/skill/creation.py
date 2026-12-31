@@ -7,21 +7,21 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import NL2SkillRunRequest
-from contracts.agentos import AgentVersionReference
+from contracts.agent.requests import NL2SkillRunRequest
+from agentos.protocol import AgentVersionReference
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, ForbiddenError, RunModelControlsError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError, WorkbenchError,
 )
-from infrastructure.rdb.conversation_state import conversation_belongs_to
+from agentos.identity import ServicePrincipal
 from management.services.conversation.creation_history import persist_creation_stream, prepare_creation_history
-from management.services.conversation.creator_execution import start_creation_turn
-from management.services.permission.identity.session import get_current_user_info
+from management.services.conversation.creator.execution import start_creation_turn
+from permission.authentication.session import get_current_user_info
 from management.services.skill.creation import create_nl2skill_stream, prepare_nl2skill_snapshot
 from nexent.core.concurrency import run_blocking
-from permissions.depends import require
-from permissions.models import CurrentUser
+from permission.authorization.dependencies import require
+from permission.authorization.models import CurrentUser
 
 logger = logging.getLogger(__name__)
 
@@ -40,14 +40,19 @@ async def nl2skill_run_api(
     resume: bool = False,
 ):
     """Run the shared NL2Skill using the common creator history path."""
-    if request.workbench_config is not None and not ENABLE_AGENT_WORKBENCH:
-        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail={"code": "WORKBENCH_DISABLED"})
     try:
         user_id, tenant_id, user_language = get_current_user_info(authorization)
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Unauthorized") from exc
+    return await open_nl2skill_response(request, ServicePrincipal(user_id, tenant_id), user_language, resume=resume)
 
+
+async def open_nl2skill_response(request, actor: ServicePrincipal, user_language: str, *, resume, open_response=None):
+    if request.workbench_config is not None and not ENABLE_AGENT_WORKBENCH:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail={"code": "WORKBENCH_DISABLED"})
     try:
+        user_id, tenant_id = actor.user_id, actor.tenant_id
+        stream_options = {"open_response": open_response} if open_response is not None else {}
         async def prepare_stream(effective, ref=None):
             payload = await run_blocking(
                 "nl2skill-snapshot", prepare_nl2skill_snapshot, effective, user_id, tenant_id,
@@ -57,7 +62,7 @@ async def nl2skill_run_api(
                 payload = payload.model_copy(update={"system_agent": AgentVersionReference(
                     agent_id=ref.agent_id, version_no=ref.version_no,
                 )})
-            return create_nl2skill_stream(payload, user_id, tenant_id)
+            return create_nl2skill_stream(payload, user_id, tenant_id, **stream_options)
 
         if request.persist_history or resume:
             stream, conversation_id = await start_creation_turn(
@@ -73,7 +78,7 @@ async def nl2skill_run_api(
     except (RuntimeCapacityExceededError, RuntimeQueueTimeoutError) as exc:
         return JSONResponse(
             status_code=HTTPStatus.TOO_MANY_REQUESTS,
-            content={"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}},
+            content={"message": {"code": exc.code, "message": str(exc), "retryable": True}},
             headers={"Retry-After": str(exc.retry_after_seconds)},
         )
     except RuntimeCoordinationUnavailableError:

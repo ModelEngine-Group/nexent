@@ -287,7 +287,7 @@ def get_cached_aidp_channels(
     key: without it a channel resolved for one KB would be reused for another and
     the history lookup would read the wrong directory.
 
-    Every document-list request resolves a channel, and the UI polls that list
+    Every upload-history request resolves a channel, and the UI polls that list
     while files are still being processed, so the result is cached to keep
     polling at one upstream request per interval. A channel describes how a KB
     ingests files and is not affected by uploads, so a plain TTL is enough and
@@ -345,21 +345,15 @@ def resolve_current_aidp_access(
     )
     permission_ms = (time.perf_counter() - permission_started_at) * 1000
 
-    remote_ids: set[str] = set()
-    for item in remote_items:
-        raw_id = item.get("kds_id") or item.get("id")
-        if raw_id is not None:
-            remote_ids.add(str(raw_id))
-
-    accessible_ids = [str(row["kb_id"]) for row in accessible_rows if row.get("kb_id") is not None]
+    remote_ids = {item["kds_id"] for item in remote_items if item.get("kds_id") is not None}
+    accessible_ids = [row["kb_id"] for row in accessible_rows if row.get("kb_id") is not None]
     accessible_id_set = set(accessible_ids)
     name_to_id: dict[str, str] = {}
     for row in accessible_rows:
-        raw_id = row.get("kb_id") or row.get("kds_id")
-        if raw_id is None:
+        kds_id = row.get("kb_id")
+        if kds_id is None:
             continue
-        kds_id = str(raw_id)
-        name = row.get("kds_name") or row.get("name") or kds_id
+        name = row.get("kds_name") or kds_id
         name_to_id[str(name)] = kds_id
 
     snapshot = AidpAccessSnapshot(

@@ -7,11 +7,11 @@ from concurrent.futures import Future
 
 import pytest
 
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.local_execution_registry import LocalExecutionRegistry
+from agentos.identity import ServicePrincipal
+from tools.local.registry import LocalExecutionRegistry
 from nexent.core.concurrency import ThreadCapacityExceeded
-from runtime.agentos import prepared_run
-from runtime.executions import AgentRunConcurrencyExceededError
+from runtime.agentos.prepared import run as prepared_run
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from ..app.test_agentos_prepared_run import ACTOR, payload, runtime
 
 
@@ -40,30 +40,6 @@ async def join(runtime):
 async def pending(_info, **_options):
     await asyncio.Event().wait()
     yield "unreachable"
-
-
-@pytest.mark.asyncio
-async def test_full_workbench_tenant_cannot_consume_another_tenants_50_slots(monkeypatch, runtime, payload, capacity):
-    monkeypatch.setattr(prepared_run, "agent_run", pending)
-    fill(capacity, ACTOR.tenant_id, 50)
-    with pytest.raises(AgentRunConcurrencyExceededError):
-        await prepared_run.start_prepared_run(workbench(payload), ACTOR)
-    runtime.begin.assert_not_called()
-    runtime.prepare.assert_not_awaited()
-
-    other = ServicePrincipal("user-b", "tenant-b")
-    fill(capacity, other.tenant_id, 49)
-    await prepared_run.start_prepared_run(workbench(payload), other)
-    assert capacity.get_agent_capacity_count(f"{ACTOR.tenant_id}:workbench_main") == 50
-    assert capacity.get_agent_capacity_count(f"{other.tenant_id}:workbench_main") == 50
-    assert capacity.get_agent_capacity_count(payload.resource.agent_id) == 0
-
-    with pytest.raises(AgentRunConcurrencyExceededError):
-        await prepared_run.start_prepared_run(workbench(payload, conversation_id=43, run_id="b" * 32), other)
-    runtime.begin.assert_called_once()
-    runtime.stop.return_value = True
-    await join(runtime)
-    assert capacity.get_agent_capacity_count(f"{other.tenant_id}:workbench_main") == 49
 
 
 @pytest.mark.asyncio

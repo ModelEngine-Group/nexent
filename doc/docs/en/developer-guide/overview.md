@@ -8,7 +8,7 @@ This guide helps developers quickly understand Nexent's code structure, service 
 
 ```text
 nexent/
-├── frontend/          # Web application (Next.js + TypeScript)
+├── frontend/          # Web application (React, TypeScript, Vite)
 ├── backend/           # Gateway, Management, Runtime, and Ops services (FastAPI + Python)
 ├── sdk/nexent/        # Agent runtime framework and data-processing capabilities
 ├── infrastructure/    # Shared technical adapters
@@ -57,7 +57,7 @@ Backend exceptions follow the same boundary: the service layer raises domain exc
 
 ### Frontend Technology Stack
 
-- **Framework**: Next.js 16 (App Router)
+- **Build and routing** — Vite builds the static application. React Router handles navigation in the browser.
 - **Language**: TypeScript
 - **UI**: React, Tailwind CSS, Ant Design
 - **Chat UI**: Assistant UI
@@ -107,7 +107,7 @@ Complete the environment setup first, then return here and choose the module you
 
 - **Directory**: `backend/`
 - **Services**: Gateway (`backend/gateway/`), Management (`backend/management/`), Runtime (`backend/runtime/`), and Ops (`backend/ops/`), with shared contracts in `backend/contracts/` and technical adapters in `backend/infrastructure/`
-- **API Layer**: each service's `api/` package handles request parsing, authentication, and HTTP error mapping; runnable service entrypoints live in `backend/http/`
+- **API Layer**: each service's `api/` package handles request parsing, authentication, and HTTP error mapping; each service starts from its own `launcher.py`
 - **Service Layer**: each service's `services/` package orchestrates business logic and raises domain exceptions
 - **Configuration Entry Point**: Environment variables are read centrally in `backend/contracts/constants/environment.py`; other modules import configuration from `contracts.constants.environment`
 - **Details**: See [Backend Overview](../backend/overview)

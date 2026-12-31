@@ -3,7 +3,6 @@
 
 import pytest
 
-from deploy.sql.tools.supabase_to_postgres import migrate_docker as worker
 from test.backend.services.migration_shell_fixture import run_migration
 
 
@@ -44,9 +43,3 @@ def test_missing_password_fails_without_echoing_input(tmp_path, key):
     assert "private-source" not in result.stdout + result.stderr
     assert "private-target" not in result.stdout + result.stderr
     assert not any(command[1:2] == ["create"] for command in result.commands)
-
-
-@pytest.mark.parametrize("port", ["bad", "0", "65536"])
-def test_invalid_port_is_rejected_by_database_worker(port):
-    with pytest.raises(worker.MigrationSetupError):
-        worker._port(port)

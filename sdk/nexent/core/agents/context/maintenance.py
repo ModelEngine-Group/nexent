@@ -4,6 +4,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
+from nexent.core.model_service.turn_usage import root_turn_metrics
 from .bounded_summary import summarize_messages
 
 
@@ -31,6 +32,13 @@ def summarize_history(manager, messages, model, cancelled, *, deadline=None):
         )
 
     return summarize_messages(messages, generate, cancelled=cancelled, deadline=deadline), attempts
+
+
+def history_token_estimates(before, after):
+    """Expose comparable token estimates for a history reduction."""
+    if 0 <= after < before:
+        return {"history_tokens_before": before, "history_tokens_after": after}
+    return {}
 
 
 def complete_agent_context(*, manager, response, model, cancelled, display=False, defer_to_next_turn=False,
@@ -92,12 +100,18 @@ def complete_agent_context(*, manager, response, model, cancelled, display=False
         if not adopted:
             return None
     finally:
-        if display:
-            if adopted:
-                manager._emit_history_summary_status("accepted", summary={"markdown": text}, **display_fields)
-            else:
-                manager._emit_history_summary_status("idle", **display_fields)
+        if display and not adopted:
+            manager._emit_history_summary_status("idle", **display_fields)
     manager._agent_summary_current = boundary.current
+    metrics = root_turn_metrics()
+    if metrics is not None or display:
+        before = manager.estimate_reusable_context(manager._selected_recovery_items)
+        after = manager.estimate_reusable_context([manager._agent_history])
+        if metrics is not None:
+            metrics.add_compaction(before, after)
+        if display:
+            manager._emit_history_summary_status("accepted", summary={"markdown": text}, **display_fields,
+                                                 **history_token_estimates(before, after))
     logger.info("event=context_run_local_summary input=%s output=%s total=%s threshold=%s target=%s persist=disabled",
                 counts[0], counts[1], total, manager._compaction_trigger_threshold_tokens(),
                 manager._compaction_target_tokens())
@@ -108,7 +122,25 @@ def complete_agent_context(*, manager, response, model, cancelled, display=False
 
 def finish_agent_context(*, manager, run_context, current_items, final_output, model, cancelled):
     """Propose a whole completed turn; Management supplies its authoritative DB boundary."""
-    from nexent.core.agents.context.models import ContextItemType
+    from nexent.core.agents.context.models import ContextItemType, HistorySummaryContextItem
+
+    metrics = root_turn_metrics()
+    if metrics is not None and not cancelled():
+        durable = tuple(run_context.items)
+        tools = getattr(manager, "_metrics_tools", ())
+        durable_ids = {item.id for item in durable}
+        next_items = [*durable, *(item for item in current_items if item.id not in durable_ids and (
+            item.type == ContextItemType.CURRENT_TASK or (
+                item.type == ContextItemType.CURRENT_ACTION and (
+                    item.content.get("execution_key") or any(
+                        message.get("role") == "tool" or message.get("tool_calls")
+                        for message in item.content.get("messages", ())
+                    )
+                )
+            )
+        ))]
+        answer = {"role": "assistant", "content": final_output}
+        metrics.update_context(used_tokens=manager.estimate_reusable_context(next_items, messages=[answer], tools=tools))
 
     if cancelled() or not manager._agent_triggered or manager._agent_checkpoint_finished:
         return None
@@ -152,6 +184,17 @@ def finish_agent_context(*, manager, run_context, current_items, final_output, m
              "history_tail_message_id": tail_id or None,
              "previous_summary_unit_id": checkpoint.content.get("unit_id") if checkpoint else None,
              "trigger": "completed_turn"}
+    if metrics is not None:
+        replacement = HistorySummaryContextItem(
+            id="metrics:completed-turn", type=ContextItemType.HISTORY_SUMMARY, content={"summary": event["summary"]},
+        )
+        retained = [item for item in durable if item.type not in {
+            ContextItemType.HISTORY_SUMMARY, ContextItemType.CONVERSATION_TURN,
+        }]
+        before = manager.estimate_reusable_context(next_items, messages=[answer], tools=tools)
+        after = manager.estimate_reusable_context([*retained, replacement], tools=tools)
+        metrics.update_context(checkpoint_used_tokens=after, checkpoint_before_tokens=before)
+        event.update(history_token_estimates(before, after))
     logger.info("event=context_completed_turn_checkpoint tail_items=%s", len(tail_items))
     return event
 
@@ -197,10 +240,13 @@ def compact_deferred_history(manager, run_context, model):
         adopted = manager.adopt_agent_summary(AgentHistoryBoundary(manager._agent_epoch, identity),
                                              text, f"deferred:{boundary_id}")
         if adopted:
+            before = manager.estimate_reusable_context(items)
+            after = manager.estimate_reusable_context([manager._agent_history])
             manager._emit_history_summary_status("accepted", **display, persist_status="not_configured",
                 summary={"markdown": text}, covered_through_message_id=boundary_id,
                 previous_summary_unit_id=checkpoint.content.get("unit_id") if checkpoint else None,
-                compaction_attempts=attempts, trigger="deferred_completed_turn")
+                compaction_attempts=attempts, trigger="deferred_completed_turn",
+                **history_token_estimates(before, after))
     except Exception:
         logger.warning("event=context_deferred_history_failed", exc_info=True)
     finally:

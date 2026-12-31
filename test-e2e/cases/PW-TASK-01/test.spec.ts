@@ -56,7 +56,13 @@ journey("PW-TASK-01", async (context) => {
     ],
     steps: [
       async () => { await page.goto(appPath("/agent-tasks")); await expect(page.getByRole("button", { name: /通过会话创建|Create in Chat/ })).toBeVisible(); return "opened Agent Tasks"; },
-      async () => { await page.getByRole("button", { name: /通过会话创建|Create in Chat/ }).click(); await expect(page).toHaveURL(/newchat.*entry=automation/); await chat.selectAgent(agent); return `Create through conversation selected configured Agent ${agent} at the automation entry`; },
+      async () => {
+        await page.getByRole("button", { name: /通过会话创建|Create in Chat/ }).click();
+        await expect(page).toHaveURL(/newchat.*entry=automation/);
+        await chat.selectAgent(agent);
+        await chat.selectModelByDisplayName(resolveReadyAsset("models", "d4_chat_model_display_name", "PW-TASK-01"));
+        return `Create through conversation selected configured Agent ${agent} at the automation entry`;
+      },
       async () => {
         const request = page.waitForRequest((candidate) => candidate.method() === "POST"
           && new URL(candidate.url()).pathname.endsWith("/agent/run"));

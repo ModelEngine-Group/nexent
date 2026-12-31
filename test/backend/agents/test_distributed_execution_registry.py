@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
-from runtime import sandbox_runtime
-from runtime.sandbox_coordination import SandboxRunBusy, SandboxCoordinationUnknown
+from runtime.sandbox import ownership as sandbox_runtime
+from runtime.sandbox.coordination import SandboxRunBusy, SandboxCoordinationUnknown
 
 
 @pytest.fixture

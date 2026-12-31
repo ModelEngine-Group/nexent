@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: AUTH-USER-ADMIN-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: AUTH-USER-ADMIN-D2-001
+acceptance_bindings:
+  AC-01:
+  - test_reset_requires_verification_and_rotates_persisted_credentials
+  - test_reset_enforces_actor_and_target_scope
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained fixture creates and drops a disposable PostgreSQL database via
+  NEXENT_AUTH_TEST_DSN. No shared assets.

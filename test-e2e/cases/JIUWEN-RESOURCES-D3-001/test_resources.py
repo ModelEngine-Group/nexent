@@ -22,7 +22,7 @@ def cleanup():
 def test_resource_metadata_roundtrip(monkeypatch, tmp_path, protocol):
     with resource_provider(tmp_path) as url:
         info, state, output, _, _, _ = asyncio.run(run_resources(
-            monkeypatch, tmp_path, url, protocol, "metadata",
+            monkeypatch, tmp_path, url, protocol, "metadata", docker_sandbox=True,
         ))
 
     assert info.attempt_outcome == "completed", output[-1:]
@@ -31,6 +31,7 @@ def test_resource_metadata_roundtrip(monkeypatch, tmp_path, protocol):
     assert "_mcp_headers_by_server" not in model_wire
     assert "fixture-scoped-header" not in model_wire
     assert state["mcp_calls"] == 1
+    assert state["other_mcp_calls"] == 1
     arguments = state["mcp_arguments"]
     assert arguments["project_id"] == "fixture-project-007"
     assert "fixture-scoped-header" not in json.dumps(arguments)
@@ -45,7 +46,7 @@ def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
     with resource_provider(tmp_path) as url:
         info, state, output, calls, effects, elapsed = asyncio.run(run_resources(
             monkeypatch, tmp_path, url, protocol, "normal" if scenario == "docker" else scenario,
-            docker_sandbox=scenario == "docker"))
+            docker_sandbox=scenario != "parallel", verify_sandbox=scenario == "docker"))
     assert info.attempt_outcome == "completed", output[-1:]
     assert calls == [(2,3)] and state["mcp_calls"] == 1
     assert state["user_id"] == "captured-user"
@@ -59,6 +60,10 @@ def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
     assert state["model_calls"] == (2 if scenario == "parallel" else
                                     6 if scenario == "docker" and protocol == "native" else 5)
     assert state["saw_skill"]
+    system = "\n".join(str(message["content"]) for message in state["requests"][0]["messages"]
+                       if message["role"] == "system")
+    assert "`skill_tool`" not in system and "read_skill_md" in system and "run_skill_script" in system
+    assert system.count("Fixture skill guide") == 1
     assert all(bool(body.get("tools")) == (protocol == "native") for body in state["requests"])
     body = json.dumps(state["requests"])
     assert "SECRET_SKILL" not in body and "fixture-only" not in body

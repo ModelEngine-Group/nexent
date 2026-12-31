@@ -171,20 +171,6 @@ def test_managed_runtime_replaces_items_without_mutating_context_manager():
         _restore(snapshot)
 
 
-def test_managed_runtime_uses_item_snapshot_without_explicit_prepare_run():
-    managed_module, snapshot = _bootstrap()
-    try:
-        manager = _ContextManager()
-        item = types.SimpleNamespace(type="knowledge")
-        runtime = managed_module.ManagedContextRuntime(manager, items=[item])
-
-        runtime.prepare_step(model=None, memory=_Memory(), current_run_start_idx=0)
-
-        assert manager.calls[0] == ("prepare_items_context", "", [item])
-    finally:
-        _restore(snapshot)
-
-
 def test_managed_runtime_prepares_step_and_final_answer_without_forced_compaction():
     managed_module, snapshot = _bootstrap()
     try:

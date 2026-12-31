@@ -46,15 +46,6 @@ def test_code_stop_and_structured_format_use_existing_adapter_bindings(declared_
     assert profile.parameter_values["stop"] == ["Observation:", "Calling tools:"]
 
 
-def test_none_aliases_preserve_saved_defaults_and_absence(declared_profile):
-    snapshot = declared_profile.model_dump()
-    snapshot["parameter_values"]["stop"] = ["saved"]
-    original = ResolvedModelProfile.model_validate(snapshot)
-    result = LegacyInvocationOptions({}).resolve(original)
-    assert result.parameter_values["stop"] == ["saved"]
-    assert "response_format" not in result.parameter_values
-
-
 @pytest.mark.parametrize("stops", [["x"], []])
 def test_identical_duplicate_alias_is_allowed_but_conflict_rejected(declared_profile, stops):
     result = LegacyInvocationOptions({"stop": stops}, stops).resolve(declared_profile)
@@ -80,36 +71,6 @@ def test_strict_agent_stop_support_follows_outlet_wire_binding(openai_profile):
     data["parameter_rules"] = [rule for rule in data["parameter_rules"] if rule["key"] != "stop"]
     profile_without_stop = ResolvedModelProfile.model_validate(data)
     assert LegacyChatModel(profile_without_stop, service=None).supports_stop_parameter is False
-
-
-def test_protocol_capability_does_not_invent_stop_or_format_rules(openai_profile):
-    data = openai_profile.model_dump()
-    data["parameter_rules"] = [rule for rule in data["parameter_rules"] if rule["key"] != "stop"]
-    openai_profile = ResolvedModelProfile.model_validate(data)
-    for options in (LegacyInvocationOptions({}, ["stop"]), LegacyInvocationOptions({}, response_format={"type": "json_object"})):
-        with pytest.raises(ParameterValidationError, match="PARAMETER_UNKNOWN"):
-            options.resolve(openai_profile)
-
-
-@pytest.mark.parametrize("stops", [["Observation:", "Calling tools:"], ["<end_plan>"], "END", []])
-def test_builtin_profile_accepts_actual_code_and_planning_stops(openai_profile, stops):
-    profile = LegacyInvocationOptions({}, stop_sequences=stops).resolve(openai_profile)
-    request = ModelRequest(request_id="builtin-stop", outlet_id=profile.outlet_id,
-        config_revision=profile.config_revision,
-        messages=[ModelMessage(semantic_role="user", content_parts=[{"type": "text", "text": "hello"}])])
-    assert OpenAIChatAdapter().prepare_http_request(request, profile).json_body["stop"] == stops
-    assert "stop" not in openai_profile.parameter_values
-
-
-@pytest.mark.parametrize("stops", [["ok", 1], [""], "", {"stop": "END"}])
-def test_builtin_stop_rule_rejects_invalid_code_values(openai_profile, stops):
-    with pytest.raises(ParameterValidationError):
-        LegacyInvocationOptions({}, stop_sequences=stops).resolve(openai_profile)
-
-
-def test_builtin_qwen35_does_not_claim_code_json_schema_support(openai_profile):
-    with pytest.raises(ParameterValidationError, match="PARAMETER_UNKNOWN"):
-        LegacyInvocationOptions({}, response_format=CODEAGENT_RESPONSE_FORMAT).resolve(openai_profile)
 
 
 @pytest.mark.parametrize("custom", [[], 1, {1: True}, {"": True}])

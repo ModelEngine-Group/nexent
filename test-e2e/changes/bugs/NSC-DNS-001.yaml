@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-DNS-001
+  change_type: bugfix
+  bug_id: NSC-DNS-001
+  title: Expire restricted domain admission independently of the policy lease
+  description: Validate the DNS snapshot at each HTTP or CONNECT submission and fence stale completions.
+  observed_behavior: A new transaction can reach the previous address between DNS expiry and the next policy poll.
+  expected_behavior: Refresh before submission, fail closed on unavailable results, and retain only provably authorized traffic.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: Policy changes exercised IP literals without an expiring DNS answer or delayed refresh.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [NSC-NETWORK]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NSC-PROXY-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/agents/test_sandbox_proxy_dns.py
+      - test/backend/agents/test_sandbox_proxy_selective.py
+      - test/backend/agents/test_sandbox_proxy_lease.py
+    behaviors:
+      - Check positive and zero TTL, late results, protected answers, and request boundaries.
+      - Keep lease renewal independent of DNS and bound the recheck of existing flows.
+    reason: UT controls clocks and races. Only the existing Sandbox D5 proves actual peer rotation and live sockets.
+  notes: >-
+    NET-R03. Extend the self-contained Sandbox fixture with owned DNS and two destinations.
+    Existing D2 and D4 authorization and editing contracts are unchanged. No new deployment mode.
+    No new D1 duplicates UT. D5 covers the runtime risk with real Squid and sandbox access.

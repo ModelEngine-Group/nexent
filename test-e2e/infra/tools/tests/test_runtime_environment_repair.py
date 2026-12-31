@@ -28,7 +28,8 @@ def test_bootstrap_resolves_missing_backend_lock_and_validates_existing_lock(tmp
     expected = ["uv", "sync"]
     if existing_lock:
         expected.append("--locked")
-    assert sync == [*expected, "--extra", "test", "--extra", "data-process"]
+    assert sync == [*expected, "--extra", "test", "--extra", "management-cleanse",
+                    "--extra", "runtime-images", "--extra", "runtime-knowledge"]
     assert cwd == backend
     assert lock.exists() == existing_lock
     if existing_lock:
@@ -45,7 +46,7 @@ def test_bootstrap_generates_only_a_missing_machine_local_product_lock(tmp_path)
     ]
     assert not frontend.exists(), 'Planning must not install or create files'
     assert '--legacy-peer-deps' in (REPO / 'deploy/images/dockerfiles/web/Dockerfile').read_text(encoding='utf-8')
-    assert '\npackage-lock.json\n' in (REPO / 'frontend/.gitignore').read_text(encoding='utf-8')
+    assert (REPO / 'frontend/package-lock.json').is_file()
 
 
 def test_bootstrap_keeps_existing_product_lock_and_test_package_policies(tmp_path):

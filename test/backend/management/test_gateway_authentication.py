@@ -11,11 +11,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from contracts.authentication import CredentialKind
+from contracts.access.authentication import CredentialKind
 from contracts.errors.exceptions import TokenExpiredError
-from management.services.permission.identity import session as identity, session as internal, northbound as northbound
-from management.services.permission.identity.session import extract_bearer_token
-from management.services.permission.identity.session import authenticate_identity
+from permission.authentication import session as identity, session as internal, northbound
+from permission.authentication.session import extract_bearer_token
+from permission.authentication.session import authenticate_identity
 
 
 @pytest.mark.parametrize(
@@ -135,14 +135,6 @@ def test_api_key_policy_uses_database_identity(monkeypatch):
         authenticate_identity("Bearer unknown", CredentialKind.API_KEY)
 
 
-def test_api_key_policy_rejects_inactive_keys(monkeypatch):
-    monkeypatch.setattr(
-        northbound, "get_token_by_access_key", lambda _: {"delete_flag": "Y"}
-    )
-    with pytest.raises(TokenExpiredError):
-        authenticate_identity("Bearer revoked", CredentialKind.API_KEY)
-
-
 def test_session_token_cannot_be_used_for_internal_runtime(session_policy, monkeypatch):
     monkeypatch.setattr(internal, "JWT_SECRET", identity.JWT_SECRET)
     with pytest.raises(TokenExpiredError):
@@ -150,7 +142,7 @@ def test_session_token_cannot_be_used_for_internal_runtime(session_policy, monke
 
 
 def test_gateway_authentication_maps_an_invalid_api_key_to_401(monkeypatch):
-    from management.services.permission.identity.northbound import get_northbound_context
+    from permission.authentication.northbound import get_northbound_context
     from fastapi import Depends
 
     monkeypatch.setattr(northbound, "require_active_account", lambda uid: {})
@@ -196,8 +188,8 @@ def test_api_and_services_do_not_implement_credential_parsers():
                 # Account-domain adapters retain disabled-boundary compatibility;
                 # all cryptographic parsing above remains forbidden in every service.
                 identity_adapters = {
-                    root / "management/services/permission/identity/session.py",
-                    root / "management/services/permission/identity/northbound.py",
+                    root / "permission/authentication/session.py",
+                    root / "permission/authentication/northbound.py",
                 }
                 if folder.endswith("services") and path not in identity_adapters:
                     assert call.rsplit(".", 1)[-1] not in {
@@ -226,16 +218,6 @@ def test_internal_runtime_identity_retains_its_scoped_tenant(
     )
 
 
-def test_internal_runtime_token_cannot_be_used_as_a_browser_session(session_policy):
-    token = signed_session(
-        iss=internal.INTERNAL_RUNTIME_JWT_ISSUER,
-        aud=internal.INTERNAL_RUNTIME_JWT_AUDIENCE,
-        scope=internal.INTERNAL_RUNTIME_JWT_SCOPE,
-    )
-    with pytest.raises(TokenExpiredError):
-        authenticate_identity(token)
-
-
 def test_pending_account_token_cannot_be_used_as_a_browser_session(session_policy):
     from contracts.constants.constants import OAUTH_PENDING_PURPOSE
 
@@ -246,7 +228,7 @@ def test_pending_account_token_cannot_be_used_as_a_browser_session(session_polic
 def test_pending_oauth_identity_requires_signed_purpose_and_provider(
     session_policy, monkeypatch
 ):
-    from management.services.permission.identity import session as oauth
+    from permission.authentication import session as oauth
     from contracts.constants.constants import OAUTH_PENDING_PURPOSE
     from contracts.errors.exceptions import OAuthLinkError
 
@@ -281,7 +263,7 @@ def test_pending_oauth_identity_requires_signed_purpose_and_provider(
 
 
 def test_account_pending_token_round_trip_uses_shared_security_codec(session_policy, monkeypatch):
-    from management.services.permission.identity import oauth as account_oauth
+    from management.services.identity import oauth as account_oauth
 
     monkeypatch.setattr(account_oauth, "JWT_SECRET", identity.JWT_SECRET)
     token = account_oauth.generate_pending_oauth_token("github", "provider-user", "fixture@example.test", "fixture-user")

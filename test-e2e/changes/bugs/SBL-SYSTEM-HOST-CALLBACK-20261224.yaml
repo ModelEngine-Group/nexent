@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-SYSTEM-HOST-CALLBACK-20261224
+  change_type: bugfix
+  bug_id: SBL-SYSTEM-HOST-CALLBACK-20261224
+  title: Preserve host tool callbacks on pre-acquired online SYSTEM containers
+  description: Prepare the Linux host gateway when creating an online SYSTEM owner even if its first lease has no host tools.
+  observed_behavior: A later kernel cannot resolve host.docker.internal when calling read_skill_config on a pre-acquired owner.
+  expected_behavior: The same SYSTEM owner supports later host tool calls without replacing the container.
+  escaped_stage: D5
+  coverage_gap:
+    type: no_gap
+    description: SBL-LATENCY-D5-001 exposed this on Linux. The gateway unit test covered only SESSION owners.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-LATENCY-D5-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox.py::TestBuildDockerExecutorNetworkModes
+    behaviors:
+      - Verify gateway selection on Linux for online SYSTEM owners created before a tool is bound.
+      - Preserve offline, SESSION, Windows and containerized Runtime behavior.
+    reason: Docker Desktop can resolve the host alias even when Linux Engine lacks the mapping.
+  notes: See docs/Developing/runtime-sandbox-on-demand-loading/design.md and SBL-R02.

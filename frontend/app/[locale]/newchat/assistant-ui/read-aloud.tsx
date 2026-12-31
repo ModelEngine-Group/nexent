@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfig } from "@/hooks/useConfig";
+import { isReadAloudConfigured } from "@/lib/dictationConfig";
 import log from "@/lib/logger";
 import { conversationService } from "@/services/conversationService";
 import { TooltipIconButton } from "../ui/tooltip-icon-button";
@@ -33,7 +34,7 @@ const ReadAloudContext = createContext<ReadAloudControls | null>(null);
 export function ReadAloudProvider({ children }: PropsWithChildren) {
   const { t } = useTranslation();
   const { modelConfig } = useConfig();
-  const configured = Boolean(modelConfig?.tts?.modelName?.trim());
+  const configured = isReadAloudConfigured(modelConfig?.tts);
   const [playback, setPlayback] = useState<Playback | null>(null);
   const release = useRef<(() => void) | null>(null);
 

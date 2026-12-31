@@ -125,9 +125,9 @@ journey("PW-RESOURCE-01", async ({ page, contract, expect }) => {
   });
   await contract.step("STEP-06", async () => {
     tabs = await resource.visibleTabs();
-    for (const expected of ["用户", "用户组", "模型", "智能体", "MCP", "Skills", "邀请码"]) expect(tabs).toContain(expected);
+    for (const expected of ["用户", "用户组", "模型", "智能体", "MCP", "技能", "邀请码"]) expect(tabs).toContain(expected);
     if (localKnowledge) expect(tabs).toContain("知识库"); else expect(tabs).not.toContain("知识库");
-    for (const tab of ["用户", "用户组", "模型", "智能体", "MCP", "Skills", "邀请码"]) await resource.openTab(tab);
+    for (const tab of ["用户", "用户组", "模型", "智能体", "MCP", "技能", "邀请码"]) await resource.openTab(tab);
     if (localKnowledge) await resource.openTab("知识库");
     return `role/mode-specific tenant tabs loaded: ${tabs.join(", ")}`;
   });

@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-PARALLEL-TIMEOUT-20261211
+  change_type: bugfix
+  bug_id: CHAT-PARALLEL-TIMEOUT-20261211
+  title: AgentOS preserves positive numeric parallel timeout configuration
+  description: Align the internal binding with the numeric configuration catalog and SDK without coercing invalid values.
+  observed_behavior: Default configuration resolves to 120.0 and strict integer validation fails snapshot compilation before model execution, with planning enabled or disabled.
+  expected_behavior: Positive finite integer or fractional seconds survive preparation and JSON round-trip; booleans, strings, nonpositive and nonfinite values remain invalid.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: Existing preparation tests inject integer timeouts and the rejection test incorrectly treats positive fractional seconds as invalid; no assertion covered the real catalog float representation.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-061, F-059]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGT-025]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve positive finite integer and fractional seconds through strict internal validation and JSON round-trip.
+    - Reject booleans, strings, missing, nonpositive and nonfinite timeout values before execution.
+    test_selectors:
+    - test/backend/contracts/test_parallel_executor_binding.py
+    - test/backend/app/test_agentos_evaluation_compiler.py::test_parallel_executor_rejects_nonpositive_or_coerced_timeout
+    reason: Unit assertions own the numeric contract; existing AGT-025 remains the higher-boundary planning run regression. No duplicate D1 or new formal quota.
+  notes: Design ../nexent-doc/docs/Developing/chat-auto-planning/design.md, local deployment prerequisite defect. AGT-025 execution remains blocked by the dedicated Windows test interpreter policy. Browser reproduction fails before any LLM call. Do not claim live acceptance from standalone compilation.

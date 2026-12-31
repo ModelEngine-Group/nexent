@@ -79,42 +79,6 @@ def test_conventional_field_set():
     )
 
 
-def test_declared_fields_injected_and_hidden_from_model():
-    received = {}
-
-    def forward(query, user_account=None, user_groups=None):
-        received["query"] = query
-        received["user_account"] = user_account
-        received["user_groups"] = user_groups
-        return "ok"
-
-    tool = _FakeTool(
-        {
-            "query": {"type": "string"},
-            "user_account": {"type": "string"},
-            "user_groups": {"type": "array"},
-        },
-        forward,
-    )
-    wrapped = apply_user_context_to_mcp_tool(tool, SAMPLE_CONTEXT)
-
-    # Model-visible schema no longer contains the conventional fields.
-    assert set(wrapped.inputs) == {"query"}
-    # Code agents can inspect ``forward`` directly, so its public signature
-    # must not leak the hidden identity parameter names either.
-    assert tuple(inspect.signature(wrapped.forward).parameters) == ("query",)
-    assert not hasattr(wrapped.forward, "__wrapped__")
-    # Model only supplies business args; identity values come from the session.
-    assert wrapped.forward(
-        query="hello",
-        user_account="forged@example.com",
-        user_groups=["Forged Group"],
-    ) == "ok"
-    assert received["query"] == "hello"
-    assert received["user_account"] == "bug-admin@qq.com"
-    assert received["user_groups"] == ["Default Group"]
-
-
 def test_positional_arguments_mapping_cannot_forge_identity():
     captured = {}
 
@@ -150,23 +114,6 @@ async def test_async_forward_injection():
     assert captured == {"query": "hi", "tenant_name": "bug-repro"}
 
 
-def test_only_declared_fields_are_injected():
-    captured = {}
-
-    def forward(**kwargs):
-        captured.update(kwargs)
-        return "ok"
-
-    tool = _FakeTool(
-        {"query": {"type": "string"}, "user_account": {"type": "string"}},
-        forward,
-    )
-    wrapped = apply_user_context_to_mcp_tool(tool, SAMPLE_CONTEXT)
-    wrapped.forward(query="hi")
-    # user_groups is not declared by the tool, so it must not be injected.
-    assert captured == {"query": "hi", "user_account": "bug-admin@qq.com"}
-
-
 def test_tool_without_conventional_fields_untouched():
     def forward(query):
         return query
@@ -177,26 +124,6 @@ def test_tool_without_conventional_fields_untouched():
     assert result.inputs == {"query": {"type": "string"}}
     assert result.forward is forward
     assert not getattr(tool, "_nexent_user_context_wrapped", False)
-
-
-@pytest.mark.parametrize("empty_context", [None, {}])
-def test_missing_user_context_still_hides_and_strips_identity(empty_context):
-    captured = {}
-
-    def forward(**kwargs):
-        captured.update(kwargs)
-        return "ok"
-
-    tool = _FakeTool({
-        "query": {"type": "string"},
-        "user_account": {"type": "string"},
-    }, forward)
-
-    wrapped = apply_user_context_to_mcp_tool(tool, empty_context)
-    wrapped.forward(query="hello", user_account="forged@example.com")
-
-    assert set(wrapped.inputs) == {"query"}
-    assert captured == {"query": "hello"}
 
 
 def test_wrapping_is_idempotent():

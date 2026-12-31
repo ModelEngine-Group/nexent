@@ -9,11 +9,12 @@ import httpx
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentRunReference
-from contracts.conversation import MessageSource
-from contracts.errors.exceptions import RuntimeServiceUnavailableError, RuntimeUpstreamError
-from management.services.agent import prepared_projection
-from management.services.agent.stream import AssistantMessageProjection
+from agentos.protocol import AgentRunReference
+from contracts.conversation.messages import MessageSource
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from web.server.prepared_projection import _collect_checkpoint
+from management.services.agent.prepared import projection as prepared_projection
+from web.server.message_stream import AssistantMessageProjection
 
 REFERENCE = AgentRunReference(conversation_id=42, run_id="a" * 32)
 
@@ -47,9 +48,9 @@ def test_deferred_summary_receipt_and_next_turn_checkpoint_project_independently
     deferred_summary = {"status": "accepted", "display_id": "deferred:4", "display_scope": "turn_start",
                         "covered_through_message_id": 4, "summary": {"markdown": "Prior facts"},
                         "persist_status": "not_configured", "trigger": "deferred_completed_turn"}
-    prepared_projection._collect_checkpoint(checkpoints, deferred)
-    prepared_projection._collect_checkpoint(checkpoints, {**deferred_summary, "provisional": True})
-    prepared_projection._collect_checkpoint(checkpoints, deferred_summary)
+    _collect_checkpoint(checkpoints, deferred)
+    _collect_checkpoint(checkpoints, {**deferred_summary, "provisional": True})
+    _collect_checkpoint(checkpoints, deferred_summary)
     assert checkpoints == [{"covered_through_message_id": 4, "summary": {"markdown": "Prior facts"},
                             "trigger": "deferred_completed_turn"}]
 

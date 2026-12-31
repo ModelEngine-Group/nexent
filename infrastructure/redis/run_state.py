@@ -1,6 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import hashlib
-import json
 import logging
 import socket
 import time
@@ -278,19 +277,21 @@ class RuntimeStateService:
         return await self._run_managed("creator-lease", self.creator_lease,
                                       user_id, conversation_id, generation, renew)
 
-    def cancel_creator_run(self, user_id, conversation_id, expected_generation=None):
+    def cancel_creator_run(self, user_id, conversation_id, expected_generation=None) -> bool | None:
+        """Cancel the live Creator, or return None when no Creator owns the conversation."""
         if not self.enabled:
-            return False
+            return None
         run_key = self._run_key(user_id, conversation_id)
-        return bool(self.client.eval("""
+        outcome = self.client.eval("""
             local generation = redis.call('HGET', KEYS[1], 'generation')
             if not generation or redis.call('GET', KEYS[2]) ~= generation
-                or redis.call('HGET', KEYS[1], 'status') ~= 'running'
-                or (ARGV[1] ~= '' and ARGV[1] ~= generation) then return 0 end
-            redis.call('SETEX', KEYS[3], ARGV[2], '1')
+                or redis.call('HGET', KEYS[1], 'status') ~= 'running' then return -1 end
+            if ARGV[1] ~= '' and ARGV[1] ~= generation then return 0 end
+            redis.call('SETEX', KEYS[3], ARGV[2], generation)
             return 1
         """, 3, run_key, run_key + ':creator-lease', self._cancel_key(user_id, conversation_id),
-            expected_generation or '', RUNTIME_CANCEL_TTL_SECONDS))
+            expected_generation or '', RUNTIME_CANCEL_TTL_SECONDS)
+        return None if outcome == -1 else bool(outcome)
 
     def register_run(
         self, user_id: str, conversation_id: int | str, message_id: Optional[int] = None, *,

@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: WB-KB-CITATION-REUSE-20261128
+  change_type: bugfix
+  bug_id: WB-KB-CITATION-REUSE-20261128
+  title: Reuse citation IDs across workbench knowledge searches
+  description: Preserve physical hit identity through the Runtime tool bridge and publish each citation once per tool instance.
+  observed_behavior: Two searches in workbench conversation 295 assigned six citation IDs to three physical knowledge hits and published the same image twice.
+  expected_behavior: Each search returns its own ranking. Previously cited hits reuse their IDs, and the sources panel receives each hit and each selected image once.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The local knowledge browser journey checks real retrieval but does not force two tool queries to return the same hit identities.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-065, V5-PW-KB-LOCAL-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [PW-KB-LOCAL-01]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Repeated physical hits retain their citation IDs across changed query rankings.
+      - Distinct chunk identities remain separate even when their text matches.
+      - An image selected on a later call is published once with its original ID.
+    test_selectors:
+      - test/backend/services/test_runtime_knowledge_tool.py::test_repeated_search_reuses_citations_and_only_publishes_new_sources
+    reason: Tool tests exercise the physical-identity bridge and observer events. The saved conversation payload also allows deterministic replay with the deployed dependencies.
+  notes: 'Design: nexent-doc/docs/Developing/runtime-local-knowledge-citations/design.md. The replay uses saved events and read-only Elasticsearch lookups; it does not rewrite the original conversation.'

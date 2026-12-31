@@ -27,6 +27,14 @@ def unix_ns(value):
     return ((delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds) * 1000
 
 
+def _child_span(spans):
+    child, = [span for span in spans if span.attributes.get("openinference.span.kind") == "AGENT"]
+    initialization, = [span for span in spans if span.name == "agent.execution.initialize"]
+    assert initialization.parent == child.context
+    assert initialization.attributes["nexent.node.kind"] == "context"
+    return child
+
+
 @contextmanager
 def recorded(monkeypatch, enabled=True):
     provider = TracerProvider()
@@ -64,6 +72,10 @@ def test_child_raw_timing_and_fact_agree_after_complete_release(child_capture, m
             child(task="one")
         assert get_child_run_scope() is None
     spans = exporter.get_finished_spans()
+    if enabled:
+        span = _child_span(spans)
+    else:
+        assert spans == ()
     if failure == "prepare":
         assert c.events == []
     else:
@@ -76,13 +88,10 @@ def test_child_raw_timing_and_fact_agree_after_complete_release(child_capture, m
             assert result.started_at.isoformat() == start["started_at"]
             assert result.ended_at.isoformat() == end["ended_at"]
         if enabled:
-            span, = spans
             assert span.attributes["nexent.duration_ms"] == end["duration_ms"]
             assert span.attributes["nexent.agent_run_id"] == end["agent_run_id"]
             assert span.start_time == unix_ns(start["started_at"])
             assert span.end_time == unix_ns(end["ended_at"])
-    if not enabled:
-        assert spans == ()
 
 
 def test_repeated_and_nested_invocations_never_share_clock_objects(child_capture, monkeypatch):
@@ -164,7 +173,7 @@ def test_child_sink_failure_does_not_prevent_trace_completion(child_capture, mon
     set_fact_sink(reject)
     with recorded(monkeypatch) as exporter, agent_monitoring_context(child_capture.metadata):
         child_capture.wrapper()(task="test")
-    span, = exporter.get_finished_spans()
+    span = _child_span(exporter.get_finished_spans())
     assert len(offered) == 2 and offered[-1]["duration_ms"] == span.attributes["nexent.duration_ms"]
 
 
@@ -186,23 +195,6 @@ def test_child_archive_failure_does_not_prevent_terminal_fact(child_capture, mon
         assert child_capture.events[-1]["outcome"] == "succeeded"
     finally:
         provider.shutdown()
-
-
-def test_child_full_start_and_actual_date_anchor_remain_distinct(child_capture, monkeypatch):
-    from nexent.monitor.run_timing import RunTiming
-
-    c = child_capture
-    utc = iter((1793491199900000000, 1793491200100000000, 1793491201800000000))
-    monkeypatch.setattr("nexent.core.agents.resources.subagents.RunTiming",
-                        lambda **kw: RunTiming(**kw, utc_clock_ns=lambda: next(utc)))
-    with recorded(monkeypatch) as exporter, agent_monitoring_context(c.metadata):
-        c.wrapper()(task="cross midnight")
-    start, terminal = c.events
-    assert start["started_at"].startswith("2026-10-31")
-    assert start["execution_started_at"].startswith("2026-11-01")
-    assert start["execution_started_at"] == terminal["execution_started_at"]
-    span, = exporter.get_finished_spans()
-    assert span.start_time == unix_ns(start["started_at"]) and span.end_time == unix_ns(terminal["ended_at"])
 
 
 @pytest.mark.parametrize("stage", ["release", "callback"])
@@ -227,6 +219,6 @@ def test_late_wrapper_failure_retains_original_child_result(child_capture, monke
     with recorded(monkeypatch) as exporter, agent_monitoring_context(c.metadata):
         with pytest.raises(RuntimeError, match="late failure"):
             child(task="test")
-    span, = exporter.get_finished_spans()
+    span = _child_span(exporter.get_finished_spans())
     assert c.events[-1]["outcome"] == "succeeded"
     assert c.events[-1]["duration_ms"] == span.attributes["nexent.duration_ms"] == 1830

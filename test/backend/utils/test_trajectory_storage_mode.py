@@ -6,9 +6,9 @@ import runpy
 from types import SimpleNamespace
 
 import pytest
-from infrastructure.trace.trajectory_io import TrajectoryConflict
-from infrastructure.trace.trajectory_runtime import create_local_processor
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from nexent.monitor.trajectory.io import TrajectoryConflict
+from runtime.execution.trajectory_capture import create_local_processor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 
 
 @pytest.mark.parametrize("mode", ["single_node", "shared_directory"])
@@ -104,7 +104,7 @@ def test_environment_rejects_unsupported_modes(monkeypatch, raw):
 
 def test_capture_maintenance_and_query_receive_the_same_mode(tmp_path, monkeypatch):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     TrajectoryFileStore.provision(tmp_path, storage_mode="shared_directory")
     values = {

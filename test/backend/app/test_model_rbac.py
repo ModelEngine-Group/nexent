@@ -3,7 +3,7 @@
 """RBAC coverage tests for model management endpoints.
 
 Verifies that mutating /model/* endpoints reject the DEV role (which only
-holds model:read), read endpoints stay accessible to DEV, and the
+holds model:view), read endpoints stay accessible to DEV, and the
 /manage/* endpoints accept SU for any tenant plus ADMIN for its own tenant
 only.
 """
@@ -50,13 +50,13 @@ def _make_client(mocker, role: str, granted_permissions: set) -> TestClient:
         services_vdb_mod.get_vector_db_core = _get_vector_db_core
         _sys.modules["management.services.knowledge_base.service"] = services_vdb_mod
 
-    from management.api.model.model_managment import router
-    from management.services.permission.identity.session import authenticate
-    from permissions.models import CurrentUser
+    from management.api.model.management import router
+    from permission.authentication.session import authenticate
+    from permission.authorization.models import CurrentUser
 
     mocker.patch(
-        'permissions.depends.has_permission',
-        side_effect=lambda _role, permission: permission in granted_permissions,
+        'permission.authorization.dependencies.has_permission',
+        side_effect=lambda _role, permission, tenant_id=None: permission in granted_permissions,
     )
 
     app = FastAPI()
@@ -66,9 +66,9 @@ def _make_client(mocker, role: str, granted_permissions: set) -> TestClient:
     return TestClient(app)
 
 
-# DEV holds only model:read in role_permission_t seeds.
-_DEV_PERMISSIONS = {"model:read"}
-_ADMIN_PERMISSIONS = {"model:create", "model:read", "model:update", "model:delete"}
+# DEV holds only model:view in role_permission_t seeds.
+_DEV_PERMISSIONS = {"model:view"}
+_ADMIN_PERMISSIONS = {"model:create", "model:view", "model:edit", "model:delete"}
 
 
 @pytest.fixture
@@ -93,7 +93,7 @@ auth_header = {"Authorization": "Bearer rbac_token"}
 @pytest.mark.asyncio
 async def test_dev_cannot_create_model(dev_client, mocker):
     mocker.patch(
-        'management.api.model.model_managment.create_model_for_tenant',
+        'management.api.model.management.create_model_for_tenant',
         return_value={"auto_configured_defaults": []},
     )
     response = dev_client.post(
@@ -145,7 +145,7 @@ async def test_dev_cannot_healthcheck_model(dev_client):
 @pytest.mark.asyncio
 async def test_dev_can_read_model_list(dev_client, mocker):
     mocker.patch(
-        'management.api.model.model_managment.list_models_for_tenant',
+        'management.api.model.management.list_models_for_tenant',
         return_value=[],
     )
     response = dev_client.get("/model/list", headers=auth_header)
@@ -155,7 +155,7 @@ async def test_dev_can_read_model_list(dev_client, mocker):
 @pytest.mark.asyncio
 async def test_dev_can_read_llm_list(dev_client, mocker):
     mocker.patch(
-        'management.api.model.model_managment.list_llm_models_for_tenant',
+        'management.api.model.management.list_llm_models_for_tenant',
         return_value=[],
     )
     response = dev_client.get("/model/llm_list", headers=auth_header)
@@ -165,11 +165,11 @@ async def test_dev_can_read_llm_list(dev_client, mocker):
 @pytest.mark.asyncio
 async def test_admin_can_create_model(admin_client, mocker):
     mocker.patch(
-        'management.api.model.model_managment.create_model_for_tenant',
+        'management.api.model.management.create_model_for_tenant',
         return_value={"auto_configured_defaults": []},
     )
     mocker.patch(
-        'management.api.model.model_managment.pop_capacity_accept_signal',
+        'management.api.model.management.pop_capacity_accept_signal',
         return_value=None,
     )
     response = admin_client.post(
@@ -192,7 +192,7 @@ async def test_admin_cannot_access_foreign_tenant_manage_endpoints(admin_client,
     """ADMIN shares the SU model seeds, so cross-tenant manage/* calls must be
     rejected by the role+tenant scope check rather than by permission strings."""
     mocker.patch(
-        'management.api.model.model_managment.list_models_for_admin',
+        'management.api.model.management.list_models_for_admin',
         return_value={"models": [], "total": 0},
     )
     response = admin_client.post(
@@ -207,7 +207,7 @@ async def test_admin_cannot_access_foreign_tenant_manage_endpoints(admin_client,
 async def test_admin_cannot_mutate_foreign_tenant_models(admin_client, mocker):
     """The own-tenant allowance must not extend to mutating endpoints either."""
     mock_update = mocker.patch(
-        'management.api.model.model_managment.update_single_model_for_tenant',
+        'management.api.model.management.update_single_model_for_tenant',
         return_value=None,
     )
     response = admin_client.post(
@@ -229,7 +229,7 @@ async def test_admin_can_list_own_tenant_models(admin_client, mocker):
     passes the caller's own tenant_id. Regression: manage/list used to be
     SU-only, so the Models tab rendered an empty table for ADMIN."""
     mock_list = mocker.patch(
-        'management.api.model.model_managment.list_models_for_admin',
+        'management.api.model.management.list_models_for_admin',
         return_value={"models": [], "total": 0},
     )
     response = admin_client.post(
@@ -247,7 +247,7 @@ async def test_admin_can_list_own_tenant_models(admin_client, mocker):
 async def test_admin_can_mutate_own_tenant_models(admin_client, mocker):
     """Create/update/delete of the ADMIN's own tenant models stay available."""
     mock_update = mocker.patch(
-        'management.api.model.model_managment.update_single_model_for_tenant',
+        'management.api.model.management.update_single_model_for_tenant',
         return_value=None,
     )
     response = admin_client.post(
@@ -264,11 +264,10 @@ async def test_admin_can_mutate_own_tenant_models(admin_client, mocker):
 
 
 @pytest.mark.asyncio
-async def test_dev_cannot_access_own_tenant_manage_endpoints(dev_client, mocker):
-    """DEV holds model:read and passes require(), so the scope check is the only
-    thing keeping it off the manage surface -- even for its own tenant."""
+async def test_dev_can_list_own_tenant_models_but_not_manage_them(dev_client, mocker):
+    """model:view opens the tenant model list; write endpoints stay ADMIN-only."""
     mock_list = mocker.patch(
-        'management.api.model.model_managment.list_models_for_admin',
+        'management.api.model.management.list_models_for_admin',
         return_value={"models": [], "total": 0},
     )
     response = dev_client.post(
@@ -276,15 +275,15 @@ async def test_dev_cannot_access_own_tenant_manage_endpoints(dev_client, mocker)
         json={"tenant_id": "rbac_tenant", "page": 1, "page_size": 10},
         headers=auth_header,
     )
-    assert response.status_code == HTTPStatus.FORBIDDEN
-    mock_list.assert_not_awaited()
+    assert response.status_code == HTTPStatus.OK
+    mock_list.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_su_can_access_manage_endpoints(su_client, mocker):
     """SU may target any tenant, including one that is not its own."""
     mocker.patch(
-        'management.api.model.model_managment.list_models_for_admin',
+        'management.api.model.management.list_models_for_admin',
         return_value={"models": [], "total": 0},
     )
     response = su_client.post(
@@ -298,9 +297,33 @@ async def test_su_can_access_manage_endpoints(su_client, mocker):
 @pytest.mark.asyncio
 async def test_retired_speed_role_cannot_access_models(mocker):
     client = _make_client(mocker, "SPEED", set())
-    list_models = mocker.patch("management.api.model.model_managment.list_models_for_tenant")
+    list_models = mocker.patch("management.api.model.management.list_models_for_tenant")
 
     response = client.get("/model/list", headers=auth_header)
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     list_models.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_model_use_only_role_can_read_model_and_llm_lists(mocker):
+    """A use-only custom role reads model lists; regression for the develop
+    merge dropping the MODEL_USE_PERMISSION alternative on /list and /llm_list."""
+    client = _make_client(mocker, "R10043", {"model:use"})
+    mocker.patch("management.api.model.management.list_models_for_tenant", return_value=[])
+    mocker.patch("management.api.model.management.list_llm_models_for_tenant", return_value=[])
+
+    assert client.get("/model/list", headers=auth_header).status_code == HTTPStatus.OK
+    assert client.get("/model/llm_list", headers=auth_header).status_code == HTTPStatus.OK
+
+
+@pytest.mark.asyncio
+async def test_role_without_view_or_use_cannot_read_model_lists(mocker):
+    client = _make_client(mocker, "R10040", set())
+    list_models = mocker.patch("management.api.model.management.list_models_for_tenant")
+    list_llm = mocker.patch("management.api.model.management.list_llm_models_for_tenant")
+
+    assert client.get("/model/list", headers=auth_header).status_code == HTTPStatus.FORBIDDEN
+    assert client.get("/model/llm_list", headers=auth_header).status_code == HTTPStatus.FORBIDDEN
+    list_models.assert_not_called()
+    list_llm.assert_not_called()

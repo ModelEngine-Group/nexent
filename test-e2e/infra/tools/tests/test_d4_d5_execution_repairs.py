@@ -236,6 +236,7 @@ function load(relative) {
  const src=ts.transpileModule(fs.readFileSync(REPO+'/'+relative,'utf8'), {
   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const localRequire=(name)=> name==='playwright/test' ? require(PACKAGE+'/test') :
+  name === '../runner/assets' ? load('test-e2e/infra/automation/d4/runner/assets.ts') :
   name.includes('runtime-config') ? {appPath:x=>x} : require(name);
  new Function('require','module','exports',src)(localRequire,mod,mod.exports);
  return mod.exports;
@@ -245,10 +246,14 @@ function load(relative) {
  try {
   const page=await browser.newPage();
   const {ChatPage}=load('test-e2e/infra/automation/d4/pages/chat.page.ts');
-  const mockHistory=(data,code=0,status=200)=>new ChatPage({request:{get:async(path)=>{
-   assert.equal(path,'/api/conversation/7');
-   return {status:()=>status,json:async()=>({code,data})};
-  }}});
+  await page.route('http://fixture.invalid/', route=>route.fulfill({contentType:'text/html',body:'<body></body>'}));
+  await page.goto('http://fixture.invalid/');
+  let response;
+  await page.route('http://fixture.invalid/api/conversation/7', route=>route.fulfill(response));
+  const mockHistory=(data,code=0,status=200)=>{
+   response={status,json:{code,data}};
+   return new ChatPage(page);
+  };
   assert.equal(await mockHistory([{conversation_id:'7',conversation_title:'manual'}]).persistedThreadTitle(7),'manual');
   await assert.rejects(mockHistory({conversation_title:'manual'}).persistedThreadTitle(7));
   await assert.rejects(mockHistory([]).persistedThreadTitle(7));
@@ -322,6 +327,7 @@ function load(relative) {
    function render(query=''){const rows=document.querySelector('#rows');rows.replaceChildren();
     for(const name of names.filter(n=>n.includes(query)).slice(0,8)){
      const row=document.createElement('div');const text=document.createElement('span');text.textContent=name;
+     row.setAttribute('data-model-row','');text.dataset.testid='model-display-name';
      const button=document.createElement('button');button.textContent='编辑';
      button.onclick=()=>document.querySelector('[role=dialog]').hidden=false;
      row.append(text,button);rows.append(row);}}

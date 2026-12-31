@@ -18,7 +18,8 @@ case:
     and Skill service with controlled external boundaries.
   preconditions:
   - Ephemeral loopback HTTP server runs the product Skill router/service with controlled
-    authentication and storage; no shared assets.
+    authentication and storage. The visible Skill has a database configuration
+    and no local Skill directory. The test owns its temporary storage root.
   test_data:
     profile: mock
   steps:
@@ -29,6 +30,7 @@ case:
       Default full mode omits content and retains tool_ids; explicit include_content=true
       returns content in full mode only. Mount mode omits both fields and all tool
       relation queries, regardless of include_content; its payload is smaller.
+      Both views preserve the required Exa API Key schema and stored defaults.
   - order: 2
     action: Request mount mode without authentication, with an invalid view, and with
       empty storage.

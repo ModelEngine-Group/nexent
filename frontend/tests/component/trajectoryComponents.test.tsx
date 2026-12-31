@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { MemoryRouter } from "react-router";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -59,7 +60,9 @@ const auth = vi.mocked(useAuthorizationContext);
 function wrapper({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={new QueryClient()}>
-      <App>{children}</App>
+      <MemoryRouter>
+        <App>{children}</App>
+      </MemoryRouter>
     </QueryClientProvider>
   );
 }
@@ -531,6 +534,7 @@ describe("node details and bounded body reads", () => {
         max_tokens: 1024,
         messages: [{ role: "user", content: "你好" }],
       });
+      await waitFor(() => expect(api.content).toHaveBeenCalledOnce());
       await act(async () =>
         resolve({
           text,
@@ -570,12 +574,13 @@ describe("node details and bounded body reads", () => {
     );
     expect(view.container.querySelector("pre code")).toBeNull();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    const text = JSON.stringify({ max_tokens: 2048 });
     api.content.mockResolvedValueOnce({
-      text: '{"max_tokens":2048}',
+      text,
       offset: 0,
-      next_offset: 18,
-      byte_count: 18,
-      char_count: 18,
+      next_offset: text.length,
+      byte_count: text.length,
+      char_count: text.length,
       complete: true,
       offset_unit: "utf8_bytes",
     });
@@ -775,7 +780,11 @@ describe("summary, facets and drawer", () => {
     });
     render(
       <TrajectoryDrawer
-        row={{ ...record, root_agent_name: "Removed Agent", root_agent_deleted: true }}
+        row={{
+          ...record,
+          root_agent_name: "Removed Agent",
+          root_agent_deleted: true,
+        }}
         onClose={vi.fn()}
       />,
       { wrapper }
@@ -974,7 +983,7 @@ describe("administrator page and cleanup confirmation", () => {
     expect(api.cleanup.mock.calls[1][1]).toBe("next");
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
-  it.each(["0", "31", ""])(
+  it.each(["0", "366", ""])(
     "blocks manual cleanup for invalid %s days",
     (value) => {
       render(<CleanupDialog onClose={vi.fn()} onComplete={vi.fn()} />, {
@@ -1073,7 +1082,7 @@ describe("administrator page and cleanup confirmation", () => {
     );
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
-  it("requires confirmation, validates days and keeps partial batch completion visible", async () => {
+  it.each([1, 365])("confirms %s days with pending runs", async (value) => {
     api.cleanup.mockResolvedValue({
       cutoff_at: "2026-11-03T01:00:00Z",
       scanned_runs: 5,
@@ -1098,7 +1107,7 @@ describe("administrator page and cleanup confirmation", () => {
     expect(
       screen.getByRole("button", { name: "trajectory.confirmCleanup" })
     ).toBeDisabled();
-    await userEvent.type(days, "7");
+    await userEvent.type(days, String(value));
     await userEvent.click(
       screen.getByRole("button", { name: "trajectory.confirmCleanup" })
     );
@@ -1106,7 +1115,7 @@ describe("administrator page and cleanup confirmation", () => {
     expect(
       screen.queryByText("trajectory.cleanupDone")
     ).not.toBeInTheDocument();
-    expect(api.cleanup.mock.calls[0][0]).toBe(7);
+    expect(api.cleanup.mock.calls[0][0]).toBe(value);
     expect(complete).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(

@@ -8,10 +8,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.agentos import AgentRunReference
-from contracts.conversation import MessageSource
-from management.services.agent import prepared_projection, prepared_turn
-from runtime.agentos import prepared_run
+from agentos.protocol import AgentRunReference
+from contracts.conversation.messages import MessageSource
+from contracts.conversation.metrics import PENDING_TURN_METRICS
+from management.services.agent.prepared import projection as prepared_projection
+from management.services.agent.prepared import turn as prepared_turn
+from runtime.agentos.prepared import run as prepared_run
 from ..app.test_agentos_prepared_run import ACTOR, payload, runtime
 from .test_agentos_conversation_projection import response
 
@@ -51,7 +53,7 @@ def capture(runtime, payload, mocker):
 
         if not public:
             return await finish(turn, client)
-        mocker.patch.object(prepared_turn, "_finish_projection", side_effect=finish)
+        mocker.patch.object(prepared_turn, "finish_conversation_projection", side_effect=finish)
         output = await prepared_turn._stream_turn(turn, client)
         return b"".join([chunk async for chunk in output.body_iterator])
 
@@ -79,7 +81,7 @@ async def test_execution_fact_gets_real_unit_index_and_commits_without_public_ss
 
     units = capture.persist.call_args.kwargs["message_units"]
     assert capture.persist.call_args.kwargs["assistant_message_id"] == 4242
-    assert [unit["type"] for unit in units] == ["execution_result", "final_answer"]
+    assert [unit["type"] for unit in units] == ["execution_result", "final_answer", PENDING_TURN_METRICS]
     fact = units[0]
     assert (fact["unit_index"], fact["invocation_id"], fact["tool_call_id"]) == (0, invocation, "actual-call")
     assert json.loads(fact["unit_content"]) == {"content": "<OUTPUT>masked *** result</OUTPUT>", "summary": "safe summary"}
@@ -87,6 +89,7 @@ async def test_execution_fact_gets_real_unit_index_and_commits_without_public_ss
     assert observed["key"].encode() not in b"".join(capture.frames)
     assert b"agentos_execution_fact" in b"".join(capture.frames)
     assert b"agentos_execution" not in public and b"masked *** result" not in public
+    assert PENDING_TURN_METRICS.encode() not in public
     assert b'"content":"done"' in public
     record = observed["record"]
     assert record.reference.endswith("/execution:1")
@@ -103,7 +106,9 @@ async def test_unregistered_or_repeated_execution_key_cannot_create_public_facts
 
     public = await capture.run(source)
 
-    assert [unit["type"] for unit in capture.persist.call_args.kwargs["message_units"]] == ["execution_result", "final_answer"]
+    assert [unit["type"] for unit in capture.persist.call_args.kwargs["message_units"]] == [
+        "execution_result", "final_answer", PENDING_TURN_METRICS,
+    ]
     assert b"unknown-key" not in b"".join(capture.frames)
     assert b"only once" not in public
 

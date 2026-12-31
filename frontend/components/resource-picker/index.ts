@@ -34,7 +34,6 @@ export type {
   ResourcePickerTab,
   ResourceRowItem,
   SelectedItem,
-  TagOption,
 } from "./types";
 export { ResourceDrawer, type ResourceDrawerProps } from "./ResourceDrawer";
 export {

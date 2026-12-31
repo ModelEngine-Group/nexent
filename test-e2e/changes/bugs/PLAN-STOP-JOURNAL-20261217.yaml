@@ -1,0 +1,48 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-STOP-JOURNAL-20261217
+  change_type: bugfix
+  bug_id: PLAN-STOP-JOURNAL-20261217
+  title: Settle accepted event writes before producer cancellation
+  description: Cancellation settles its accepted managed I/O write before final statistics
+    or terminal repair; reload preserves actual progress.
+  observed_behavior: A stopped plan run retained journal indices 720, 722 and terminal
+    723; absent 721 prevented strict history projection.
+  expected_behavior: Cancellation settles its accepted managed I/O write before final
+    statistics or terminal repair; reload preserves actual progress.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: A stopped plan run retained journal indices 720, 722 and terminal
+      723; absent 721 prevented strict history projection.
+  feature_contract_changed: false
+  affected_features:
+    existing:
+    - V5-PW-CHAT-03
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - PW-CHAT-03
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Single and repeated cancellation cannot let final statistics overtake the event
+      write.
+    - Cancellation still propagates after ordered writes; ordinary write errors propagate
+      without hidden retry.
+    - Reuse persistent producer lifecycle tests and real Stop/history/reload journey.
+    reason: Focused regressions failed against the unchanged product baseline; existing
+      real-runtime Cases provide independent higher-boundary evidence.
+    test_selectors:
+    - test/backend/app/test_agentos_prepared_event_cancellation.py
+    - test/backend/app/test_agentos_prepared_run.py
+  notes: No new D1 quota. Reuse configured tenant administrator/model and Case-owned
+    resources; official runner owns service preparation, cleanup, dual-core switching
+    and restoration. Preserve prompt-led approval detection and all existing acceptance
+    requirements. No approval state machine, Dockerfile, global timeout, DNS, proxy
+    or TLS changes.

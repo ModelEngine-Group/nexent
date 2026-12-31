@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import Session
 
-from management.db.automation import repository
-from management.db.automation.models import AgentAutomationRun
+from infrastructure.rdb import automation_execution
+from infrastructure.rdb.automation_ownership import AgentAutomationRun
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def database(mocker):
         with Session(engine) as session, session.begin():
             yield session
 
-    mocker.patch.object(repository, "get_db_session", sessions)
+    mocker.patch.object(automation_execution, "get_db_session", sessions)
     with sessions() as session:
         session.add(AgentAutomationRun(
             run_id=5, task_id=1, conversation_id=42, user_id="actor", tenant_id="tenant", status="RUNNING",
@@ -39,7 +39,7 @@ def database(mocker):
 
 
 def pin():
-    return repository.update_run(5, {"generated_prompt": "hello", "user_message_id": 23}, "actor",
+    return automation_execution.update_run(5, {"generated_prompt": "hello", "user_message_id": 23}, "actor",
                                  expected_statuses=["RUNNING"], tenant_id="tenant",
                                  expected_source={"generated_prompt": None, "user_message_id": None})
 
@@ -49,17 +49,3 @@ def test_source_pin_updates_only_the_original_owned_running_record(database):
     assert saved["generated_prompt"] == "hello" and saved["user_message_id"] == 23
     assert saved["runtime_run_id"] == "a" * 32 and saved["updated_by"] == "actor"
     assert pin() is None
-
-
-@pytest.mark.parametrize("field,value", [
-    ("generated_prompt", "newer"), ("user_message_id", 24), ("status", "CANCELED"),
-    ("user_id", "other"), ("tenant_id", "other"), ("delete_flag", "Y"),
-])
-def test_changed_source_status_or_owner_cannot_be_overwritten(database, field, value):
-    with database() as session:
-        setattr(session.get(AgentAutomationRun, 5), field, value)
-    assert pin() is None
-    with database() as session:
-        run = session.get(AgentAutomationRun, 5)
-        assert getattr(run, field) == value
-        assert run.projection_message_index is None

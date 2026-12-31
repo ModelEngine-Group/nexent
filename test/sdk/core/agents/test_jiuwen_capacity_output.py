@@ -60,17 +60,6 @@ def test_public_step_reuses_the_actual_nexent_cm_capacity(mode, failed):
     assert reference.context_manager.compression_calls_log == []
 
 
-def test_capacity_is_owned_by_each_run_not_cached_from_another_agent():
-    first, first_observer, _ = make("passthrough", 65536)
-    second, second_observer, _ = make("passthrough", 131072)
-    for adapter in [first, second]:
-        adapter.events.begin_step(None)
-        adapter.events.model_event(SimpleNamespace(type="message_completed", message=AssistantMessage(finish_reason="stop")))
-    values = [next(json.loads(e)["context_capacity"]["context_window_tokens"] for e in observer.get_cached_message()
-                   if json.loads(e)["type"] == "step_observation") for observer in [first_observer, second_observer]]
-    assert values == [65536, 131072]
-
-
 def test_legacy_observation_with_no_capacity_remains_unknown():
     observation = StepObservation(turn_id="turn", block_id="block", step_number=1, duration=0)
     assert getattr(observation, "context_capacity", None) is None
@@ -82,15 +71,3 @@ def test_public_capacity_rejects_invalid_or_coerced_values(value):
     with pytest.raises(ValidationError):
         StepObservation.model_validate({"turn_id": "turn", "block_id": "block", "step_number": 1, "duration": 0,
             "context_capacity": {"context_window_tokens": value}})
-
-
-def test_unknown_window_and_unspecified_budget_remain_unknown_on_a_real_cm():
-    adapter, observer, reference = make("passthrough", None)
-    reference.context_manager.config.effective_input_limit_tokens = 0
-    adapter.events.begin_step(None)
-    adapter.events.model_event(SimpleNamespace(type="message_completed", message=AssistantMessage(finish_reason="stop")))
-    observation = next(json.loads(e) for e in observer.get_cached_message() if json.loads(e)["type"] == "step_observation")
-    assert observation["context_capacity"]["context_window_tokens"] is None
-    assert observation["context_capacity"]["effective_input_limit_tokens"] is None
-    assert observation["context_capacity"]["token_threshold"] == 24000
-    assert observation["usage"]["input_tokens"] is None

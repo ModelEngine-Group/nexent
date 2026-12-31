@@ -8,7 +8,10 @@ import { registerReadyAsset, resolveReadyAsset } from "../runner/assets";
 
 /** A path or a full setFiles payload (name/mimeType/buffer). */
 type AttachmentPayload = string | Parameters<FileChooser["setFiles"]>[0];
-type CompletionOptions = { confirmAbortedRunInHistory?: boolean };
+type CompletionOptions = {
+  confirmAbortedRunInHistory?: boolean;
+  requireCompletionIndicator?: boolean;
+};
 
 class ChatCompletionTimeoutError extends Error {
   constructor(phase: string, timeout: number) {
@@ -87,7 +90,7 @@ export class ChatPage {
       has: this.page.getByText(displayName, { exact: true }),
     });
     await expect(card).toHaveCount(1);
-    await this.dismissMissingEmbeddingWarning();
+    await this.dismissMissingEmbeddingWarning(1500);
     await card.click();
     // Landing selection is complete when the discover page is replaced by
     // the conversation view with a usable composer.
@@ -95,8 +98,13 @@ export class ChatPage {
     await expect(this.page.locator("[data-workbench-composer], .aui-lexical-input")).toBeVisible();
   }
 
-  private async dismissMissingEmbeddingWarning(): Promise<void> {
+  private async dismissMissingEmbeddingWarning(waitMs = 0): Promise<void> {
     const warning = this.page.getByRole("dialog", { name: /Embedding model not configured|尚未配置向量模型/ });
+    if (waitMs > 0) {
+      // The warning can render just after the search results; give it a
+      // bounded window before the card click, otherwise the modal intercepts it.
+      await warning.waitFor({ state: "visible", timeout: waitMs }).catch(() => undefined);
+    }
     if (await warning.isVisible()) {
       await warning.getByRole("button", { name: /^(关闭|Close)$/, exact: true }).click();
       await expect(warning).toBeHidden();
@@ -123,18 +131,6 @@ export class ChatPage {
     await this.page.locator('[data-slot="model-selector-item"]')
       .filter({ has: this.page.getByText(displayName, { exact: true }) }).click();
     await expect(trigger.getByText(displayName, { exact: true })).toBeVisible();
-  }
-
-  async selectMode(mode: "规划" | "执行"): Promise<void> {
-    const label = `${mode}模式`;
-    const trigger = this.page.getByRole("button", { name: /^(规划|执行)模式$/, exact: true })
-      .and(this.page.locator('button[aria-haspopup="dialog"]'));
-    await expect(trigger).toBeVisible();
-    if ((await trigger.innerText()).trim() !== label) {
-      await trigger.click();
-      await this.page.getByRole("dialog").getByRole("button", { name: label, exact: true }).click();
-    }
-    await expect(trigger).toHaveText(label);
   }
 
   /** Poll the composer until its text matches, for async transcription and streamed input. */
@@ -184,6 +180,12 @@ export class ChatPage {
       await this.page.waitForTimeout(1000);
     }
     this.stoppedConversationId = undefined;
+    await this.trackRunResponse(response, expectedUserCount);
+    await expect(this.assistantMessages()).toHaveCount(before + 1, { timeout: 120_000 });
+    return this.assistantMessages().nth(before);
+  }
+
+  async trackRunResponse(response: Response, expectedUserCount: number): Promise<void> {
     if (!response.ok() || !(response.headers()["content-type"] || "").includes("text/event-stream")) {
       const error = new Error(`Agent run did not return an accepted SSE response: HTTP ${response.status()}`);
       error.name = "ProductFailure";
@@ -203,8 +205,6 @@ export class ChatPage {
       this.lastRunConversationId = conversationId;
       this.lastServerConversationId = conversationId;
     }
-    await expect(this.assistantMessages()).toHaveCount(before + 1, { timeout: 120_000 });
-    return this.assistantMessages().nth(before);
   }
 
   currentConversationId(): number {
@@ -273,10 +273,12 @@ export class ChatPage {
     };
     const uiTimeout = () => remaining("UI completion");
     const last = this.assistantMessages().last();
-    await expect(last).toContainText(/已完成|Completed|失败|Error/i, { timeout: uiTimeout() });
+    // The terminal badge is separate from model text, which may itself mention thinking.
+    const indicator = options.requireCompletionIndicator
+      ? this.completionIndicator(last)
+      : this.terminalIndicator(last);
+    await expect(indicator).toBeVisible({ timeout: uiTimeout() });
     await expect(this.stopControl()).toHaveCount(0, { timeout: uiTimeout() });
-    await expect.poll(async () => (await last.innerText()).trim(), { timeout: uiTimeout() })
-      .not.toMatch(/Thinking\.\.\.|思考中/);
     await expect.poll(async () => {
       const { ok, status, payload } = await this.readConversation(this.currentConversationId());
       if (!ok) return `history_unavailable_${status}`;
@@ -284,7 +286,8 @@ export class ChatPage {
       if (history?.streaming_message?.status === "streaming") return "streaming";
       const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
       return assistant?.status || "missing";
-    }, { timeout: uiTimeout(), intervals: [500, 1000, 2000] }).toMatch(/^(stopped|completed|failed)$/);
+    }, { timeout: remaining("persisted completion"), intervals: [500, 1000, 2000] })
+      .toMatch(options.requireCompletionIndicator ? /^completed$/ : /^(stopped|completed|failed)$/);
     const run = this.lastRunResponse;
     if (options.confirmAbortedRunInHistory && run?.request().failure()?.errorText === "net::ERR_ABORTED") {
       await this.confirmAbortedTurn(run, Math.min(30_000, remaining("persisted completion")));
@@ -325,9 +328,12 @@ export class ChatPage {
     return message;
   }
 
+  private terminalIndicator(message: Locator): Locator {
+    return message.locator('[data-slot="aui_assistant-message-completion-indicator"]');
+  }
+
   private completionIndicator(message = this.assistantMessages().last()): Locator {
-    return message.locator('[data-slot="aui_assistant-message-completion-indicator"]')
-      .getByText(/^(已完成|Completed?)$/);
+    return this.terminalIndicator(message).getByText(/^(已完成|Completed?)$/);
   }
 
   async waitForDisplayedCompletion(message = this.assistantMessages().last()): Promise<void> {

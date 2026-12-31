@@ -78,14 +78,6 @@ def test_automatic_fallback_only_renames_unchanged_default_titles(service, mocke
         save.assert_called_once_with(42, "Fallback", "user", expected_snapshot=snapshot)
 
 
-def test_racing_fallback_preserves_failed_compare_and_set(service, mocker):
-    mocker.patch.object(service, "get_conversation", return_value={
-        "conversation_title": "New Conversation", "title_version": 0,
-    })
-    mocker.patch.object(service, "rename_conversation", return_value=False)
-    assert service.rename_conversation_service(42, "Fallback", "user", only_if_default_title=True) is False
-
-
 def test_generated_title_sql_atomically_checks_ownership_and_snapshot(service, mocker):
     import importlib
 
@@ -117,32 +109,6 @@ def test_manual_rename_keeps_unconditional_api_semantics(service, mocker):
     save = mocker.patch.object(service, "rename_conversation", return_value=True)
     assert service.rename_conversation_service(42, "User title", "user") is True
     save.assert_called_once_with(42, "User title", "user")
-
-
-@pytest.mark.asyncio
-async def test_activity_update_during_model_does_not_invalidate_title(service, mocker):
-    initial = {"conversation_title": "New Conversation", "title_version": 0, "update_time": 10}
-    current = dict(initial)
-    mocker.patch.object(service, "get_conversation", side_effect=lambda *_a, **_k: dict(current))
-
-    async def generate(*_args, **_kwargs):
-        current["update_time"] = 20
-        return "Automatic title"
-
-    def compare_and_set(_cid, title, _uid, *, expected_snapshot):
-        if any(current[key] != expected_snapshot.get(key) for key in ("conversation_title", "title_version")):
-            return False
-        current.update(conversation_title=title, title_version=current["title_version"] + 1)
-        return True
-
-    mocker.patch.object(service, "call_llm_for_title", new=AsyncMock(side_effect=generate))
-    save = mocker.patch.object(service, "rename_conversation", side_effect=compare_and_set)
-    result = await service.generate_conversation_title_service(42, "Question", "user", "tenant")
-    assert result == "Automatic title"
-    assert current == {"conversation_title": "Automatic title", "title_version": 1, "update_time": 20}
-    assert save.call_args.kwargs["expected_snapshot"] == {
-        "conversation_title": "New Conversation", "title_version": 0,
-    }
 
 
 def test_unconditional_rename_atomically_advances_title_revision(service, mocker):

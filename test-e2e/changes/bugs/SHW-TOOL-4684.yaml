@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-TOOL-4684
+  change_type: bugfix
+  bug_id: SHW-TOOL-4684
+  title: Keep positional write bodies out of sandbox tool events
+  description: Align writable input order with the executor calling convention.
+  observed_behavior: The third positional argument was projected as mode and exposed the file body.
+  expected_behavior: Positional and named calls emit only the command, paths and actual mode.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: The registered executor was tested with named arguments while the positional test bypassed it.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SHW-001]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [SHW-JOINT-D3-001]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Verify named and positional writes through the Smolagents executor and inspect serialized TOOL events.
+    reason: The observer maps the declared tool inputs before serialization. The executor test directly covers this mapping.
+    test_selectors:
+      - test/sdk/core/agents/test_shell_tool_access.py
+  notes: runtime-sandbox-shell-workspace/design.md SH-R04. SHW-JOINT covers both registries and the existing projection.

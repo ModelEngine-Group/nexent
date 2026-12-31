@@ -2,31 +2,21 @@
 
 """Internal write boundaries share identifier validation before side effects."""
 
+from tools.nl2agent.draft.validation import Nl2AgentCompletionError
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
-from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
-from contracts.authentication import AuthenticatedIdentity
-from management.services.agent.nl2agent_tools import AgentDraftFields
+from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo, ExportAndImportDataFormat
+from contracts.access.authentication import AuthenticatedIdentity
+from tools.nl2agent.draft.fields import AgentDraftFields
 
 
 @pytest.mark.parametrize("name", ["agent_one", "中文助手", "a" * 100])
 def test_internal_request_contract_preserves_legal_names(name):
     assert AgentInfoRequest(name=name).name == name
     assert AgentDraftFields(name=name).name == name
-
-
-@pytest.mark.parametrize("name", ["class", "None", "agent-one", "9agent", " with_space", "", "a" * 101])
-def test_save_request_rejects_invalid_names(name):
-    with pytest.raises(ValidationError, match="Python identifier"):
-        AgentInfoRequest(name=name)
-
-
-def test_partial_draft_can_omit_or_clear_unassigned_name():
-    assert AgentInfoRequest(description="partial").name is None
-    assert AgentInfoRequest(name=None).name is None
 
 
 @pytest.mark.parametrize("name", ["class", "agent-one", "a" * 101])
@@ -82,6 +72,29 @@ def test_duplicate_suffix_keeps_maximum_length_name_valid():
     assert AgentInfoRequest(name=name).name == name
 
 
+def test_duplicate_suffix_skips_values_reserved_by_the_current_batch():
+    from management.services.agent.naming import generate_unique_agent_value
+
+    assert generate_unique_agent_value(
+        "name", "same", "tenant", agents_cache=[], reserved_values={"same_1", "same_2"}
+    ) == "same_3"
+    assert generate_unique_agent_value(
+        "display_name", "Shown", "tenant", agents_cache=[], reserved_values={"Shown_1"}
+    ) == "Shown_2"
+
+
+@pytest.mark.asyncio
+async def test_regeneration_fallback_skips_values_reserved_by_the_current_batch(mocker):
+    from management.services.agent import naming
+
+    mocker.patch.object(naming, "load_default_generation_prompt", return_value={})
+    mocker.patch.object(naming, "compose_name_regeneration", return_value=SimpleNamespace(user="u", system="s"))
+    mocker.patch.object(naming, "invoke_chat_prompt", side_effect=RuntimeError("provider down"))
+    assert await naming.regenerate_agent_value(
+        "name", "same", ["same", "same_1"], "task", 1, "tenant", agents_cache=[], user_id="actor"
+    ) == "same_2"
+
+
 @pytest.mark.asyncio
 async def test_regeneration_retries_invalid_model_output(mocker):
     from management.services.agent import naming
@@ -98,7 +111,7 @@ async def test_regeneration_retries_invalid_model_output(mocker):
 ])
 @pytest.mark.asyncio
 async def test_generation_completion_uses_the_same_identifier_contract(mocker, name, valid):
-    from management.services.agent import nl2agent as service
+    from management.services.agent.nl2agent import drafts as service
 
     draft = {
         "name": name, "description": "Ready", "prompt": "Ready", "greeting_message": "Hello",
@@ -110,5 +123,5 @@ async def test_generation_completion_uses_the_same_identifier_contract(mocker, n
             agent_id=1, tenant_id="tenant", user_id="owner",
         ) is None
     else:
-        with pytest.raises(service.Nl2AgentCompletionError, match="draft_fields_incomplete"):
+        with pytest.raises(Nl2AgentCompletionError, match="draft_fields_incomplete"):
             await service.validate_agent_generation_complete_impl(agent_id=1, tenant_id="tenant", user_id="owner")

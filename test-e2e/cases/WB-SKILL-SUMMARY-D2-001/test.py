@@ -18,19 +18,22 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "backend"), str(REPO / "sdk")]
 
 from management.api.skill import skill as skill_api
-from management.services.configuration import resource_denylist
+from permission.authorization.tool_access import ToolDenylist
+from permission.resources import denylist as resource_denylist
+from management.services.skill import local_config
 from management.services.skill import service as skill_service
 
 
 @pytest.mark.case_id("WB-SKILL-SUMMARY-D2-001")
 @pytest.mark.stage("D2")
-def test_skill_mount_summary_http_contract(monkeypatch):
+def test_skill_mount_summary_http_contract(monkeypatch, tmp_path):
     rows = [dict(
-        skill_id=index, name=f"Fixture skill {index}", source="local", description="Summary",
+        skill_id=index, name="search-web-exa" if index == 1 else "hidden-skill",
+        source="local", description="Summary",
         tenant_id="tenant-a", created_by="viewer" if index == 1 else "other",
         group_ids=[], ingroup_permission="PRIVATE", tags=["fixture"],
-        config_schemas=[{"name": "region", "required": True, "type": "string"}],
-        config_values={"region": "west"}, content="instructions " * 10000, tool_ids=[9],
+        config_schemas=[{"name": "exa_api_key", "required": True, "type": "string"}],
+        config_values={"max_results": 5}, content="instructions " * 10000, tool_ids=[9],
     ) for index in (1, 2)]
     calls = {"full": 0, "mount": 0, "tools": 0}
 
@@ -61,17 +64,30 @@ def test_skill_mount_summary_http_contract(monkeypatch):
 
     def load_policy(tenant_id):
         assert tenant_id == "tenant-a"
-        return resource_denylist.ToolDenylist(frozenset(), frozenset({"skill:1"}))
+        return ToolDenylist(frozenset(), frozenset({"skill:1"}))
 
     monkeypatch.setattr(skill_api, "get_current_user_id", authorize)
     monkeypatch.setattr(skill_api, "resource_read_tenant", lambda request, shared: None)
     monkeypatch.setattr(skill_service.skill_db, "list_skills", full_list)
     monkeypatch.setattr(skill_service.skill_db, "get_tool_ids_by_skill_ids", tool_relations)
     monkeypatch.setattr(skill_service.skill_db, "list_skill_mount_summaries", mount_list)
-    monkeypatch.setattr(skill_service, "_get_user_role", lambda user_id: "USER")
-    monkeypatch.setattr(skill_service, "query_group_ids_by_user", lambda user_id: [])
+    from contextlib import nullcontext
+    from infrastructure import skill_access
+
+    def role(*, user_id, tenant_id):
+        assert (user_id, tenant_id) == ("viewer", "tenant-a")
+        return "USER"
+
+    def grants(session, *, tenant_id, resource_type, resource_ids):
+        assert tenant_id == "tenant-a" and resource_ids == ["2"]
+        return {}
+
+    monkeypatch.setattr(skill_service, "get_user_role_by_tenant", role)
+    monkeypatch.setattr(skill_access, "get_db_session", lambda session: nullcontext(session))
+    monkeypatch.setattr(skill_access.grant_storage, "list_for_resources", grants)
     monkeypatch.setattr(skill_service, "get_skill_manager", lambda: object())
-    monkeypatch.setattr(skill_service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: None)
+    monkeypatch.setattr(skill_service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: str(tmp_path))
+    monkeypatch.setattr(local_config, "CONTAINER_SKILLS_PATH", str(tmp_path))
     monkeypatch.setattr(resource_denylist, "load_tool_denylist", load_policy)
 
     app = FastAPI()
@@ -88,7 +104,7 @@ def test_skill_mount_summary_http_contract(monkeypatch):
         while not server.started and worker.is_alive() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert server.started
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10) as client:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10, trust_env=False) as client:
             headers = {"Authorization": "Bearer fixture-session"}
             default = client.get("/skills", headers=headers)
             full = client.get("/skills", params={"include_content": "true"}, headers=headers)
@@ -107,7 +123,8 @@ def test_skill_mount_summary_http_contract(monkeypatch):
                  "blocked_by_denylist": True}
                 for row in full_rows
             ]
-            assert mount_rows[0]["config_values"] == {"region": "west"}
+            assert mount_rows[0]["config_schemas"] == [{"name": "exa_api_key", "required": True, "type": "string"}]
+            assert mount_rows[0]["config_values"] == {"max_results": 5}
             assert mount_rows[0]["permission"] == "EDIT"
             assert len(summary.content) < len(full.content) / 10
             assert client.get("/skills", params={"view": "mount"}).status_code == 401

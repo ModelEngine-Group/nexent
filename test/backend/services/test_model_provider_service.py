@@ -21,7 +21,7 @@ import pytest
 
 # ============================================================================
 # CRITICAL: Set up mocks BEFORE any imports to prevent side effects
-# This must be done before importing runtime.model.provider
+# This must be done before importing management.services.model.provider
 # to avoid triggering MinioClient initialization during test collection.
 # The mock for infrastructure.rdb.client MUST be set up BEFORE any import that might
 # trigger the import chain leading to infrastructure.object_storage.client.MiniClient() being called.
@@ -136,25 +136,25 @@ mock_database_module.client = mock_database_client_module
 mock_database_module.model_management_db = mock.MagicMock()
 sys.modules["database"] = mock_database_module
 
-sys.modules["management.db.model.repository"] = mock.MagicMock()
-sys.modules["management.db.model.repository"].get_models_by_tenant_factory_type = mock.MagicMock()
+sys.modules["infrastructure.rdb.model_records"] = mock.MagicMock()
+sys.modules["infrastructure.rdb.model_records"].get_models_by_tenant_factory_type = mock.MagicMock()
 
 # Mock other project dependencies (ONLY the modules that need mocking for import safety)
 # NOTE: Do NOT mock services module or its submodules - they are tested directly
 for module_path in [
     "consts",
     "contracts.constants.constants",
-    "contracts.model",
+    "contracts.model.requests",
     "contracts.constants.environment",
     "contracts.errors.exceptions",
     "utils",
-    "management.services.model.names",
-    "runtime.model.probe",
+    "contracts.model.names",
+    "management.services.model.probe",
 ]:
     sys.modules.setdefault(module_path, mock.MagicMock())
 
 
-# Provide real implementations for the management.services.model.names helpers used by
+# Provide real implementations for the contracts.model.names helpers used by
 # the module under test. Without these, attribute access on the MagicMock
 # yields a callable that returns yet another MagicMock, which silently breaks
 # every dict-key lookup downstream (`existing_model_map[<MagicMock>]` never
@@ -176,10 +176,10 @@ def _real_split_repo_name(full_name):
     return ("", full_name)
 
 
-sys.modules["management.services.model.names"].add_repo_to_name = _real_add_repo_to_name
-sys.modules["management.services.model.names"].split_repo_name = _real_split_repo_name
+sys.modules["contracts.model.names"].add_repo_to_name = _real_add_repo_to_name
+sys.modules["contracts.model.names"].split_repo_name = _real_split_repo_name
 
-# runtime.model.providers.base should NOT be mocked as it contains _classify_provider_error used in tests
+# management.services.model.providers.base should NOT be mocked as it contains _classify_provider_error used in tests
 
 # SiliconModelProvider and ModelEngineProvider will be imported from their real modules
 # in the tests that need them
@@ -212,7 +212,7 @@ class _ProviderEnumStub:
     TOKENPONY = mock.Mock(value="tokenpony")
 
 
-sys.modules["contracts.model"].ProviderEnum = _ProviderEnumStub
+sys.modules["contracts.model.requests"].ProviderEnum = _ProviderEnumStub
 
 # Minimal ModelConnectStatusEnum stub so that prepare_model_dict can access
 # `ModelConnectStatusEnum.NOT_DETECTED.value` without importing the real enum.
@@ -225,8 +225,8 @@ class _EnumStub:
     FAILED = mock.Mock(value="failed")
 
 
-sys.modules["contracts.model"].ModelConnectStatusEnum = _EnumStub
-sys.modules["contracts.model"].ModelRequest = mock.MagicMock()
+sys.modules["contracts.model.requests"].ModelConnectStatusEnum = _EnumStub
+sys.modules["contracts.model.requests"].ModelRequest = mock.MagicMock()
 
 # Mock exception classes
 
@@ -244,7 +244,7 @@ sys.modules["contracts.errors.exceptions"].TimeoutException = _TimeoutExceptionS
 # to prevent the import chain from triggering MinioClient initialization.
 # ============================================================================
 
-from runtime.model.provider import (
+from management.services.model.provider import (
     SiliconModelProvider,
     prepare_model_dict,
     merge_existing_model_tokens,
@@ -263,11 +263,11 @@ import contextlib
 @contextlib.contextmanager
 def _patch_provider_module_constant(module_basename: str, attr: str, value):
     """Patch a constant on every sys.modules entry that exposes a provider
-    module under both `runtime.model.providers.<basename>` and
-    `runtime.model.providers.<basename>` keys.
+    module under both `management.services.model.providers.<basename>` and
+    `management.services.model.providers.<basename>` keys.
 
     Production code imports providers via the non-`backend.` path
-    (`from runtime.model.providers.silicon_provider import ...`) while many tests
+    (`from management.services.model.providers.silicon_provider import ...`) while many tests
     import via the `backend.` path. When both keys are loaded by an earlier
     test, they reference distinct module objects with independent name
     bindings for constants such as SILICON_GET_URL, so a mock.patch that
@@ -275,8 +275,8 @@ def _patch_provider_module_constant(module_basename: str, attr: str, value):
     path so the test is order-independent.
     """
     candidate_paths = (
-        f"runtime.model.providers.{module_basename}",
-        f"runtime.model.providers.{module_basename}",
+        f"management.services.model.providers.{module_basename}",
+        f"management.services.model.providers.{module_basename}",
     )
     patches = []
     for path in candidate_paths:
@@ -305,7 +305,7 @@ async def test_get_models_llm_success():
     # Patch HTTP client & constant inside the provider module.
     # SILICON_GET_URL is patched on every loaded path (see helper docstring).
     with mock.patch(
-        "runtime.model.providers.silicon_provider.httpx.AsyncClient"
+        "management.services.model.providers.silicon_provider.httpx.AsyncClient"
     ) as mock_client, _patch_provider_module_constant(
         "silicon_provider", "SILICON_GET_URL", "https://silicon.com"
     ):
@@ -346,7 +346,7 @@ async def test_get_models_embedding_success():
     provider_config = {"model_type": "embedding", "api_key": "test-key"}
 
     with mock.patch(
-        "runtime.model.providers.silicon_provider.httpx.AsyncClient"
+        "management.services.model.providers.silicon_provider.httpx.AsyncClient"
     ) as mock_client, _patch_provider_module_constant(
         "silicon_provider", "SILICON_GET_URL", "https://silicon.com"
     ):
@@ -384,7 +384,7 @@ async def test_get_models_unknown_type():
     provider_config = {"model_type": "other", "api_key": "test-key"}
 
     with mock.patch(
-        "runtime.model.providers.silicon_provider.httpx.AsyncClient"
+        "management.services.model.providers.silicon_provider.httpx.AsyncClient"
     ) as mock_client, _patch_provider_module_constant(
         "silicon_provider", "SILICON_GET_URL", "https://silicon.com"
     ):
@@ -400,7 +400,7 @@ async def test_get_models_exception():
     provider_config = {"model_type": "llm", "api_key": "test-key"}
 
     with mock.patch(
-        "runtime.model.providers.silicon_provider.httpx.AsyncClient"
+        "management.services.model.providers.silicon_provider.httpx.AsyncClient"
     ) as mock_client, _patch_provider_module_constant(
         "silicon_provider", "SILICON_GET_URL", "https://silicon.com"
     ):
@@ -427,15 +427,15 @@ async def test_get_models_exception():
 async def test_prepare_model_dict_llm():
     """LLM models should not call emb dim check; chunk sizes are None; base_url untouched."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "gpt-4"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/gpt-4",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check:
 
@@ -460,7 +460,7 @@ async def test_prepare_model_dict_llm():
         base_url = "https://api.openai.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("openai/gpt-4")
         mock_add_repo_to_name.assert_called_once_with("openai", "gpt-4")
@@ -488,15 +488,15 @@ async def test_prepare_model_dict_excludes_w11_accept_signal_fields():
     batch_create path reuses prepare_model_dict.
     """
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "gpt-4"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/gpt-4",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ):
         mock_model_req_instance = mock.MagicMock()
@@ -511,8 +511,7 @@ async def test_prepare_model_dict_excludes_w11_accept_signal_fields():
             "openai",
             {"id": "openai/gpt-4", "model_type": "llm"},
             "https://api.openai.com/v1",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         _, dump_kwargs = mock_model_req_instance.model_dump.call_args
         assert dump_kwargs.get("exclude") == {
@@ -535,13 +534,13 @@ async def test_prepare_model_dict_does_not_persist_provider_capacity_candidates(
     contract is enforced regardless of what model_dump returns.
     """
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "gpt-4"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/gpt-4",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request:
 
         mock_model_req_instance = mock.MagicMock()
@@ -570,8 +569,7 @@ async def test_prepare_model_dict_does_not_persist_provider_capacity_candidates(
             "openai",
             model,
             "https://api.openai.com/v1",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         # Result-level: the dumped dict (controlled by the mock) doesn't
         # carry capacity hints downstream.
@@ -608,13 +606,13 @@ async def test_prepare_model_dict_persists_operator_capacity():
     context_window_tokens=NULL and max_output_tokens=NULL.
     """
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("dashscope", "glm-5.2"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="dashscope/glm-5.2",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request:
 
         mock_model_req_instance = mock.MagicMock()
@@ -644,8 +642,7 @@ async def test_prepare_model_dict_persists_operator_capacity():
             "dashscope",
             model,
             "https://dashscope.aliyuncs.com/compatible-mode/v1/",
-            "dash-key",
-        )
+            "dash-key", user_id="user", tenant_id="tenant")
 
         _, kwargs = mock_model_request.call_args
         # W11 spec L721-727: pin every capacity field the constructor must
@@ -673,15 +670,15 @@ async def test_prepare_model_dict_persists_operator_capacity():
 async def test_prepare_model_dict_vlm():
     """VLM models should behave like LLM: no emb dim check; chunk sizes None; base_url untouched."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "gpt-4-vision"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/gpt-4-vision",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check:
 
@@ -706,7 +703,7 @@ async def test_prepare_model_dict_vlm():
         base_url = "https://api.openai.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("openai/gpt-4-vision")
         mock_add_repo_to_name.assert_called_once_with("openai", "gpt-4-vision")
@@ -728,15 +725,15 @@ async def test_prepare_model_dict_vlm():
 async def test_prepare_model_dict_vlm_keeps_factory_when_inference_yields_none():
     """VLM factory is left untouched when no provider can be inferred."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("tokenpony", "qwen-vl-plus"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="tokenpony/qwen-vl-plus",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider._infer_model_factory",
+        "management.services.model.provider._infer_model_factory",
         return_value=None,
     ) as mock_infer_factory:
 
@@ -761,7 +758,7 @@ async def test_prepare_model_dict_vlm_keeps_factory_when_inference_yields_none()
         base_url = "https://api.tokenpony.cn/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("tokenpony/qwen-vl-plus")
         mock_add_repo_to_name.assert_called_once_with("tokenpony", "qwen-vl-plus")
@@ -775,19 +772,19 @@ async def test_prepare_model_dict_vlm_keeps_factory_when_inference_yields_none()
 async def test_prepare_model_dict_embedding():
     """Embedding models should call embedding_dimension_check and adjust base_url & max_tokens."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "text-embedding-ada-002"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/text-embedding-ada-002",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -812,7 +809,7 @@ async def test_prepare_model_dict_embedding():
         base_url = "https://api.openai.com/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with(
             "openai/text-embedding-ada-002")
@@ -832,7 +829,7 @@ async def test_prepare_model_dict_embedding():
         assert kwargs["display_name"] == "openai/text-embedding-ada-002"
         assert kwargs["expected_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_EXPECTED_CHUNK_SIZE
         assert kwargs["maximum_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_MAXIMUM_CHUNK_SIZE
-        mock_emb_dim_check.assert_called_once_with(dump_dict)
+        mock_emb_dim_check.assert_called_once_with(dump_dict, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "openai",
@@ -847,19 +844,19 @@ async def test_prepare_model_dict_embedding():
 async def test_prepare_model_dict_embedding_with_explicit_chunk_sizes():
     """Embedding models should pass through explicit chunk sizes from provider list."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "text-embedding-3-small"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/text-embedding-3-small",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ), mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -888,7 +885,7 @@ async def test_prepare_model_dict_embedding_with_explicit_chunk_sizes():
         base_url = "https://api.openai.com/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify ModelRequest received explicit chunk sizes
         _, kwargs = mock_model_request.call_args
@@ -909,19 +906,19 @@ async def test_prepare_model_dict_embedding_with_explicit_chunk_sizes():
 async def test_prepare_model_dict_multi_embedding_defaults():
     """multi_embedding should mirror embedding: default chunk sizes and emb base_url."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "text-embedding-3-large"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/text-embedding-3-large",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -946,7 +943,7 @@ async def test_prepare_model_dict_multi_embedding_defaults():
         base_url = "https://api.openai.com/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with(
             "openai/text-embedding-3-large")
@@ -957,7 +954,7 @@ async def test_prepare_model_dict_multi_embedding_defaults():
         _, kwargs = mock_model_request.call_args
         assert kwargs["expected_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_EXPECTED_CHUNK_SIZE
         assert kwargs["maximum_chunk_size"] == sys.modules["contracts.constants.constants"].DEFAULT_MAXIMUM_CHUNK_SIZE
-        mock_emb_dim_check.assert_called_once_with(dump_dict)
+        mock_emb_dim_check.assert_called_once_with(dump_dict, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "openai",
@@ -972,18 +969,18 @@ async def test_prepare_model_dict_multi_embedding_defaults():
 async def test_prepare_model_dict_rerank_dashscope():
     """Rerank models with DashScope provider should use special URL format."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("Alibaba-NLP", "gte-rerank-v2"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="Alibaba-NLP/gte-rerank-v2",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1007,7 +1004,7 @@ async def test_prepare_model_dict_rerank_dashscope():
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("Alibaba-NLP/gte-rerank-v2")
         mock_add_repo_to_name.assert_called_once_with("Alibaba-NLP", "gte-rerank-v2")
@@ -1026,18 +1023,18 @@ async def test_prepare_model_dict_rerank_dashscope():
 async def test_prepare_model_dict_dashscope_stt_uses_realtime_ws_url():
     """DashScope STT models should use the realtime websocket endpoint."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("", "qwen3-asr-flash-realtime"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="qwen3-asr-flash-realtime",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1057,8 +1054,7 @@ async def test_prepare_model_dict_dashscope_stt_uses_realtime_ws_url():
             "dashscope",
             {"id": "qwen3-asr-flash-realtime", "model_type": "stt"},
             "https://dashscope.aliyuncs.com/compatible-mode/v1/",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("qwen3-asr-flash-realtime")
         mock_add_repo_to_name.assert_called_once_with(
@@ -1073,18 +1069,18 @@ async def test_prepare_model_dict_dashscope_stt_uses_realtime_ws_url():
 async def test_prepare_model_dict_dashscope_tts_uses_realtime_ws_url():
     """DashScope TTS models should use the realtime websocket endpoint."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("", "qwen-tts-realtime"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="qwen-tts-realtime",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1104,8 +1100,7 @@ async def test_prepare_model_dict_dashscope_tts_uses_realtime_ws_url():
             "dashscope",
             {"id": "qwen-tts-realtime", "model_type": "tts"},
             "https://dashscope.aliyuncs.com/compatible-mode/v1/",
-            "test-key",
-        )
+            "test-key", user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("qwen-tts-realtime")
         mock_add_repo_to_name.assert_called_once_with("", "qwen-tts-realtime")
@@ -1118,18 +1113,18 @@ async def test_prepare_model_dict_dashscope_tts_uses_realtime_ws_url():
 async def test_prepare_model_dict_rerank_non_dashscope():
     """Rerank models with non-DashScope provider should use standard /rerank URL."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("jina", "jina-rerank-v2-base"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="jina/jina-rerank-v2-base",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1153,7 +1148,7 @@ async def test_prepare_model_dict_rerank_non_dashscope():
         base_url = "https://api.jina.ai/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         mock_split_repo.assert_called_once_with("jina/jina-rerank-v2-base")
         mock_add_repo_to_name.assert_called_once_with("jina", "jina-rerank-v2-base")
@@ -1169,15 +1164,15 @@ async def test_prepare_model_dict_rerank_non_dashscope():
 async def test_prepare_model_dict_rerank_with_compatible_mode_url():
     """Rerank models with DashScope should handle compatible-mode/v1 URL replacement."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("Alibaba-NLP", "gte-rerank-v2"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="Alibaba-NLP/gte-rerank-v2",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1202,7 +1197,7 @@ async def test_prepare_model_dict_rerank_with_compatible_mode_url():
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1/"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify the URL is properly processed
         assert "compatible-mode/v1" not in result["base_url"]
@@ -1215,21 +1210,21 @@ async def test_prepare_model_dict_rerank_with_compatible_mode_url():
 async def test_prepare_model_dict_modelengine_non_embedding_ssl_verify():
     """ModelEngine non-embedding models should have ssl_verify set to False."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("meta", "llama-3-8b"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="meta/llama-3-8b",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.get_model_engine_raw_url",
+        "management.services.model.provider.get_model_engine_raw_url",
         return_value="https://modelengine.example.com/v1",
     ) as mock_raw_url, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1255,7 +1250,7 @@ async def test_prepare_model_dict_modelengine_non_embedding_ssl_verify():
         base_url = "https://modelengine.example.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify ssl_verify is set to False for ModelEngine
         assert result["ssl_verify"] is False
@@ -1268,22 +1263,22 @@ async def test_prepare_model_dict_modelengine_non_embedding_ssl_verify():
 async def test_prepare_model_dict_modelengine_embedding_ssl_verify():
     """ModelEngine embedding models should have ssl_verify set to False."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "text-embedding-3-small"),
     ) as mock_split_repo, mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/text-embedding-3-small",
     ) as mock_add_repo_to_name, mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.get_model_engine_raw_url",
+        "management.services.model.provider.get_model_engine_raw_url",
         return_value="https://modelengine.example.com/v1",
     ) as mock_raw_url, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ) as mock_emb_dim_check, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -1308,7 +1303,7 @@ async def test_prepare_model_dict_modelengine_embedding_ssl_verify():
         base_url = "https://modelengine.example.com/v1"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Verify ssl_verify is set to False for ModelEngine
         assert result["ssl_verify"] is False
@@ -1351,7 +1346,7 @@ def test_merge_existing_model_tokens_empty_model_list():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ):
         result = merge_existing_model_tokens(
@@ -1368,7 +1363,7 @@ def test_merge_existing_model_tokens_no_existing_models():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ):
         result = merge_existing_model_tokens(
@@ -1403,7 +1398,7 @@ def test_merge_existing_model_tokens_successful_merge():
     ]
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=existing_models,
     ):
         result = merge_existing_model_tokens(
@@ -1440,7 +1435,7 @@ def test_merge_existing_model_tokens_partial_match():
     ]
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=existing_models,
     ):
         result = merge_existing_model_tokens(
@@ -1468,7 +1463,7 @@ def test_merge_existing_model_tokens_different_provider():
     ]
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=existing_models,
     ):
         result = merge_existing_model_tokens(
@@ -1486,7 +1481,7 @@ def test_merge_existing_model_tokens_verify_function_call():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ) as mock_get_models:
         merge_existing_model_tokens(
@@ -1518,7 +1513,7 @@ def test_merge_existing_model_tokens_empty_model_repo_matches_bare_name():
     ]
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=existing_models,
     ):
         result = merge_existing_model_tokens(
@@ -1552,7 +1547,7 @@ async def test_get_provider_models_silicon_success():
     ]
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = expected_models
@@ -1580,7 +1575,7 @@ async def test_get_provider_models_silicon_empty_result():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = []
@@ -1602,7 +1597,7 @@ async def test_get_provider_models_silicon_exception():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.side_effect = Exception(
@@ -1626,7 +1621,7 @@ async def test_get_provider_models_silicon_constructor_exception():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_class.side_effect = Exception("Constructor error")
 
@@ -1646,7 +1641,7 @@ async def test_get_provider_models_silicon_internal_exception_handling():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         # Create a mock instance that simulates the real provider's exception handling
         mock_provider_instance = mock.AsyncMock()
@@ -1687,7 +1682,7 @@ async def test_get_provider_models_unsupported_provider():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = [{"id": "test-model"}]
@@ -1709,7 +1704,7 @@ async def test_get_provider_models_missing_provider():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = []
@@ -1739,7 +1734,7 @@ async def test_get_provider_models_silicon_with_different_model_types():
         }
 
         with mock.patch(
-            "runtime.model.provider.OpenAICompatibleProvider"
+            "management.services.model.provider.OpenAICompatibleProvider"
         ) as mock_provider_class:
             mock_provider_instance = mock.AsyncMock()
             mock_provider_instance.get_models.return_value = [
@@ -1762,7 +1757,7 @@ async def test_get_provider_models_silicon_with_different_model_types():
 @pytest.mark.asyncio
 async def test_modelengine_get_models_llm_success():
     """ModelEngine provider should return LLM models with correct type mapping."""
-    from runtime.model.provider import ModelEngineProvider
+    from management.services.model.provider import ModelEngineProvider
 
     provider_config = {
         "model_type": "llm",
@@ -1771,11 +1766,11 @@ async def test_modelengine_get_models_llm_success():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         # Setup mock response
@@ -1822,7 +1817,7 @@ async def test_modelengine_get_models_llm_success():
 @pytest.mark.asyncio
 async def test_modelengine_get_models_embedding_success():
     """ModelEngine provider should return embedding models with correct type mapping."""
-    from runtime.model.provider import ModelEngineProvider
+    from management.services.model.provider import ModelEngineProvider
 
     provider_config = {
         "model_type": "embedding",
@@ -1831,11 +1826,11 @@ async def test_modelengine_get_models_embedding_success():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         mock_response = mock.AsyncMock()
@@ -1876,7 +1871,7 @@ async def test_modelengine_get_models_embedding_success():
 @pytest.mark.asyncio
 async def test_modelengine_get_models_all_types():
     """ModelEngine provider should return all models when no type filter specified."""
-    from runtime.model.provider import ModelEngineProvider
+    from management.services.model.provider import ModelEngineProvider
 
     provider_config = {
         "base_url": "https://model-engine.com",
@@ -1884,11 +1879,11 @@ async def test_modelengine_get_models_all_types():
     }  # No model_type filter
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         mock_response = mock.AsyncMock()
@@ -1939,7 +1934,7 @@ async def test_modelengine_get_models_all_types():
 @pytest.mark.asyncio
 async def test_modelengine_get_models_exception():
     """ModelEngine provider should return error response on exception."""
-    from runtime.model.provider import ModelEngineProvider
+    from management.services.model.provider import ModelEngineProvider
 
     provider_config = {
         "model_type": "llm",
@@ -1948,7 +1943,7 @@ async def test_modelengine_get_models_exception():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session:
 
         mock_session_instance = mock.AsyncMock()
@@ -1972,18 +1967,18 @@ async def test_modelengine_get_models_exception():
 async def test_prepare_model_dict_modelengine_llm():
     """ModelEngine LLM models should have correct base_url path and ssl_verify=False."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("modelengine", "gpt-4"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="modelengine/gpt-4",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ), mock.patch(
-        "runtime.model.provider.ProviderEnum"
+        "management.services.model.provider.ProviderEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -2010,7 +2005,7 @@ async def test_prepare_model_dict_modelengine_llm():
         base_url = "https://api.openai.com/v1"
         api_key = "original-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "modelengine",
@@ -2027,21 +2022,21 @@ async def test_prepare_model_dict_modelengine_llm():
 async def test_prepare_model_dict_modelengine_embedding():
     """ModelEngine embedding models should have correct embeddings path."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("modelengine", "text-embedding"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="modelengine/text-embedding",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ), mock.patch(
-        "runtime.model.provider.ProviderEnum"
+        "management.services.model.provider.ProviderEnum"
     ) as mock_enum, mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_status_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -2069,7 +2064,7 @@ async def test_prepare_model_dict_modelengine_embedding():
         base_url = "https://api.openai.com/v1"
         api_key = "original-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         expected = dump_dict | {
             "model_repo": "modelengine",
@@ -2087,18 +2082,18 @@ async def test_prepare_model_dict_modelengine_embedding():
 async def test_prepare_model_dict_modelengine_base_url_stripping():
     """ModelEngine should strip existing /open/ paths from base_url."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("modelengine", "gpt-4"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="modelengine/gpt-4",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
     ), mock.patch(
-        "runtime.model.provider.ProviderEnum"
+        "management.services.model.provider.ProviderEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -2125,7 +2120,7 @@ async def test_prepare_model_dict_modelengine_base_url_stripping():
         base_url = "https://api.openai.com/v1"
         api_key = "original-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Should have /open/router/v1 appended for ModelEngine
         assert result["base_url"] == "https://120.253.225.102:50001/open/router/v1"
@@ -2151,7 +2146,7 @@ async def test_get_provider_models_modelengine_success():
     ]
 
     with mock.patch(
-        "runtime.model.provider.ModelEngineProvider"
+        "management.services.model.provider.ModelEngineProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = expected_models
@@ -2170,7 +2165,7 @@ async def test_get_provider_models_modelengine_empty_result():
     model_data = {"provider": "modelengine", "model_type": "embedding"}
 
     with mock.patch(
-        "runtime.model.provider.ModelEngineProvider"
+        "management.services.model.provider.ModelEngineProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = []
@@ -2190,7 +2185,7 @@ async def test_get_provider_models_modelengine_empty_result():
 @pytest.mark.asyncio
 async def test_modelengine_get_models_missing_host_or_api_key():
     """ModelEngine provider should return empty list when host or api_key is missing."""
-    from runtime.model.provider import ModelEngineProvider
+    from management.services.model.provider import ModelEngineProvider
 
     # Mock the provider to avoid actual network calls
     with mock.patch.object(ModelEngineProvider, "get_models", new_callable=mock.AsyncMock) as mock_get_models:
@@ -2229,7 +2224,7 @@ async def test_silicon_get_models_empty_list():
     provider_config = {"model_type": "llm", "api_key": "test-key"}
 
     with mock.patch(
-        "runtime.model.providers.silicon_provider.httpx.AsyncClient"
+        "management.services.model.providers.silicon_provider.httpx.AsyncClient"
     ) as mock_client, _patch_provider_module_constant(
         "silicon_provider", "SILICON_GET_URL", "https://silicon.com"
     ):
@@ -2253,7 +2248,7 @@ async def test_silicon_get_models_empty_list():
 @pytest.mark.asyncio
 async def test_modelengine_get_models_http_401_error():
     """ModelEngine provider should return error response for 401 Unauthorized."""
-    from runtime.model.providers.base import _classify_provider_error
+    from management.services.model.providers.base import _classify_provider_error
 
     provider_config = {
         "model_type": "llm",
@@ -2262,11 +2257,11 @@ async def test_modelengine_get_models_http_401_error():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         mock_response = mock.AsyncMock()
@@ -2289,7 +2284,7 @@ async def test_modelengine_get_models_http_401_error():
 
         mock_session_class.return_value = mock_session_cm
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2309,11 +2304,11 @@ async def test_modelengine_get_models_http_403_error():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         mock_response = mock.AsyncMock()
@@ -2336,7 +2331,7 @@ async def test_modelengine_get_models_http_403_error():
 
         mock_session_class.return_value = mock_session_cm
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2355,11 +2350,11 @@ async def test_modelengine_get_models_http_404_error():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         mock_response = mock.AsyncMock()
@@ -2382,7 +2377,7 @@ async def test_modelengine_get_models_http_404_error():
 
         mock_session_class.return_value = mock_session_cm
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2401,11 +2396,11 @@ async def test_modelengine_get_models_http_500_error():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         mock_response = mock.AsyncMock()
@@ -2428,7 +2423,7 @@ async def test_modelengine_get_models_http_500_error():
 
         mock_session_class.return_value = mock_session_cm
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2447,11 +2442,11 @@ async def test_modelengine_get_models_connection_error():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         # Create a mock exception with required attributes
@@ -2459,7 +2454,7 @@ async def test_modelengine_get_models_connection_error():
         mock_error.lower = mock.Mock(return_value="connection refused")
         mock_session_class.side_effect = mock_error
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2480,11 +2475,11 @@ async def test_modelengine_get_models_timeout_error():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         # Simulate timeout error
@@ -2492,7 +2487,7 @@ async def test_modelengine_get_models_timeout_error():
             "Connection timed out"
         )
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2511,17 +2506,17 @@ async def test_modelengine_get_models_generic_exception():
     }
 
     with mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientSession"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientSession"
     ) as mock_session_class, mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.ClientTimeout"
+        "management.services.model.providers.modelengine_provider.aiohttp.ClientTimeout"
     ), mock.patch(
-        "runtime.model.providers.modelengine_provider.aiohttp.TCPConnector"
+        "management.services.model.providers.modelengine_provider.aiohttp.TCPConnector"
     ):
 
         # Simulate generic exception
         mock_session_class.side_effect = Exception("Unexpected error")
 
-        from runtime.model.provider import ModelEngineProvider
+        from management.services.model.provider import ModelEngineProvider
 
         result = await ModelEngineProvider().get_models(provider_config)
 
@@ -2537,7 +2532,7 @@ async def test_modelengine_get_models_generic_exception():
 
 def test_get_model_engine_raw_url_empty_string():
     """Should return empty string for empty input."""
-    from runtime.model.provider import get_model_engine_raw_url
+    from management.services.model.provider import get_model_engine_raw_url
 
     result = get_model_engine_raw_url("")
     assert result == ""
@@ -2545,7 +2540,7 @@ def test_get_model_engine_raw_url_empty_string():
 
 def test_get_model_engine_raw_url_none_input():
     """Should handle None input gracefully."""
-    from runtime.model.provider import get_model_engine_raw_url
+    from management.services.model.provider import get_model_engine_raw_url
 
     result = get_model_engine_raw_url(None)
     assert result == ""
@@ -2553,7 +2548,7 @@ def test_get_model_engine_raw_url_none_input():
 
 def test_get_model_engine_raw_url_with_open_path():
     """Should strip /open/router/v1 paths correctly."""
-    from runtime.model.provider import get_model_engine_raw_url
+    from management.services.model.provider import get_model_engine_raw_url
 
     test_cases = [
         (
@@ -2577,7 +2572,7 @@ def test_get_model_engine_raw_url_with_open_path():
 
 def test_get_model_engine_raw_url_without_open_path():
     """Should return URL unchanged when no /open/ path."""
-    from runtime.model.provider import get_model_engine_raw_url
+    from management.services.model.provider import get_model_engine_raw_url
 
     test_cases = [
         ("https://model-engine.com", "https://model-engine.com"),
@@ -2592,7 +2587,7 @@ def test_get_model_engine_raw_url_without_open_path():
 
 def test_get_model_engine_raw_url_trailing_slash():
     """Should remove trailing slashes correctly."""
-    from runtime.model.provider import get_model_engine_raw_url
+    from management.services.model.provider import get_model_engine_raw_url
 
     test_cases = [
         ("https://model-engine.com/", "https://model-engine.com"),
@@ -2632,7 +2627,7 @@ async def test_get_provider_models_dashscope_success():
     ]
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = expected_models
@@ -2655,7 +2650,7 @@ async def test_get_provider_models_dashscope_empty_result():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = []
@@ -2691,7 +2686,7 @@ async def test_get_provider_models_tokenpony_success():
     ]
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = expected_models
@@ -2714,7 +2709,7 @@ async def test_get_provider_models_tokenpony_empty_result():
     }
 
     with mock.patch(
-        "runtime.model.provider.OpenAICompatibleProvider"
+        "management.services.model.provider.OpenAICompatibleProvider"
     ) as mock_provider_class:
         mock_provider_instance = mock.AsyncMock()
         mock_provider_instance.get_models.return_value = []
@@ -2735,19 +2730,19 @@ async def test_get_provider_models_tokenpony_empty_result():
 async def test_prepare_model_dict_embedding_dashscope_explicit_embed_url():
     """DashScope embedding models where base_url already ends with /embeddings."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("dashscope", "text-embedding-v3"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="dashscope/text-embedding-v3",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ), mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -2772,7 +2767,7 @@ async def test_prepare_model_dict_embedding_dashscope_explicit_embed_url():
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Code always appends /embeddings (no deduplication check), so path doubles
         assert result["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings/embeddings"
@@ -2782,19 +2777,19 @@ async def test_prepare_model_dict_embedding_dashscope_explicit_embed_url():
 async def test_prepare_model_dict_embedding_with_url_already_has_embeddings_path():
     """Generic embedding models where model_url already ends with /embeddings."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("openai", "text-embedding-3-large"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="openai/text-embedding-3-large",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ), mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -2820,7 +2815,7 @@ async def test_prepare_model_dict_embedding_with_url_already_has_embeddings_path
         base_url = "https://api.openai.com/v1/embeddings"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Line 134-136 deduplicates: strips trailing slash only
         assert result["base_url"] == "https://api.openai.com/v1/embeddings"
@@ -2841,10 +2836,10 @@ def test_merge_existing_model_attributes_defaults_fields():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ):
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         result = merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type, fields=None
         )
@@ -2859,7 +2854,7 @@ def test_merge_existing_model_attributes_embedding_type():
     tenant_id = "test-tenant"
     provider = "openai"
 
-    from runtime.model.provider import merge_existing_model_attributes
+    from management.services.model.provider import merge_existing_model_attributes
 
     # embedding type
     result = merge_existing_model_attributes(
@@ -2882,10 +2877,10 @@ def test_merge_existing_model_attributes_empty_model_list():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ):
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         result = merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type
         )
@@ -2900,10 +2895,10 @@ def test_merge_existing_model_attributes_no_existing_models():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ):
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         result = merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type
         )
@@ -2940,10 +2935,10 @@ def test_merge_existing_model_attributes_successful_merge():
     ]
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=existing_models,
     ):
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         result = merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type, fields=fields
         )
@@ -2980,10 +2975,10 @@ def test_merge_existing_model_attributes_partial_match():
     ]
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=existing_models,
     ):
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         result = merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type
         )
@@ -3000,10 +2995,10 @@ def test_merge_existing_model_attributes_verify_function_call():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ) as mock_get_models:
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type
         )
@@ -3021,10 +3016,10 @@ def test_merge_existing_model_attributes_empty_existing_model_list():
     model_type = "llm"
 
     with mock.patch(
-        "runtime.model.provider.get_models_by_tenant_factory_type",
+        "management.services.model.provider.get_models_by_tenant_factory_type",
         return_value=[],
     ):
-        from runtime.model.provider import merge_existing_model_attributes
+        from management.services.model.provider import merge_existing_model_attributes
         result = merge_existing_model_attributes(
             model_list, tenant_id, provider, model_type
         )
@@ -3035,19 +3030,19 @@ def test_merge_existing_model_attributes_empty_existing_model_list():
 async def test_prepare_model_dict_embedding_dashscope_url_already_has_embeddings():
     """DashScope embedding where base_url already contains /embeddings (line 134)."""
     with mock.patch(
-        "runtime.model.provider.split_repo_name",
+        "management.services.model.provider.split_repo_name",
         return_value=("dashscope", "text-embedding-v2"),
     ), mock.patch(
-        "runtime.model.provider.add_repo_to_name",
+        "management.services.model.provider.add_repo_to_name",
         return_value="dashscope/text-embedding-v2",
     ), mock.patch(
-        "runtime.model.provider.ModelRequest"
+        "management.services.model.provider.ModelRequest"
     ) as mock_model_request, mock.patch(
-        "runtime.model.provider.embedding_dimension_check",
+        "management.services.model.provider.embedding_dimension_check",
         new_callable=mock.AsyncMock,
         return_value=1536,
     ), mock.patch(
-        "runtime.model.provider.ModelConnectStatusEnum"
+        "management.services.model.provider.ModelConnectStatusEnum"
     ) as mock_enum:
 
         mock_model_req_instance = mock.MagicMock()
@@ -3072,7 +3067,7 @@ async def test_prepare_model_dict_embedding_dashscope_url_already_has_embeddings
         base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
         api_key = "test-key"
 
-        result = await prepare_model_dict(provider, model, base_url, api_key)
+        result = await prepare_model_dict(provider, model, base_url, api_key, user_id="user", tenant_id="tenant")
 
         # Code always appends /embeddings (no deduplication check)
         assert result["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings/embeddings"
@@ -3104,7 +3099,7 @@ async def test_openai_provider_tls_verification_defaults_on():
     """TLS verification must default to on and honour an explicit opt-out."""
     client_cls, _ = _patched_httpx_client()
     with mock.patch(
-        "runtime.model.providers.openai_provider.httpx.AsyncClient", client_cls
+        "management.services.model.providers.openai_provider.httpx.AsyncClient", client_cls
     ):
         provider = OpenAICompatibleProvider()
         await provider.get_models(

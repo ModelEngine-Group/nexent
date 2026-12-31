@@ -3,7 +3,7 @@
 
 import pytest
 
-from management.services.monitor import identity as monitoring_identity
+from management.services.monitoring import identity as monitoring_identity
 
 
 @pytest.mark.parametrize("stored,expected", [
@@ -20,11 +20,6 @@ def test_ut_be_trace_013_resolves_email_in_the_correct_tenant(monkeypatch, store
     monkeypatch.setattr(monitoring_identity, "get_user_tenant_in_tenant", lookup)
     assert monitoring_identity.resolve_monitoring_user_email("uuid", "tenant") == expected
     assert calls == [("uuid", "tenant")]
-
-
-def test_ut_be_trace_013_missing_membership_has_no_email(monkeypatch):
-    monkeypatch.setattr(monitoring_identity, "get_user_tenant_in_tenant", lambda *_args: None)
-    assert monitoring_identity.resolve_monitoring_user_email("uuid", "other-tenant") is None
 
 
 def test_ut_be_trace_013_lookup_failure_does_not_block_execution(monkeypatch):

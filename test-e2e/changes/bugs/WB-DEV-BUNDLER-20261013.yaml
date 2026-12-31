@@ -23,11 +23,9 @@ change:
     modified: []
     retired: []
   traditional_ut:
-    decision: add
-    test_selectors: [frontend/tests/devServerOptions.test.mjs]
+    decision: exempt
     behaviors:
-      - A real directory link chooses explicit Webpack for development.
-      - An ordinary dependency directory keeps Turbopack and production selects no development bundler options.
-    reason: Node unit tests prove development option selection; unchanged D4 runs against the actual custom server to verify the Workbench still renders and works.
+    - The original directory-link and regular-checkout cases exercised the retired custom server's development bundler selection.
+    reason: The current Vite entry has no Webpack or Turbopack selection. The retired custom-server option tests no longer correspond to a product branch. The original bug and development verification are preserved above.
   no_case_change_reason: Development launcher options change without a business or HTTP contract change; reuse the Workbench browser Case with the corrected startup entry.
   notes: Existing chat-workbench-resource-controls design and task documents own this local worktree follow-up. No dependency installation or environment-file replacement.

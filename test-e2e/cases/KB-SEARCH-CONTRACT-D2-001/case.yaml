@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D2
+module: AGENT-EDITOR
+case:
+  case_id: KB-SEARCH-CONTRACT-D2-001
+  feature_id: AGENT-EDITOR-WORKFLOWS
+  requirement_ids: [KB-SEARCH-CONTRACT]
+  business_rule_ids: [AGENT-EDITOR-RULE-009]
+  title: Tool catalog and validation support the canonical and legacy knowledge contracts
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Exercise the versioned catalog response and both validation request forms through the actual Management HTTP router.
+  preconditions:
+    - A backend test environment with a fixture identity, a stored iData definition and a controlled iData transport.
+  test_data:
+    profile: mock
+  steps:
+    - order: 1
+      action: Request both the existing catalog view and schema version 2 for a stored legacy definition.
+      expected: The existing view publishes the legacy fields, and version 2 publishes query and index_names with an array default.
+    - order: 2
+      action: Submit canonical, legacy and conflicting validation requests using two configured knowledge bases.
+      expected: Valid requests retrieve only the selected knowledge base and the conflicting request returns HTTP 400.
+    - order: 3
+      action: Install the historical version of each bundled retrieval Skill, bind a saved scope and refresh it through the official ZIP installer.
+      expected: Canonical fields replace the legacy declaration, with both saved default and Agent binding available after refresh.
+  expected_results:
+    - Both catalog views keep the same tool identity and saved scope.
+    - The iData transport receives its original question and knowledgeBaseFilter fields for the selected knowledge base.
+    - The four refreshed packages preserve their tool IDs and project the stored scopes as arrays.
+  forbidden_side_effects:
+    - A conflicting validation request sends no provider request and the catalog definition remains unchanged.
+    - The refresh does not overwrite a stored Agent binding or substitute an empty package default for a saved range.
+  contract:
+    protocol: HTTP JSON
+    method: GET and POST
+    endpoint: /tool/list and /tool/validate
+    request_expectations: [Default and version 2 catalog reads, canonical and legacy validation payloads]
+    response_expectations: [200 for valid requests, 400 for conflicting aliases]
+  acceptance:
+    - id: AC-01
+      description: Versioned catalog views and validated old and new request shapes share the same effective range.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Official refresh preserves saved scopes and tool identity across the schema change.
+      steps: [3]
+      expected_results: [3]
+      forbidden_side_effects: [2]

@@ -19,7 +19,7 @@ def list_page(monkeypatch):
         conversation_app, "get_current_user_id", lambda _authorization: ("owner", "tenant"),
     )
     query = MagicMock()
-    monkeypatch.setattr(conversation_app, "get_conversation_list_page", query)
+    monkeypatch.setattr("management.services.conversation.service.get_conversation_list_page", query)
     return query
 
 

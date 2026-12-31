@@ -430,7 +430,8 @@ it("AC-002 displays service default for an unset reasoning budget without saving
   const budget = await screen.findByRole("spinbutton", {
     name: "modelProfile.thinkingBudget",
   });
-  expect(screen.getByText(/modelProfile.thinkingBudgetRange/)).toBeVisible();
+  expect(budget).toHaveAttribute("aria-valuemin", "1");
+  expect(budget).toHaveAttribute("aria-valuemax", "4096");
   expect(budget).toHaveValue("");
   expect(
     screen.getByText("modelProfile.thinkingModeOption.default")

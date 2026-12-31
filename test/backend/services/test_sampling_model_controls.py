@@ -3,11 +3,11 @@
 """Strict sampling is checked once against canonical outlet rules."""
 
 import pytest
-from contracts.errors.exceptions import ModelOutletValidationError
+
+from contracts.errors.exceptions import ModelOutletValidationError, sampling_configuration_error_payload
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model.profiles import build_outlet_draft
 from test.backend.services.test_model_profile_service import draft_request
-from management.services.agent.stream import sampling_configuration_error_payload, safe_agent_stream_error_chunk
 
 
 @pytest.mark.parametrize("field,maximum", [("temperature", 2), ("top_p", 1)])
@@ -35,6 +35,5 @@ def test_sampling_errors_are_actionable_and_sanitized_through_wrapped_causes():
     outer = RuntimeError('private prompt'); outer.__cause__ = inner
     payload = sampling_configuration_error_payload(outer)
     assert payload['code'] == 'MODEL_SAMPLING_CONFIG_INVALID'
-    chunk = safe_agent_stream_error_chunk(outer)
-    assert 'MODEL_SAMPLING_CONFIG_INVALID' in chunk and 'provider-secret' not in chunk and 'private prompt' not in chunk
+    assert 'provider-secret' not in str(payload) and 'private prompt' not in str(payload)
     assert sampling_configuration_error_payload(ValueError('unrelated')) is None

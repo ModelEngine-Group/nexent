@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-ERROR-LOG-PERSISTENCE-20261203
+  bug_id: WEB-ERROR-LOG-PERSISTENCE-20261203
+  change_type: bugfix
+  title: 持久化 Nginx Web 错误日志
+  description: Web 将 Nginx 的错误日志写入现有持久日志目录，并使用容器内 logrotate 独立轮转。
+  observed_behavior: Nginx 的错误日志输出到标准错误，Web 的持久日志目录只有访问日志和对应归档。
+  expected_behavior: crit 及以上错误同时输出到标准错误和持久日志文件。错误日志使用既有轮转参数，容器替换后保留。
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: 现有镜像用例只检查访问日志，未触发并验证 Nginx 错误日志。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: [DEPLOY-APP-LOG-PERSISTENCE-D5-001]
+    added: []
+    modified: [DEPLOY-WEB-STATIC-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 配置渲染验证固定文件和轮转规则，调度单测验证两份状态独立计算日期。D5 验证 Nginx 实际双写、轮转和容器替换。
+    behaviors:
+    - 默认和覆盖参数生成同样适用于访问和错误日志的轮转规则。
+    - 访问与错误日志分别使用自己的状态，跨越各自的日期阈值时轮转。
+    test_selectors:
+    - test/backend/deploy/test_web_config.py::test_file_logging_schedules_rotation_inside_web
+    - test/backend/deploy/test_web_logrotate_schedule.py::test_rotation_becomes_due_on_the_configured_local_midnight
+  notes: |
+    SPEC nexent-doc/docs/Developing/deploy-nginx-static-web，AC-08，基线 daf2b3dab。
+    镜像场景创建并清理自有容器和临时日志目录，使用已有的候选镜像依赖。

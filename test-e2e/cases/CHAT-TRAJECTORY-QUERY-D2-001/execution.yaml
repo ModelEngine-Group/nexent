@@ -23,13 +23,21 @@ notes: Self-contained HTTP contract with actual FastAPI routing, ThreadManager a
   Only PG authority/catalog and existing unrelated directory services are controlled; no live PG, provider or deployed
   multiworker proof is claimed. Each fixture owns its temporary root and TestClient, shuts down the managed workers
   in finally and asserts zero active workers. No shared preparation family, deployment, browser or business asset
-  is required. The after-read content transition variants invoke the actual decoder before controlled expiry, real
-  local cleanup or catalog membership revocation. Final HTTP responses must reject that already-read chunk without
-  a success body. The current-detail regression publishes a real temporary archive while the PG list
+  is required. The after-read content transition variants invoke the actual decoder before crossing the retention age, real
+  local cleanup or catalog membership revocation. A chunk read across the age threshold remains readable; cleanup or
+  revoked membership prevents it from being returned. The current-detail regression publishes a real temporary archive while the PG list
   summary remains stale, then reads the new root snapshot and verifies detail-only publication bounds. The many-body fixture publishes a
   multi-batch archive with the production writer and reads a cold snapshot with default budgets.
   The pagination regression controls the SQL page and total while checking only page tenants and Agents
   are enriched, skipped past-end pages retain the exact total, and an unauthorized query never reaches SQL.
+  The progressive snapshot uses the same private writer with a smaller byte step. Both the default and
+  lowered in-memory span thresholds exercise HTTP continuation, sequential pagination, direct lookup of
+  the last node, authorization, ancestor metrics and repeated Unicode content ranges. The fixture owns
+  its snapshot cache and temporary storage. A second isolated service shares only the fixture store, catalog and references.
+  Replacing an owned temporary OTLP file with identical bytes on a new inode forces a cold checksum read.
+  The test verifies the range and cursor binding before any content is returned.
+  The message fixture exceeds the response budget with synthetic UTF-8 previews
+  and checks that later messages and executions remain outside the original detail snapshot.
 acceptance_bindings:
   AC-08:
   - test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed
@@ -60,6 +68,7 @@ acceptance_bindings:
   - test_trj_query_facets_and_only_declared_trajectory_routes
   - test_trj_query_private_validation_under_api_root
   AC-05:
+  - test_trj_query_manual_year_cutoff_keeps_newer_archives
   - test_trj_query_cleaned_files_keep_persisted_summary_metrics
   - test_trj_query_su_manual_cleanup_deletes_only_the_selected_tenant
   - test_trj_query_cleanup_fixed_cutoff_revocation_and_expiry
@@ -73,9 +82,10 @@ acceptance_bindings:
   - test_trj_query_whole_result_metrics_filters_and_fresh_pages
   - test_trj_query_facets_and_only_declared_trajectory_routes
   - test_trj_query_complete_subtree_and_static_node_paging
-  - test_trj_query_expiry_rechecks_records_and_content
+  - test_trj_query_age_preserves_records_and_content_until_cleanup
   - test_trj_query_pg_list_reads_each_page_without_opening_archives
   AC-09:
+  - test_trj_query_multiple_statuses_and_models
   - test_trj_query_whole_result_metrics_filters_and_fresh_pages
   AC-10:
   - test_trj_query_cleaned_files_keep_persisted_summary_metrics
@@ -93,3 +103,8 @@ acceptance_bindings:
   - test_trj_query_many_large_bodies_use_bounded_pages
   AC-15:
   - test_trj_query_pg_paginates_before_enriching_matches
+  AC-16:
+  - test_trj_query_progressive_snapshot_resumes_authorized_batches
+  - test_trj_query_cold_content_verification_pins_original_range
+  AC-17:
+  - test_trj_query_message_byte_pages_keep_original_bounds

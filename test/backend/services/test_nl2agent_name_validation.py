@@ -2,6 +2,7 @@
 
 """Name constraints aligned with backend import, runtime and storage."""
 
+from tools.nl2agent.draft.fields import AgentDraftFields
 import ast
 import json
 import re
@@ -12,11 +13,11 @@ from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
 from pydantic import ValidationError
 
 from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt, create_nl2agent_agent_config
+from runtime.agentos.creator.config import build_nl2agent_system_prompt, create_nl2agent_agent_config
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.agent import AgentInfoRequest
-from management.services.agent import nl2agent as service
-from management.services.agent import nl2agent_tools as tools
+from contracts.agent.requests import AgentInfoRequest
+from management.services.agent.nl2agent import drafts as service
+from management.services.agent.nl2agent import tools as tools
 
 
 @pytest.mark.parametrize("name", [
@@ -24,7 +25,7 @@ from management.services.agent import nl2agent_tools as tools
     "a" * 30, "a" * 31, "a" * 60, "a" * 61, "a" * 100,
 ])
 def test_name_accepts_runtime_identifiers_within_storage_limit(name):
-    assert tools.AgentDraftFields(name=name).name == name
+    assert AgentDraftFields(name=name).name == name
     assert CoreAgent._validate_name(None, name) == name
 
 
@@ -35,23 +36,23 @@ def test_name_accepts_runtime_identifiers_within_storage_limit(name):
 ])
 def test_name_rejects_invalid_runtime_names_and_types(name):
     with pytest.raises(ValidationError):
-        tools.AgentDraftFields(name=name)
+        AgentDraftFields(name=name)
 
 
 def test_name_schema_exposes_runtime_and_storage_constraints():
-    actual = tools.AgentDraftFields.model_json_schema()["properties"]["name"]
+    actual = AgentDraftFields.model_json_schema()["properties"]["name"]
     string_schema = next(item for item in actual["anyOf"] if item["type"] == "string")
     assert string_schema["minLength"] == 1
     assert string_schema["maxLength"] == 100
     assert "Python identifier" in actual["description"]
     assert "keyword" in actual["description"]
     assert "pattern" not in string_schema
-    assert tools.AgentDraftFields(description="Keep name").model_dump(exclude_unset=True) == {
+    assert AgentDraftFields(description="Keep name").model_dump(exclude_unset=True) == {
         "description": "Keep name",
     }
     for fields in ({}, {"name": None}, {"unknown": "field"}):
         with pytest.raises(ValidationError):
-            tools.AgentDraftFields.model_validate(fields)
+            AgentDraftFields.model_validate(fields)
 
 
 @pytest.fixture
@@ -141,7 +142,7 @@ def test_naming_prompt_is_self_contained_and_keeps_meaningful_example(language):
                     if ast.literal_eval(key) == "name":
                         names.append(ast.literal_eval(value))
     assert names == ["research_assistant"]
-    assert AgentInfoRequest(name=names[0]).name == tools.AgentDraftFields(name=names[0]).name
+    assert AgentInfoRequest(name=names[0]).name == AgentDraftFields(name=names[0]).name
     assert CoreAgent._validate_name(None, names[0]) == names[0]
     assert len(names[0]) <= 100
 

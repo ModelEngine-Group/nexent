@@ -9,10 +9,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from contracts.agentos import AgentMemoryStored, AgentRunReference, ManagementOperation
+from agentos.protocol import AgentMemoryStored, AgentRunReference, ManagementOperation
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.errors import RuntimeUpstreamError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from management.api.automation import agentos_callback as automation_route
 from management.api.memory import agentos_callback as memory_route
 from management.services.automation import agentos_callback as automation
@@ -48,9 +49,9 @@ def automation_dependencies(mocker):
     mocker.patch.object(automation, "run_blocking", side_effect=inline)
     pending = SimpleNamespace(reference=REFERENCE, user_id=ACTOR.user_id, tenant_id=ACTOR.tenant_id, assistant_message_id=None)
     confirmed = SimpleNamespace(**{**vars(pending), "assistant_message_id": 61})
-    turn_read = mocker.patch.object(automation.store, "automation_turn", return_value=pending)
+    turn_read = mocker.patch.object(automation.conversation_admission_state, "automation_turn", return_value=pending)
     confirm = mocker.patch.object(automation.store, "confirm_turn", return_value=confirmed)
-    source = mocker.patch.object(automation.store, "automation_source", return_value=None)
+    source = mocker.patch.object(automation.conversation_admission_state, "automation_source", return_value=None)
     inspect = AsyncMock(return_value=SimpleNamespace(
         run_id=REFERENCE.run_id, conversation_id=42, status="running", cancellation_requested=False,
     ))

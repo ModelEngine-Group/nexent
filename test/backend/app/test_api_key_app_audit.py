@@ -8,6 +8,7 @@ Feature-scoped companion to ``test_api_key_app.py``.
 import logging
 from http import HTTPStatus
 
+from management.services.permission.api_keys import ApiKeyChange
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -29,12 +30,12 @@ def test_refresh_api_key_success_records_audit_entry(caplog, mocker):
     """Refreshing a target user's key records the operator, never the new plaintext key."""
     mocker.patch("management.api.identity.api_key.get_current_user_context",
                  return_value=("admin-1", "tenant-1", "ADMIN"))
-    mocker.patch("management.api.identity.api_key.refresh_user_api_key", return_value={
-        "user_id": "user-1",
-        "email": "api.user@example.com",
-        "api_key": "nexent-secret-key",
-        "revoked_count": 2,
-    })
+    mocker.patch("management.api.identity.api_key.refresh_user_api_key", return_value=ApiKeyChange(
+        user_id="user-1",
+        email="api.user@example.com",
+        api_key="nexent-secret-key",
+        revoked_count=2,
+    ))
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
         response = client.post(
@@ -61,12 +62,12 @@ def test_revoke_api_keys_success_records_audit_entry(caplog, mocker):
     """Revoking a target user's keys records the operator and the revoked count."""
     mocker.patch("management.api.identity.api_key.get_current_user_context",
                  return_value=("admin-1", "tenant-1", "ADMIN"))
-    mocker.patch("management.api.identity.api_key.revoke_user_api_keys", return_value={
-        "user_id": "user-1",
-        "email": None,
-        "api_key": None,
-        "revoked_count": 3,
-    })
+    mocker.patch("management.api.identity.api_key.revoke_user_api_keys", return_value=ApiKeyChange(
+        user_id="user-1",
+        email=None,
+        api_key=None,
+        revoked_count=3,
+    ))
 
     with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
         response = client.delete(

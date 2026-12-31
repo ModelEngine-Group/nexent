@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
-from runtime import sandbox_runtime
+from runtime.sandbox import ownership as sandbox_runtime
 
 
 @pytest.mark.parametrize("distributed,lost", [(False, True), (True, False), (True, True)])

@@ -9,7 +9,7 @@ Nexent separates the web frontend, configuration management, agent runtime, MCP,
 Nexent's software architecture follows layered design principles, structured into the following core layers from top to bottom:
 
 ### 🌐 Frontend Layer
-- **Technology Stack**: Next.js + React + TypeScript
+- **Technology stack** — React, React Router and TypeScript. Vite builds the static files served by Nginx.
 - **Functions**: Agent generation and configuration, chat interaction, resource management, and multimodal file uploads
 - **Features**: Responsive design, SSE streaming results, WebSocket voice communication, and internationalization (i18n)
 
@@ -22,7 +22,6 @@ The backend consists of multiple FastAPI-based API services:
 | **nexent-runtime** | 5014 | Runtime API: agent execution, sandbox coordination, and streaming responses |
 | **nexent-mcp** | 5011/5015 | MCP API and FastMCP service: MCP configuration, tool discovery, and container management |
 | **nexent-northbound** | 5013 | Northbound API: external calls, conversation management, and A2A interfaces |
-| **nexent-data-process** | 5012 | Data processing API: document parsing, chunking, vectorization, and indexing |
 
 ### 🧠 Business Logic Layer
 The backend implements a clean layered architecture:
@@ -100,7 +99,7 @@ Distributed data storage architecture with multiple specialized databases:
   - Preview files and sandbox-generated artifacts
 - **Features**: S3-compatible API, large file handling
 
-The agent runtime also uses a separate workspace for the inputs and outputs of each run. Docker deployments share the workspace through the `nexent-agent-workspace` volume, while Kubernetes deployments use the `nexent-workspace` PVC. Artifacts that must be retained are synchronized to MinIO after a run, and the backend cleans up temporary working directories.
+The agent runtime also uses a separate workspace for the inputs and outputs of each run. Docker deployments share the workspace through the host directory `${ROOT_DIR}/agent-workspace`, while Kubernetes deployments use the `nexent-workspace` PVC. Artifacts that must be retained are synchronized to MinIO after a run, and the backend cleans up temporary working directories.
 
 ## 🔧 Core Service Architecture
 
@@ -206,10 +205,8 @@ Service Decomposition Strategy:
 │   └── MCP tool protocol, container management
 ├── nexent-northbound (5013)
 │   └── External APIs, A2A protocol, partner integration
-├── nexent-data-process (5012)
-│   └── Document processing, vectorization, Celery workers
 ├── nexent-web (3000)
-│   └── Frontend Next.js application
+│   └── Nginx serves the static Web application and proxies browser API requests
 ├── nexent-sandbox (created according to the runtime strategy)
 │   └── Isolated execution of model-generated code and Skill scripts
 └── Optional Services
@@ -223,7 +220,7 @@ Service Decomposition Strategy:
 ```
 Docker Compose Orchestration:
 ├── Application Services Containerization
-├── Sandbox images and independent workspace volumes
+├── Sandbox images and dedicated workspaces
 ├── Database Service Isolation
 ├── Network Layer Security (bridge network)
 ├── Volume Mounting for Data Persistence
@@ -255,7 +252,7 @@ Docker Compose Orchestration:
 
 ### 📥 User Request Flow
 ```
-User Input → Web Frontend → nexent-config or nexent-northbound
+User Input → React Web application → Nginx → Gateway → Application API
     → App Layer Validation → Service Layer Orchestration
     → Data Access (Database Layer) → PostgreSQL/Elasticsearch/Redis/MinIO
 ```
@@ -271,8 +268,8 @@ User Message → nexent-config / nexent-northbound
 
 ### 📚 Knowledge Base Processing Flow
 ```
-File Upload → nexent-config → nexent-data-process
-    → Document Parsing → Chunking → Vectorization
+File Upload → Management Cleansing → AgentOS
+    → Runtime Chunking and Vectorization
     → Elasticsearch Index → Search Ready
 ```
 

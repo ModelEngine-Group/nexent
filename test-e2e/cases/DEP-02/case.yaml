@@ -23,7 +23,7 @@ case:
   - order: 2
     action: 在干净的 ROOT_DIR 上执行 bash deploy/docker/deploy.sh 完成首次部署，检查 deploy/env/.env 中 LOG_DIR 被强制覆盖为 /mnt/nexent-data/logs（persist_log_dir，deploy/docker/deploy.sh:498），宿主机创建
       ${ROOT_DIR}/logs 目录。
-    expected: project-config 迁移完成后目录非空时不重复迁移；配置与数据仍在。
+    expected: 重启后配置与数据仍在。
   - order: 3
     action: 创建租户/Agent/KB 并向 backend 写入至少一条日志后 restart 全部容器。
     expected: 沙箱容器重建后工作区卷与配置不丢失；scheduler 恢复。
@@ -38,21 +38,17 @@ case:
       容器重建后此前 Agent 沙箱工作区卷数据仍保留。
     expected: schema version 无重复 migration。
   - order: 7
-    action: 在存在旧 nexent-web 容器的环境执行 deploy，确认 migrate_legacy_project_config（deploy/docker/deploy.sh:1080）将 project-config
-      迁移到 ${ROOT_DIR}/project-config，且目录非空时跳过二次迁移。
-    expected: schema version 无重复 migration。
-  - order: 8
     action: 执行最小真实 Smoke：登录→真实 LLM Chat；如本用例涉及 KB 再执行一次真实 Embedding 检索。
     expected: schema version 无重复 migration。
-  - order: 9
+  - order: 8
     action: 检查持久化数据和 schema version，确认重启/升级不丢数据且无重复 migration。
     expected: schema version 无重复 migration。
-  - order: 10
+  - order: 9
     action: 保存安装日志、容器/Pod 状态、migration 输出和 Smoke 结果到当次 run 目录。
     expected: schema version 无重复 migration。
   expected_results:
   - deploy/env/.env 中 LOG_DIR 为 /mnt/nexent-data/logs，宿主机 ${ROOT_DIR}/logs 与容器 /mnt/nexent-data/logs 在重启前后日志均不丢失。
-  - project-config 迁移完成后目录非空时不重复迁移；配置与数据仍在。
+  - 重启后配置与数据仍在。
   - 沙箱容器重建后工作区卷与配置不丢失；scheduler 恢复。
   - schema version 无重复 migration。
   forbidden_side_effects: []
@@ -66,16 +62,16 @@ case:
   - '- ${NEXENT_TEST_HOME}/config/environment.yaml'
   metrics:
   - deploy/env/.env 中 LOG_DIR 为 /mnt/nexent-data/logs，宿主机 ${ROOT_DIR}/logs 与容器 /mnt/nexent-data/logs 在重启前后日志均不丢失。
-  - project-config 迁移完成后目录非空时不重复迁移；配置与数据仍在。
+  - 重启后配置与数据仍在。
   - 沙箱容器重建后工作区卷与配置不丢失；scheduler 恢复。
   - schema version 无重复 migration。
   thresholds:
   - deploy/env/.env 中 LOG_DIR 为 /mnt/nexent-data/logs，宿主机 ${ROOT_DIR}/logs 与容器 /mnt/nexent-data/logs 在重启前后日志均不丢失。
-  - project-config 迁移完成后目录非空时不重复迁移；配置与数据仍在。
+  - 重启后配置与数据仍在。
   - 沙箱容器重建后工作区卷与配置不丢失；scheduler 恢复。
   - schema version 无重复 migration。
   recovery_expectations:
   - deploy/env/.env 中 LOG_DIR 为 /mnt/nexent-data/logs，宿主机 ${ROOT_DIR}/logs 与容器 /mnt/nexent-data/logs 在重启前后日志均不丢失。
-  - project-config 迁移完成后目录非空时不重复迁移；配置与数据仍在。
+  - 重启后配置与数据仍在。
   - 沙箱容器重建后工作区卷与配置不丢失；scheduler 恢复。
   - schema version 无重复 migration。

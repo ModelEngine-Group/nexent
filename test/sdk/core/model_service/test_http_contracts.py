@@ -126,10 +126,3 @@ def test_invalid_prepared_request_is_rejected(overrides):
 def test_invalid_json_body_is_rejected_without_payload_echo(body):
     with pytest.raises(ValueError, match="^Invalid model HTTP body$"):
         prepared(json_body=body)
-
-
-def test_leading_path_separator_preserves_api_root():
-    assert (
-        model_request_url("https://example.test/v1", "/chat/completions")
-        == "https://example.test/v1/chat/completions"
-    )

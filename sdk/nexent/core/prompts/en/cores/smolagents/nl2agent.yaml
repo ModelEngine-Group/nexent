@@ -1,0 +1,2 @@
+smolagents_final: |-
+  Put only the final reply inside one literal <final_answer>...</final_answer> envelope.

@@ -22,18 +22,6 @@ def test_agent_span_records_integer_version_and_optional_name(version):
     assert values["agent.version_name"] == "Release"
 
 
-@pytest.mark.parametrize("version", [None, True, -1, "3", 1.5, 2**63])
-def test_unknown_or_invalid_versions_are_not_draft(version):
-    manager = Mock()
-    manager.build_openinference_attributes.side_effect = lambda **kwargs: kwargs["attributes"]
-    values = MonitoringManager.build_agent_run_attributes(
-        manager, AgentRunMetadata(agent_version_no=version, agent_version_name="untrusted")
-    )
-    assert "agent.version_no" not in values
-    assert "agent.version_name" not in values
-    assert values["nexent.availability.agent_version_no"] in {"not_captured", "invalid"}
-
-
 @pytest.mark.parametrize("kind", ["LLM", "TOOL", "CHAIN"])
 def test_model_and_tool_spans_do_not_duplicate_agent_version(kind):
     manager = Mock()

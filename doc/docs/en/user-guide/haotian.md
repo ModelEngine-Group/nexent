@@ -19,7 +19,7 @@ Nexent supports retrieving Haotian external knowledge bases through the `haotian
 | **list_url** | Haotian knowledge set/knowledge base list URL |
 | **retrieve_url** | Haotian retrieval API URL |
 | **authorization** | Authorization header (e.g., `Bearer xxx`, shown as a password field) |
-| **dataset_ids** | Select from the synced list of knowledge bases (multiple allowed) |
+| **index_names** | Select from the synced list of knowledge bases (multiple allowed) |
 | **top_k** | Maximum number of results, 3 by default (1–100) |
 | **reranking_enable** | Whether to enable the retrieval API's built-in reranking, disabled by default; rerank strategy and model can be configured when enabled |
 | **keyword_weight / vector_weight** | Keyword and vector similarity weights, 0.1 / 0.3 by default (0–1) |
@@ -34,6 +34,7 @@ Haotian uses a dedicated knowledge base selector with a two-level "knowledge set
 At runtime, the LLM only needs to provide:
 
 - **query**: the search query
+- **index_names** (optional): select a subset of the available knowledge base IDs. Omit it or pass an empty array to use the effective default scope.
 
 ## Notes
 

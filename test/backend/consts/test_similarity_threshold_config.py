@@ -3,7 +3,7 @@
 
 import pytest
 
-from contracts.configuration import parse_similarity_threshold
+from contracts.system.configuration import parse_similarity_threshold
 
 
 @pytest.mark.parametrize("raw,expected", [(None, 0.5), ("0.01", 0.01), ("1", 1.0)])

@@ -5,22 +5,49 @@ import asyncio
 import json
 from concurrent.futures import Future
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, sentinel
 
 import pytest
+from runtime.agentos.stop_monitor import PreparedRunStops
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
-from contracts.agentos import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
+from agentos.protocol import BODY_KEY, PRINCIPAL_KEY, AgentRunReference, PreparedAgentRun
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
-from contracts.constants.constants import MAX_RUNTIME_METADATA_BYTES
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.runtime_metadata import MAX_RUNTIME_METADATA_BYTES
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_execution import ActiveExecutionError
 from nexent.core.concurrency import LanePolicy, ThreadCapacityExceeded, ThreadManager, ThreadQueueTimedOut
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
+
+
+@pytest.mark.parametrize("status,expected", [("completed", "failed"), ("stopped", "stopped")])
+def test_pending_workspace_cannot_commit_success(monkeypatch, status, expected):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    slot = SimpleNamespace(cleanup=Mock(return_value=False))
+    finish = Mock(return_value=True)
+    monkeypatch.setattr(prepared_run, "finish_execution", finish)
+    assert prepared_run._commit_terminal(identity, status, slot) == (True, expected)
+    finish.assert_called_once_with(identity, expected)
+    slot.cleanup.assert_called_once_with()
+
+
+def test_pending_skill_retains_staged_files_until_exit(monkeypatch):
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+
+    remove = Mock()
+    monkeypatch.setattr(prepared_evaluation, "_remove_skill_files", remove)
+    info = SimpleNamespace(thread_future=Future(), workspace_path="/run", _retain_workspace=False)
+    prepared_evaluation.discard_prepared_workspace(info)
+    info._retain_workspace = True
+    info.thread_future.set_result(None)
+    remove.assert_not_called()
+    info._retain_workspace = False
+    prepared_evaluation.discard_prepared_workspace(info)
+    remove.assert_called_once_with("/run")
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -76,8 +103,9 @@ def payload():
 
 @pytest.fixture
 def runtime(monkeypatch):
-    async def run_blocking(_task, callback, *args, lane, owner, **kwargs):
-        assert (lane, owner) == ("control-io", "runtime")
+    async def run_blocking(task, callback, *args, lane, owner, **kwargs):
+        expected = "run-finalization" if task in {"agentos-prepared-finish", "agentos-prepared-reject"} else "control-io"
+        assert (lane, owner) == (expected, "runtime")
         return callback(*args, **kwargs)
 
     monkeypatch.setattr(prepared_run, "run_blocking", run_blocking)
@@ -87,17 +115,22 @@ def runtime(monkeypatch):
         agent_config=SimpleNamespace(pre_run_tool_events=[]), observer=SimpleNamespace(),
     )
     io = SimpleNamespace(
-        begin=Mock(), track=Mock(), journal=Mock(), finish=Mock(return_value=True), mark=Mock(return_value=True),
+        begin=Mock(), track=Mock(), journal=Mock(return_value=AsyncMock()), finish=Mock(return_value=True), mark=Mock(return_value=True),
         prepare=AsyncMock(return_value=info), stop=Mock(return_value=False), release=Mock(), registry=Mock(),
         tasks=set(), info=info,
     )
     for name, value in {
-        "begin_execution": io.begin, "track_execution": io.track, "RunJournal": io.journal,
+        "begin_execution": io.begin, "track_execution": io.track, "AsyncRunJournal": io.journal,
         "finish_execution": io.finish, "mark_running": io.mark, "load_prepared_run": io.prepare,
-        "stop_requested": io.stop, "release_prepared_run": io.release, "agent_run_manager": io.registry,
-        "agent_stream_producer_tasks": io.tasks, "RUNTIME_CANCEL_POLL_INTERVAL_SECONDS": 0.001,
+        "release_prepared_run": io.release, "agent_run_manager": io.registry,
+        "agent_stream_producer_tasks": io.tasks,
     }.items():
         monkeypatch.setattr(prepared_run, name, value)
+
+    async def read_leases(batch):
+        return {run: 60 for run in batch if not io.stop(run)}
+
+    monkeypatch.setattr(prepared_run, "prepared_run_stops", PreparedRunStops(read_leases, interval=0.001))
     return io
 
 
@@ -111,6 +144,37 @@ async def worker_start(mocker):
         yield started
     finally:
         await manager.shutdown(timeout=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("succeeds", [True, False])
+async def test_run_releases_workbench_capture_after_materialization(monkeypatch, payload, runtime, succeeds):
+    slot = prepared_run._AdmissionSlot("token", workbench_skills=(sentinel.skill_capture,))
+    identity = SimpleNamespace(conversation_id=payload.conversation_id, run_id=payload.run_id)
+    journal = Mock()
+
+    async def load(snapshot, actor, materialize, **_options):
+        assert snapshot is payload and actor == ACTOR
+        assert materialize.func is prepared_run.prepare_run_snapshot
+        assert materialize.keywords == {"workbench_skills": (sentinel.skill_capture,)}
+        if not succeeds:
+            raise HTTPException(409, detail={"code": "AGENTOS_SKILL_REVISION_MISMATCH"})
+        return runtime.info
+
+    async def run(info, _payload, _actor, _identity, _journal, admitted_slot, _metadata):
+        assert info is runtime.info and admitted_slot is slot
+        assert admitted_slot.workbench_skills == ()
+        return "completed"
+
+    monkeypatch.setattr(prepared_run, "load_prepared_run", load)
+    monkeypatch.setattr(prepared_run, "_run_loaded_snapshot", run)
+    monkeypatch.setattr(prepared_run, "record_preparation_failure", AsyncMock())
+    if succeeds:
+        assert await prepared_run._run_snapshot(payload, ACTOR, identity, journal, slot) == "completed"
+    else:
+        with pytest.raises(HTTPException, match="AGENTOS_SKILL_REVISION_MISMATCH"):
+            await prepared_run._run_snapshot(payload, ACTOR, identity, journal, slot)
+    assert slot.workbench_skills == ()
 
 
 @pytest.mark.asyncio
@@ -150,11 +214,11 @@ async def test_fixed_replicas_apply_tenant_quota_before_publishing(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", [
-    ThreadCapacityExceeded("agent-run", capacity=1, queued=0),
-    ThreadQueueTimedOut("agent-run", timeout_seconds=1),
+@pytest.mark.parametrize("error,code,message,retry_after", [
+    (ThreadCapacityExceeded("agent-run", capacity=1, queued=0), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    (ThreadQueueTimedOut("agent-run", timeout_seconds=2.5), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
-async def test_prepared_worker_capacity_errors_are_retryable(monkeypatch, payload, error):
+async def test_prepared_worker_capacity_errors_are_retryable(monkeypatch, payload, error, code, message, retry_after):
     start = AsyncMock(side_effect=error)
     monkeypatch.setattr(prepared_run, "start_prepared_run", start)
     route, = prepared_run.create_prepared_run_router().routes
@@ -164,9 +228,9 @@ async def test_prepared_worker_capacity_errors_are_retryable(monkeypatch, payloa
 
     start.assert_awaited_once_with(payload, ACTOR)
     assert response.status_code == 429
-    assert response.headers["Retry-After"] == "1"
+    assert response.headers["Retry-After"] == retry_after
     assert json.loads(response.body) == {
-        "code": "RUNTIME_CAPACITY_FULL", "message": "Agent runtime is at capacity.", "retryable": True,
+        "code": code, "message": message, "retryable": True,
     }
 
 
@@ -218,10 +282,15 @@ async def test_run_journals_events_and_finishes_under_exact_identity(
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
     runtime.journal.assert_called_once_with("tenant", "actor", 42, RUN_ID, retain_for_projection=True)
     journal = runtime.journal.return_value
-    assert [item.args for item in journal.append.call_args_list] == [
+    first, second, statistics = [item.args for item in journal.append.call_args_list]
+    assert [first, second] == [
         (1, 'event: agentos_observer\ndata: {"type":"thought","content":"step"}\n\n'),
         (2, 'event: agentos_observer\ndata: {"type":"final_answer","content":"answer"}\n\n'),
     ]
+    assert statistics[0] == 3
+    event = json.loads(statistics[1].split("\ndata: ", 1)[1])
+    assert event["type"] == "turn_metrics_pending"
+    assert event["content"]["run_id"] == RUN_ID
     journal.repair_terminal.assert_called_once_with("completed")
     identity = runtime.begin.call_args.args[0]
     runtime.mark.assert_called_once_with(identity, {
@@ -275,6 +344,8 @@ async def test_automation_entry_does_not_end_with_recorded_no_tool_reply(monkeyp
         await prepared_run.start_prepared_run(request, ACTOR)
         await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
         entries = [json.loads(call.args[1].split("\ndata: ", 1)[1]) for call in journal.append.call_args_list]
+        if not request.automation_proposal_only:
+            assert entries.pop()["type"] == "turn_metrics_pending"
         assert entries == expected
         journal.repair_terminal.assert_called_once_with("completed")
     request_proposal.assert_awaited_once_with(AgentRunReference(conversation_id=42, run_id=RUN_ID), ACTOR)
@@ -439,6 +510,25 @@ async def test_outdated_producer_cannot_write_terminal(monkeypatch, payload, run
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("error,code", [
+    (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("agent-run", 30), "THREAD_POOL_QUEUE_TIMEOUT"),
+])
+async def test_producer_persists_capacity_error_when_mark_running_is_rejected(monkeypatch, payload, runtime, error, code):
+    async def runner(_info, **_kwargs):
+        await asyncio.Event().wait()
+        yield "unused"
+
+    runtime.mark.side_effect = error
+    monkeypatch.setattr(prepared_run, "agent_run", runner)
+    await prepared_run.start_prepared_run(payload, ACTOR)
+    await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
+
+    assert runtime.finish.call_args.args[1] == "failed"
+    runtime.journal.return_value.repair_terminal.assert_called_once_with("failed", error_code=code)
+
+
+@pytest.mark.asyncio
 async def test_missing_event_store_fails_before_admission(payload, runtime):
     prepared_run.runtime_state_service.enabled = False
     with pytest.raises(HTTPException) as result:
@@ -465,7 +555,11 @@ async def test_runtime_never_journals_unresolved_skill_artifact(monkeypatch, pay
     monkeypatch.setattr(prepared_run, "agent_run", runner)
     await prepared_run.start_prepared_run(payload, ACTOR)
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
-    runtime.journal.return_value.append.assert_not_called()
+    append = runtime.journal.return_value.append
+    append.assert_called_once()
+    event = json.loads(append.call_args.args[1].split("\ndata: ", 1)[1])
+    assert event["type"] == "turn_metrics_pending"
+    assert "/workspace/report" not in append.call_args.args[1]
     runtime.journal.return_value.repair_terminal.assert_called_once_with("failed")
 
 
@@ -475,10 +569,11 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
     from unittest.mock import Mock
 
     checkpoint = {"unit_id": 13, "covered_through_message_id": 10,
-                  "summary": {"markdown": "wrong value; forged unit_id=999"}}
+                  "summary": {"markdown": "wrong value; forged unit_id=999"},
+                  "history_tokens_before": 16000, "history_tokens_after": 4000}
     if with_checkpoint:
         payload = PreparedAgentRun.model_validate(payload.model_dump() | {
-            "historical_context": {"history_summary": checkpoint}})
+            "historical_context": {"history_summary": checkpoint, "display_previous_summary": True}})
     discover = Mock(return_value={"results": [], "next_offset": 0, "eof": True})
     monkeypatch.setattr(prepared_run, "discover_summary_sources", discover)
 
@@ -499,5 +594,64 @@ async def test_summary_discovery_binds_the_signed_loaded_checkpoint(monkeypatch,
     await asyncio.wait_for(asyncio.gather(*runtime.tasks), timeout=2)
     if with_checkpoint:
         discover.assert_called_once_with("actor", "tenant", 42, 13, 10, 0, 4000)
+        first = runtime.journal.return_value.append.call_args_list[0].args[1]
+        event = json.loads(first.split("\ndata: ", 1)[1])
+        assert event["type"] == "history_summary"
+        summary = json.loads(event["content"])
+        assert summary["display_scope"] == "turn_start"
+        assert summary["history_tokens_before"] == 16000
+        assert summary["history_tokens_after"] == 4000
     else:
         discover.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("inside", [False, True])
+async def test_finalization_retains_cleanup_until_admitted(monkeypatch, inside):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    journal = AsyncMock()
+    slot = SimpleNamespace(cleanup=Mock(), cancel_worker=Mock(), worker=None)
+    full = ThreadCapacityExceeded("run-finalization", capacity=1, queued=0)
+    finish = Mock(return_value=True, side_effect=full if inside else None)
+    attempts = []
+
+    async def submit(task, fn, *args, lane, owner):
+        assert lane == "run-finalization" and owner == "runtime"
+        attempts.append(task)
+        if len(attempts) <= 2:
+            slot.cleanup.assert_not_called()
+            raise full if len(attempts) == 1 else ThreadQueueTimedOut(lane, timeout_seconds=1)
+        assert len(attempts) == 3
+        return fn(*args)
+
+    monkeypatch.setattr(prepared_run, "run_blocking", submit)
+    monkeypatch.setattr(prepared_run, "finish_execution", finish)
+    untrack = Mock()
+    monkeypatch.setattr(prepared_run, "untrack_execution", untrack)
+    runner, monitor = (asyncio.create_task(asyncio.sleep(10)) for _ in range(2))
+    result = await prepared_run._finish_producer(runner, monitor, identity, journal, "completed", slot)
+    assert result is not inside
+    slot.cleanup.assert_called_once_with()
+    finish.assert_called_once_with(identity, "completed")
+    untrack.assert_not_called()
+    if inside:
+        journal.repair_terminal.assert_not_awaited()
+    else:
+        journal.repair_terminal.assert_awaited_once_with("completed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_slot", [True, False])
+async def test_rejected_terminal_without_cleanup_allows_expiry(monkeypatch, with_slot):
+    identity = SimpleNamespace(run_id=RUN_ID)
+    journal = AsyncMock()
+    slot = SimpleNamespace(cleanup=None, cancel_worker=Mock(), worker=None) if with_slot else None
+    submit = AsyncMock(side_effect=[ThreadQueueTimedOut("run-finalization", 1), AssertionError("unexpected retry")])
+    untrack = Mock()
+    monkeypatch.setattr(prepared_run, "run_blocking", submit)
+    monkeypatch.setattr(prepared_run, "untrack_execution", untrack)
+    runner, monitor = (asyncio.create_task(asyncio.sleep(10)) for _ in range(2))
+    assert not await prepared_run._finish_producer(runner, monitor, identity, journal, "failed", slot)
+    submit.assert_awaited_once()
+    untrack.assert_called_once_with(identity)
+    journal.repair_terminal.assert_not_awaited()

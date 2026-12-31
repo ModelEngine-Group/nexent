@@ -48,6 +48,8 @@ class _FakeCursor:
                     "ExaSearchTool",
                     "local",
                     "search",
+                    None,
+                    "搜索",
                     "Search",
                     "{}",
                     "string",
@@ -63,6 +65,8 @@ class _FakeCursor:
                     "local",
                     "terminal",
                     "Terminal",
+                    None,
+                    None,
                     "{}",
                     "string",
                     {
@@ -114,6 +118,10 @@ def test_export_agent_config_externalizes_tool_secrets(
     terminal_params = config["tools"][1]["tool_params"]
     console_output = capsys.readouterr().out
 
+    assert config["tools"][0]["tool_description"] == "Search"
+    assert config["tools"][0]["tool_description_zh"] == "搜索"
+    assert config["tools"][1]["tool_description"] == "Terminal"
+    assert config["tools"][1]["tool_description_zh"] == "Terminal"
     assert exa_params == {
         "exa_api_key": {"$env": "EXA_API_KEY"},
         "max_results": 3,

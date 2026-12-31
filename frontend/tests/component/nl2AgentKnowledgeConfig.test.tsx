@@ -114,7 +114,7 @@ describe("NL2Agent knowledge presentation configuration", () => {
     );
     expect(aidp).toEqual([
       ...params,
-      { name: "kds_list", type: "string", required: true, value: '["001"]' },
+      { name: "index_names", type: "array", required: true, value: ["001"] },
     ]);
     expect(
       knowledgeSelectionIds(
@@ -134,7 +134,7 @@ describe("NL2Agent knowledge presentation configuration", () => {
     expect(
       mergeKnowledgeConfig([], "aidp_search", { kds_list: '["001"]' })
     ).toEqual([
-      { name: "kds_list", type: "string", required: true, value: '["001"]' },
+      { name: "index_names", type: "array", required: true, value: ["001"] },
     ]);
   });
 });

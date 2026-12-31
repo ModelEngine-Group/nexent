@@ -42,19 +42,12 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
         if scenario in {"mcp_timeout", "mcp_auth"}:
             from nexent.core.utils.observer import MessageObserver
             monkeypatch.setattr("jiuwen_resource_runtime.MessageObserver", lambda **kwargs: MessageObserver(lang=lang))
+            with resource_provider(tmp_path) as url:
+                resource_scenario = "startup_auth" if scenario == "mcp_auth" else "timeout"
+                info, state, output, *_ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol,
+                                                                   resource_scenario))
             if scenario == "mcp_auth":
-                from jiuwen_bridge_fixture import provider
-
-                async def startup_auth_failure():
-                    async with provider("auth", "native") as (url, _):
-                        with resource_provider(tmp_path) as model_url:
-                            return await run_resources(monkeypatch, tmp_path, model_url, protocol,
-                                                       "startup_auth", mcp_url=url + "/mcp")
-
-                info, _, output, *_ = asyncio.run(startup_auth_failure())
-            else:
-                with resource_provider(tmp_path) as url:
-                    info, _, output, *_ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol, "timeout"))
+                assert state.get("denied_mcp_methods") == ["initialize"]
         else:
             info, state, output = asyncio.run(run_worker(monkeypatch, protocol,
                 "auth" if scenario == "auth" else "normal",
@@ -155,7 +148,9 @@ def test_runtime_output_roundtrip(monkeypatch,tmp_path,protocol,resource):
     with context_database(monkeypatch):
         if resource=="chain":
             with resource_provider(tmp_path) as url:
-                info,state,output,calls,effects,_=asyncio.run(run_resources(monkeypatch,tmp_path,url,protocol))
+                info, state, output, calls, effects, _ = asyncio.run(run_resources(
+                    monkeypatch, tmp_path, url, protocol, docker_sandbox=True,
+                ))
             assert calls==[(2,3)] and state["mcp_calls"]==1 and effects=="x"
             assert state["saw_skill"]
         elif resource == "echo":
@@ -241,17 +236,23 @@ def test_runtime_output_roundtrip(monkeypatch,tmp_path,protocol,resource):
         assert "<final_answer>" not in assistant["message_content"]
 
 
-@pytest.mark.parametrize("protocol", ["native", "text"])
-def test_clarification_terminal_history_before_and_after_submission(monkeypatch, protocol):
+@pytest.mark.parametrize(("protocol", "scenario"), [
+    ("native", "clarify"),
+    ("text", "clarify"),
+    ("native", "clarify_text_options"),
+])
+def test_clarification_terminal_history_before_and_after_submission(monkeypatch, protocol, scenario):
     from infrastructure.rdb.client import get_db_session
     from management.db.models import ConversationMessage, ConversationMessageUnit
     from management.db.conversation.repository import create_conversation_message, get_conversation_history
     from management.services.conversation.service import get_conversation_history_service
 
     with context_database(monkeypatch):
-        info, state, output = asyncio.run(run_worker(monkeypatch, protocol, "clarify"))
+        info, state, output = asyncio.run(run_worker(monkeypatch, protocol, scenario))
         assert info.run_result.status == "completed" and info.run_result.end_reason == "awaiting_input"
-        assert len(state["requests"]) == 1 and not state["tool_calls"]
+        assert len(state["requests"]) == (2 if scenario == "clarify_text_options" else 1)
+        assert not state["tool_calls"]
+        assert sum(event["type"] == "human_interaction" for event in output) == 1
         assistant, saved, _ = asyncio.run(persist_output(monkeypatch, info, output))
 
         def check_waiting(record):
@@ -280,6 +281,8 @@ def test_clarification_terminal_history_before_and_after_submission(monkeypatch,
         check_public_history()
         card = next(u for u in assistant["units"] if u["unit_type"] == "human_interaction")
         form = json.loads(json.loads(card["unit_content"])["content"])
+        assert form["questions"][0]["type"] == "text"
+        assert form["questions"][0]["options"] == [] and form["questions"][0]["allow_other"] is False
         create_conversation_message({"conversation_id": info.conversation_id, "message_idx": 2, "role": "user",
             "content": "Birth date supplied", "clarification_response": {
                 "schema_version": 1, "form": form,

@@ -3,6 +3,7 @@
 // Agent Configuration Types
 import type { Dispatch, SetStateAction } from "react";
 import type { MyAgentRepositoryInfoItem } from "@/types/agentRepository";
+import type { GrantDraft } from "./resourceGrant";
 
 import { ChatMessageType } from "./chat";
 
@@ -29,8 +30,7 @@ export type AgentConfigUpdate = Partial<
     | "business_logic_model_id"
     | "business_logic_model_name"
     | "verification_config"
-    | "group_ids"
-    | "ingroup_permission"
+    | "grant"
     | "is_a2a"
     | "greeting_message"
     | "example_questions"
@@ -168,6 +168,17 @@ export interface ModelParamsOverrideEntry {
   extra_params?: Record<string, unknown> | null;
 }
 
+export type CollaboratorCandidate = Pick<
+  Agent,
+  | "id"
+  | "name"
+  | "display_name"
+  | "description"
+  | "tags"
+  | "current_version_no"
+  | "version_name"
+>;
+
 export interface Agent {
   id: string;
   name: string;
@@ -231,8 +242,14 @@ export interface Agent {
     current_published_version_name?: string | null;
   }>;
   external_sub_agent_id_list?: number[]; // External A2A agent IDs
+  /** Summary of the group grants; the list shows it as group names. */
   group_ids?: number[];
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  /**
+   * Group grants being edited. Responses do not include it; read the stored
+   * grants with `getResourceGrants` and send a change as `grant` of an update.
+   */
+  grant?: GrantDraft;
   /**
    * Per-agent permission returned by /agent/list.
    * EDIT: editable, READ_ONLY: read-only.
@@ -246,21 +263,36 @@ export interface Agent {
   greeting_message?: string;
   example_questions?: string[];
   icon_url?: string;
+  latest_review?: {
+    review_id: string;
+    status: "pending_review" | "approved" | "rejected";
+  } | null;
   repository_info?: MyAgentRepositoryInfoItem[];
 }
 
 export interface Tool {
+  config_source?: "tool";
+  is_skill_dependency_only?: boolean;
   updated_by_cas_username?: string | null;
   id: string;
   name: string;
   origin_name?: string;
-  description: string;
-  description_zh?: string;
+  description: string | null;
+  description_zh?: string | null;
+  description_en?: string | null;
+  /** Whether the current user may edit this MCP tool's localized description. */
+  description_editable?: boolean;
   source?: string;
   initParams: ToolParam[];
   is_available?: boolean;
   is_user_selectable?: boolean;
   blocked_by_denylist?: boolean;
+  /**
+   * The caller holds no grant for the MCP service this tool belongs to, so it
+   * cannot be added to an Agent. Set by the tool list only; a tool already
+   * selected on an Agent stays listed so that it can be removed.
+   */
+  mcp_grant_missing?: boolean;
   create_time?: string;
   usage?: string;
   inputs?: string;
@@ -279,7 +311,26 @@ export interface Tool {
   unavailable_reasons?: string[];
 }
 
+export type ToolDescriptionLocale = "zh" | "en";
+
+/** Request payload for editing one locale of an MCP tool's description. */
+export interface ToolDescriptionUpdateRequest {
+  tool_id: number;
+  locale: ToolDescriptionLocale;
+  description?: string | null;
+}
+
+/** Localized description values returned after an MCP tool description update. */
+export interface ToolDescriptionUpdateResponse {
+  tool_id: number;
+  description: string | null;
+  description_zh: string | null;
+  description_en: string | null;
+  description_editable: boolean;
+}
+
 export interface ToolParam {
+  configured?: boolean;
   name: string;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
@@ -303,6 +354,8 @@ export interface ToolParamConstraints {
 }
 
 export interface AidpKnowledgeBaseItem {
+  bind_lib_type?: string | null;
+  bind_lib_id?: number | string | null;
   kds_id: string;
   kds_name: string;
   description?: string;
@@ -318,7 +371,11 @@ export interface AidpKnowledgeBaseItem {
   created_by?: string;
   /** Lifecycle status; non-ACTIVE rows are still rendered but flagged. */
   resource_status?:
-    "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
+    | "ACTIVE"
+    | "CREATING"
+    | "DELETE_PENDING"
+    | "ORPHANED"
+    | "UNAVAILABLE";
   /** ISO-8601 creation timestamp from AIDP (normalized from ``create_time``). */
   created_at?: string;
   /** ISO-8601 last-modified timestamp from AIDP (normalized from ``update_time``). */
@@ -327,6 +384,8 @@ export interface AidpKnowledgeBaseItem {
   embedding_model?: string;
   /** Whether this AIDP knowledge base supports multimodal content. */
   is_multimodal?: boolean;
+  /** Sensitive word interception for files ingested after it is enabled. */
+  sensitive_intercept_enable?: number | null;
 }
 
 export interface AidpKnowledgeBaseListResponse {
@@ -341,7 +400,13 @@ export interface AidpKnowledgeBaseListResponse {
 }
 
 export interface SkillParam {
+  constraints?: ToolParamConstraints;
+  bindingToolId?: number;
+  bindingToolName?: string;
   name: string;
+  configured?: boolean;
+  sensitive?: boolean;
+  changed?: boolean;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
   value?: any;
@@ -349,6 +414,8 @@ export interface SkillParam {
   description_zh?: string;
   depends_on?: string;
 }
+
+export type SharedSkillConfigEdits = Record<number, Record<string, unknown>>;
 
 // ========== Data Interfaces ==========
 
@@ -374,7 +441,10 @@ export interface ToolSubGroup {
 
 // Skill interface for skill management
 export interface Skill {
+  tool_id?: number;
+  tool_name?: string;
   blocked_by_denylist?: boolean;
+  config_source?: "tool";
   skill_id: number;
   tenant_id?: string;
   name: string;
@@ -652,8 +722,14 @@ export interface McpServer {
 // MCP tool interface definition
 export interface McpTool {
   name: string;
-  description: string;
+  description?: string | null;
+  description_zh?: string | null;
+  description_en?: string | null;
   parameters?: any;
+  /** Tool registry id; absent when the scanned tool is not yet persisted. */
+  tool_id?: number | null;
+  /** Whether the current user may edit this tool's localized description. */
+  description_editable?: boolean;
 }
 
 // MCP container interface definition

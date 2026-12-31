@@ -141,7 +141,7 @@ class ThreadManager(ThreadManagerBase):
                     + executor.policy.queue_timeout_seconds
                 )
             self._executions[execution.execution_id] = execution
-            counts = self._lifecycle_counts_locked()
+            counts = self._telemetry_counts_locked()
 
         self._record_execution_telemetry(
             execution,
@@ -187,7 +187,7 @@ class ThreadManager(ThreadManagerBase):
         except BaseException:
             with self._lock:
                 self._executions.pop(execution.execution_id, None)
-                counts = self._lifecycle_counts_locked()
+                counts = self._telemetry_counts_locked()
             execution.finished_at_monotonic = time.monotonic()
             self._record_execution_telemetry(
                 execution,
@@ -289,7 +289,7 @@ class ThreadManager(ThreadManagerBase):
                 kwargs,
                 spec.daemon,
             )
-            counts = self._lifecycle_counts_locked()
+            counts = self._telemetry_counts_locked()
         self._record_execution_telemetry(
             execution,
             "thread.registered",
@@ -405,7 +405,7 @@ class ThreadManager(ThreadManagerBase):
                 execution.state = ExecutionState.STOP_REQUESTED
                 execution.terminal_reason = reason
                 stop_requested = True
-                counts = self._lifecycle_counts_locked()
+                counts = self._telemetry_counts_locked()
             close_hook = None
             if execution.spec.close_hook is not None and not execution._close_called:
                 execution._close_called = True
@@ -588,7 +588,7 @@ class ThreadManager(ThreadManagerBase):
             execution.thread_ref = weakref.ref(threading.current_thread())
             execution.started_event.set()
             execution.state = ExecutionState.RUNNING
-            counts = self._lifecycle_counts_locked()
+            counts = self._telemetry_counts_locked()
         self._metrics.started(execution)
         self._record_execution_telemetry(
             execution,
@@ -664,7 +664,7 @@ class ThreadManager(ThreadManagerBase):
         self._dedicated_execution_ids.discard(execution.execution_id)
         self._completed_count += 1
         self._metrics.finished(execution)
-        counts = self._lifecycle_counts_locked()
+        counts = self._telemetry_counts_locked()
         self._record_execution_telemetry(
             execution,
             "thread.finished",
@@ -713,6 +713,12 @@ class ThreadManager(ThreadManagerBase):
             thread_alive=thread.is_alive() if thread is not None else False,
             age_seconds=max(0.0, time.monotonic() - execution.created_at_monotonic),
         )
+
+    def _telemetry_counts_locked(self) -> tuple[int, int, int, int] | None:
+        """Skip the active execution scan when there is no lifecycle observer."""
+        if self._telemetry is None:
+            return None
+        return self._lifecycle_counts_locked()
 
     def _lifecycle_counts_locked(self) -> tuple[int, int, int, int]:
         executions = tuple(self._executions.values())

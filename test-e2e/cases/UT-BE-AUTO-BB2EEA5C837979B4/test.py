@@ -1,127 +1,188 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import json
-import logging
-from unittest.mock import Mock
+"""D1: the persistent deletion journal fences document deletion without Redis."""
+
+from time import monotonic
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
-
-from management.services.knowledge_base.task_state import RedisService
-
+import sqlalchemy as sa
+from agentos.knowledge.protocol import KnowledgeJobState, ObjectReference
+from contracts.knowledge.deletion import DELETION_DATASET, KnowledgeDeletionIntent
+from infrastructure.rdb import knowledge_deletion as deletion_rdb
+from infrastructure.rdb.knowledge_deletion import bind_deletion_records
+from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
+from management.services.knowledge_base.deletion.journal import DeletionJournal
+from nexent.storage.errors import Conflict, OutcomeUnknown, ScopeDenied
+from nexent.storage.models import (
+    OperationContext,
+    StorageScope,
+    WriteOutcome,
+    WriteReceipt,
+)
 
 CASE_ID = 'UT-BE-AUTO-BB2EEA5C837979B4'
+TENANT = 'tenant-a'
+USER = 'user-a'
+FILE_ID = 'a' * 32
+INDEX_NAME = 'kb-delete-fence-proof'
+OBJECT_NAME = 'knowledge_base/kb-delete-fence-proof/report.pdf'
+SOURCE_SHA256 = 'b' * 64
+
+pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage('D1')]
 
 
-class _FakeClient:
-    def __init__(self):
-        self.store = {}
-        self.set_calls = []
-        self.setex_calls = []
-
-    def set(self, key, value):
-        self.set_calls.append((key, value))
-        self.store[key] = value
-        return True
-
-    def setex(self, key, ttl, value):
-        self.setex_calls.append((key, ttl, value))
-        self.store[key] = value
-        return True
-
-    def exists(self, key):
-        return 1 if key in self.store else 0
-
-    def delete(self, *keys):
-        deleted = 0
-        for key in keys:
-            if key in self.store:
-                del self.store[key]
-                deleted += 1
-        return deleted
+def context():
+    return OperationContext('kb-delete-fence-' + uuid4().hex, monotonic() + 10)
 
 
-def _service_with(client):
-    service = RedisService()
-    service._client = client
-    return service
+def intent(**changes):
+    values = {
+        'knowledge_id': 1, 'file_id': FILE_ID, 'file_version': 0, 'user_id': USER,
+        'scope': 'full', 'index_name': INDEX_NAME, 'filename': 'report.pdf',
+        'object_name': OBJECT_NAME,
+        'source': ObjectReference(space='files', key=OBJECT_NAME, version='version:1', sha256=SOURCE_SHA256),
+    }
+    values.update(changes)
+    return KnowledgeDeletionIntent(**values)
 
 
-@pytest.mark.case_id(CASE_ID)
-@pytest.mark.stage('D1')
-def test_document_delete_fence_tri_state_and_redis_unavailable_fallback(caplog):
-    assert RedisService._document_fence_key('doc-1') == 'kb:delete:fence:file:doc-1'
-    assert RedisService._document_fence_key(None) is None
-    assert RedisService._document_fence_key('') is None
+@pytest.fixture
+def store(monkeypatch):
+    original = deletion_rdb.files
+    table = sa.Table('deletion_files', sa.MetaData(), *[
+        sa.Column(
+            column.name,
+            sa.JSON(none_as_null=True) if isinstance(column.type, sa.JSON) else column.type,
+            primary_key=column.primary_key,
+            nullable=column.nullable,
+        )
+        for column in original.c
+    ])
+    engine = sa.create_engine('sqlite://')
+    table.create(engine)
+    monkeypatch.setattr(deletion_rdb, 'files', table)
+    with engine.begin() as connection:
+        connection.execute(table.insert().values(
+            file_id=FILE_ID, tenant_id=TENANT, knowledge_id=1, index_name=INDEX_NAME,
+            original_filename='report.pdf', object_name=OBJECT_NAME, source_generation=0,
+            source_space='files', source_key=OBJECT_NAME, source_revision='version:1',
+            source_sha256=SOURCE_SHA256, status='COMPLETED', stage='COMPLETE',
+            processing_attempt=0, version=3, delete_flag='N',
+        ))
+    records = bind_deletion_records(
+        StorageScope('management', TENANT, USER, frozenset({DELETION_DATASET})), engine,
+    )
+    journal = DeletionJournal(records)
+    try:
+        yield SimpleNamespace(
+            engine=engine, table=table, records=records, journal=journal,
+            row=lambda: journal.record(FILE_ID, context=context()),
+        )
+    finally:
+        records.close()
+        engine.dispose()
 
-    client = Mock()
-    service = _service_with(client)
-    assert service.mark_document_delete_requested(file_id='doc-1', requested_by='user-1') is True
-    client.set.assert_called_once()
-    client.setex.assert_not_called()
-    key, payload_str = client.set.call_args.args
-    assert key == 'kb:delete:fence:file:doc-1'
-    payload = json.loads(payload_str)
-    assert payload['file_id'] == 'doc-1'
-    assert payload['requested_by'] == 'user-1'
-    assert isinstance(payload['requested_at'], float)
 
-    client = Mock()
-    service = _service_with(client)
-    assert service.mark_document_delete_requested(file_id=None) is False
-    assert service.mark_document_delete_requested(file_id='') is False
-    client.set.assert_not_called()
-    client.set.side_effect = RuntimeError('redis down')
-    assert service.mark_document_delete_requested(file_id='doc-1', requested_by='user-1') is False
+def test_admission_persists_the_fence_and_accepts_only_the_same_intent(store):
+    original = store.row()
+    admitted = store.journal.admit(intent(), original, context=context())
+    assert (admitted['status'], admitted['stage'], admitted['version']) == (
+        'DELETE_REQUESTED', 'DELETE_ACCEPTED', 4,
+    )
+    assert admitted['deletion_request'] == intent().model_dump(mode='json')
+    assert admitted['deleted_vector_count'] is None
 
-    client = Mock()
-    client.exists.return_value = 1
-    service = _service_with(client)
-    assert service.is_document_delete_requested(file_id='doc-1') is True
-    client.exists.return_value = 0
-    assert service.is_document_delete_requested(file_id='doc-1') is False
+    # A fresh journal reads the durable fence: it is not process-local, expiring state.
+    assert DeletionJournal(store.records).request(admitted) == intent()
+    assert DeletionJournal(store.records).admit(intent(), admitted, context=context()) == admitted
 
-    empty_client = Mock()
-    service = _service_with(empty_client)
-    assert service.is_document_delete_requested(file_id=None) is False
-    assert service.is_document_delete_requested(file_id='') is False
-    empty_client.exists.assert_not_called()
+    with pytest.raises(Conflict):
+        store.journal.admit(intent(filename='other.pdf'), admitted, context=context())
+    with pytest.raises(Conflict):
+        store.journal.admit(intent(), original, context=context())
+    assert store.journal.request(store.row()) == intent()
 
-    client = Mock()
-    client.exists.side_effect = RuntimeError('redis down')
-    service = _service_with(client)
-    with pytest.raises(RuntimeError):
-        service.is_document_delete_requested(file_id='doc-1')
 
-    client = Mock()
-    client.delete.return_value = 1
-    service = _service_with(client)
-    assert service.clear_document_delete_fence(file_id='doc-1') == 1
-    client.delete.return_value = 0
-    assert service.clear_document_delete_fence(file_id='doc-1') == 0
+def test_fence_is_scoped_to_the_owner_and_tenant(store):
+    admitted = store.journal.admit(intent(), store.row(), context=context())
+    foreign_user = bind_deletion_records(
+        StorageScope('management', TENANT, 'user-b', frozenset({DELETION_DATASET})), store.engine,
+    )
+    foreign_tenant = bind_deletion_records(
+        StorageScope('management', 'tenant-b', USER, frozenset({DELETION_DATASET})), store.engine,
+    )
+    try:
+        with pytest.raises(ScopeDenied):
+            DeletionJournal(foreign_user).request(admitted)
+        assert foreign_tenant.get(DELETION_DATASET, FILE_ID, context=context()) is None
+    finally:
+        foreign_user.close()
+        foreign_tenant.close()
 
-    empty_client = Mock()
-    service = _service_with(empty_client)
-    assert service.clear_document_delete_fence(file_id=None) == 0
-    assert service.clear_document_delete_fence(file_id='') == 0
-    empty_client.delete.assert_not_called()
 
-    client = Mock()
-    client.delete.side_effect = RuntimeError('redis down')
-    service = _service_with(client)
-    assert service.clear_document_delete_fence(file_id='doc-1') == 0
+def test_unknown_write_is_not_replayed_and_leaves_no_false_success(store):
+    original = store.row()
+    original_patch = store.records.patch
+    calls = []
 
-    fake = _FakeClient()
-    service = _service_with(fake)
-    assert service.mark_document_delete_requested(file_id='doc-1', requested_by='user-1') is True
-    assert service.is_document_delete_requested(file_id='doc-1') is True
-    assert service.clear_document_delete_fence(file_id='doc-1') == 1
-    assert service.is_document_delete_requested(file_id='doc-1') is False
+    def unknown_patch(*args, **kwargs):
+        calls.append((args, kwargs))
+        return WriteReceipt('unknown', False, outcome=WriteOutcome.UNKNOWN)
 
-    with caplog.at_level(logging.INFO, logger='management.services.knowledge_base.task_state'):
-        service.mark_document_delete_requested(file_id='doc-1', requested_by='user-1')
-        service.clear_document_delete_fence(file_id='doc-1')
-    for record in caplog.records:
-        if record.name != 'management.services.knowledge_base.task_state':
-            continue
-        message = record.getMessage().lower()
-        for secret in ('api_key', 'apikey', 'password', 'token', 'secret'):
-            assert secret not in message
+    store.records.patch = unknown_patch
+    try:
+        with pytest.raises(OutcomeUnknown):
+            store.journal.admit(intent(), original, context=context())
+        assert len(calls) == 1
+    finally:
+        store.records.patch = original_patch
+    assert store.row()['deletion_request'] is None
+
+
+def test_confirmed_write_with_unreadable_result_keeps_the_fence(store, monkeypatch):
+    original = store.row()
+    original_get = store.records.get
+    monkeypatch.setattr(store.records, 'get', lambda *args, **kwargs: None)
+    with pytest.raises(OutcomeUnknown):
+        store.journal.admit(intent(), original, context=context())
+    monkeypatch.setattr(store.records, 'get', original_get)
+
+    fenced = store.row()
+    assert (fenced['status'], fenced['stage']) == ('DELETE_REQUESTED', 'DELETE_ACCEPTED')
+    assert fenced['deletion_request'] == intent().model_dump(mode='json')
+    assert store.journal.admit(intent(), fenced, context=context()) == fenced
+
+
+def test_fence_clears_only_after_confirmed_physical_deletion(store):
+    admitted = store.journal.admit(intent(), store.row(), context=context())
+    pending, request = store.journal.begin_runtime(admitted, context=context())
+    assert request == intent().runtime_request()
+    assert pending['stage'] == 'DELETE_RUNTIME_SUBMITTING'
+
+    cleanup = KnowledgeJobState(**intent().runtime_lookup(TENANT).model_dump(), status='cleanup_pending')
+    observed = store.journal.observe_runtime(pending, cleanup, context=context())
+    assert observed['stage'] == 'DELETE_RUNTIME_PENDING'
+    deleted = cleanup.model_copy(update={
+        'status': 'deleted', 'physical_cleanup_complete': True,
+        'processed_chunks': 2, 'total_chunks': 2,
+    })
+    cleansed = store.journal.observe_runtime(observed, deleted, context=context())
+    assert cleansed['stage'] == 'DELETE_CLEANSE_PENDING'
+    assert cleansed['deleted_vector_count'] == 2
+
+    with pytest.raises(Conflict):
+        store.journal.confirm_cleanse_drained(cleansed, physical_completion_confirmed=False, context=context())
+    ready = store.journal.confirm_cleanse_drained(cleansed, physical_completion_confirmed=True, context=context())
+    deleting = store.journal.begin_source(ready, context=context())
+    assert deleting['stage'] == 'DELETE_SOURCE_DELETING'
+    with pytest.raises(Conflict):
+        store.journal.finish_source(deleting, physical_absence_confirmed=False, context=context())
+    assert store.row()['stage'] == 'DELETE_SOURCE_DELETING'
+
+    final = store.journal.finish_source(deleting, physical_absence_confirmed=True, context=context())
+    assert (final['status'], final['stage']) == ('DELETED', 'DELETE_DONE')
+    assert final['deleted_at']
+    assert store.journal.admit(intent(), final, context=context()) == final
+    with pytest.raises(Conflict):
+        store.journal.begin_source(final, context=context())

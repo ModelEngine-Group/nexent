@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D3-004
+implementations:
+- framework: pytest
+  file: test_delete_integration.py
+  selector: test_delete_empty_group_soft_deletes_in_database
+timeout_seconds: 120
+acceptance_bindings:
+  AC-01: [test_delete_empty_group_soft_deletes_in_database]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. A UUID-named disposable empty group is created through the real API and deleted
+  through the real endpoint; the scoped soft-delete sweep confirms no active residue. DB assertions read
+  the deployed PostgreSQL container discovered by shared.postgres. Blocked because the deployed
+  stack/PostgreSQL is unavailable and the 021 hierarchy migration is missing.

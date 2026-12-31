@@ -28,8 +28,8 @@ journey("CHAT-CLARIFICATION-HISTORY-D4-001", async ({page,contract}) => {
     const grouped = new URL(route.request().url()).pathname.endsWith("/conversations");
     return route.fulfill(json({code:0,data:{items:grouped ? rows : [],pinned_items:[],included_items:[],next_cursor:null}}));
   });
-  await page.route(/\/api\/conversation\/(123|124)$/, route => {
-    const index = route.request().url().endsWith("123") ? 0 : 1;
+  await page.route(/\/api\/conversation\/(123|124)(?:\?|$)/, route => {
+    const index = new URL(route.request().url()).pathname.endsWith("/123") ? 0 : 1;
     return route.fulfill(json({code:0,data:[{...rows[index],message:index === 0 ? saved : original}]}));
   });
   await page.route("**/api/agent/run", async route => {

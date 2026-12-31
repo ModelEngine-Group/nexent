@@ -67,7 +67,7 @@ export function useMonitoringDirectories({
   });
   const groups = useQuery({
     queryKey: [...queryKey, "groups", tenant],
-    enabled: tab !== "overview" && tab !== "model" && Boolean(tenant),
+    enabled: tab !== "model" && Boolean(tenant),
     queryFn: () => listGroups(tenant!),
   });
   const inventory = useQuery({
@@ -87,7 +87,7 @@ export function useMonitoringDirectories({
 
   const mcpCatalog = useQuery({
     queryKey: [...queryKey, "mcpCatalog", tenant],
-    enabled: (tab === "mcp" || tab === "overview") && tenant !== undefined,
+    enabled: tab === "mcp" && tenant !== undefined,
     queryFn: ({ signal }) =>
       getMcpMonitoringCatalog(tenant ?? null, [], signal),
   });
@@ -120,7 +120,7 @@ export function useMonitoringDirectories({
   const fetching =
     scope.isFetching ||
     tenants.isFetching ||
-    (tab !== "overview" && tab !== "model" && groups.isFetching) ||
+    (tab !== "model" && groups.isFetching) ||
     (tab === "skill" ? skills.isFetching : inventory.isFetching) ||
     mcpCatalog.isFetching;
 
@@ -133,15 +133,6 @@ export function useMonitoringDirectories({
     skills,
     mcpCatalog,
     mcpServices,
-    mcpServiceCount:
-      tenant === undefined || mcpCatalog.isError
-        ? undefined
-        : mcpServices?.reduce(
-            (count, service) =>
-              count +
-              (service.type === "builtin" ? (service.instance_count ?? 1) : 1),
-            0
-          ),
     mcpService: service,
     mcpServiceTenant,
     mcpTools,

@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 import { CircleCheck, XCircle, LoaderCircle } from "lucide-react"
@@ -5,6 +7,7 @@ import { DOCUMENT_STATUS } from "@/const/knowledgeBase"
 import React from 'react'
 import log from "@/lib/logger";
 import i18n from "@/app/i18n";
+import type { ToolDescriptionLocale } from "@/types/agentConfig";
 
 // Re-export date utilities for unified timezone handling (dayjs-based).
 // Callers importing { formatDate, formatDateTime } from "@/lib/utils" get
@@ -84,6 +87,44 @@ export const getBilingualDescription = (
     description: description || '',
     ...(description_zh && { description_zh }),
   };
+};
+
+/**
+ * Map the active UI language to a tool-description locale key (zh-CN -> zh).
+ */
+export const getToolDescriptionLocale = (
+  locale?: string
+): ToolDescriptionLocale => {
+  const lang =
+    locale ??
+    i18n.language ??
+    (typeof navigator !== "undefined" ? navigator.language : "en");
+  return lang && lang.startsWith("zh") ? "zh" : "en";
+};
+
+/**
+ * Resolve a tool's description for the active locale with column fallback:
+ * zh -> description_zh || description || description_en;
+ * en -> description_en || description || description_zh.
+ */
+export const resolveToolDescription = (
+  tool: {
+    description?: string | null;
+    description_zh?: string | null;
+    description_en?: string | null;
+  },
+  locale?: string
+): string => {
+  const candidates =
+    getToolDescriptionLocale(locale) === "zh"
+      ? [tool.description_zh, tool.description, tool.description_en]
+      : [tool.description_en, tool.description, tool.description_zh];
+  return (
+    candidates.find(
+      (value): value is string =>
+        typeof value === "string" && value.trim().length > 0
+    ) ?? ""
+  );
 };
 
 // Get status priority

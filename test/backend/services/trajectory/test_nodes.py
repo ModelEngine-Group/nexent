@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import Text
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import Text
 from ops.services.trajectory.nodes import build_nodes
 
 TRACE = "a" * 32
@@ -32,6 +32,44 @@ def request(*spans):
     return [{"resourceSpans": [{"scopeSpans": [{"spans": list(spans)}]}]}]
 
 
+@pytest.mark.parametrize(("manifest", "recorded", "expected"), [
+    ("jiuwen", "smolagents", "jiuwen"), (None, "jiuwen", "jiuwen"), ([], "invalid", None),
+])
+def test_execution_core_is_scoped_to_the_agent(manifest, recorded, expected):
+    nodes, _, _ = build_nodes(
+        request(span("root", **{"nexent.core_type": recorded}), span("child", "root"),
+                span("other", "root", **{"nexent.core_type": "smolagents"})),
+        conversation_id="123", run_core_type=manifest,
+    )
+    assert [node["attributes"].get("nexent.core_type") for node in nodes] == [expected, None, "smolagents"]
+
+
+@pytest.mark.parametrize("origin", ["attribute", "status", "event"])
+def test_historical_root_recovers_explicit_timeout_without_raw_message(origin):
+    message = "Error in agent_run_thread: MCP connection timed out after 10 seconds"
+    root = span("root", **{"nexent.business_status": "failed", "agent.language": "zh"})
+    root["status"] = {"code": 2, "message": "private-value"}
+    field = {"key": "error.message", "value": {"stringValue": message}}
+    if origin == "attribute":
+        root["attributes"].append(field)
+    elif origin == "event":
+        root["events"] = [{"name": "agent.run.error", "attributes": [field]}]
+    else:
+        root["status"]["message"] = message
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    node, = nodes
+    assert "MCP" in node["failure_reason"] and "连接超时" in node["failure_reason"]
+    assert "private-value" not in str(node)
+    assert node["model_call_count"] == node["tool_call_count"] == 0
+
+
+def test_agent_failure_is_not_inferred_from_duration_or_raw_exception():
+    root = span("root", **{"nexent.business_status": "failed", "error.message": "private-value",
+                           "error.type": "ValueError", "nexent.duration_ms": "10060"})
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    assert "failure_reason" not in nodes[0]
+
+
 def test_failed_model_keeps_safe_reason_and_partial_output():
     failed = span(
         "failed", "root", "LLM",
@@ -53,6 +91,25 @@ def test_failed_model_keeps_safe_reason_and_partial_output():
     assert indexed["failed"]["failure_reason"] == "The model request timed out."
     assert '"content":"partial"' in indexed["failed"]["_bodies"]["output"]
     assert "failure_reason" not in indexed["retried"]
+
+
+@pytest.mark.parametrize(("status", "diagnostic", "expected"), [
+    ("failed", "First turn preparation failed (model_capacity_not_configured)",
+     "First turn preparation failed (model_capacity_not_configured)"),
+    ("failed", None, None),
+    ("failed", "  ", None),
+    ("completed", "unused diagnostic", None),
+    ("cancelled", "unused diagnostic", None),
+])
+def test_agent_exposes_only_recorded_preparation_failure(status, diagnostic, expected):
+    attrs = {"nexent.business_status": status, "error.message": "private setup details"}
+    if diagnostic is not None:
+        attrs["nexent.preparation.failure_reason"] = diagnostic
+    root = span("root", **attrs)
+    root["status"] = {"code": 2, "message": "private exception text"}
+    nodes, _, _ = build_nodes(request(root), conversation_id="123")
+    assert len(nodes) == 1
+    assert nodes[0].get("failure_reason") == expected
 
 
 @pytest.mark.parametrize(("error", "expected"), [
@@ -389,7 +446,7 @@ def test_duplicate_large_bodies_compare_full_content_not_preview(tmp_path, defer
     import json
     import os
 
-    from infrastructure.trace.trajectory_reader import JSONReader
+    from nexent.monitor.trajectory.reader import JSONReader
 
     def parsed_requests(*records):
         path = tmp_path / "duplicate.otlp.jsonl"
@@ -427,3 +484,12 @@ def test_dropped_otlp_facts_make_subtree_metrics_partial(dropped):
     assert nodes[1]["usage"]["complete"]
     assert nodes[0]["model_call_count"] is None and not nodes[0]["usage"]["complete"]
     assert nodes[0]["usage"]["total"] is None and nodes[0]["usage"]["known"]["total"] == 13_610
+
+
+@pytest.mark.parametrize("run_id", ["a" * 32, "not-an-id", "a" * 32 + "\n", None])
+def test_preparation_failure_only_exposes_valid_run_id(run_id):
+    attrs = {"nexent.business_status": "failed", "nexent.preparation.failure_reason": "First turn preparation failed"}
+    if run_id is not None:
+        attrs["nexent.agent_run_id"] = run_id
+    nodes, _, _ = build_nodes(request(span("root", **attrs)), conversation_id="30")
+    assert nodes[0]["attributes"].get("nexent.agent_run_id") == (run_id if run_id == "a" * 32 else None)

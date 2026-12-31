@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert } from "antd";
 import { Activity, Layers, Puzzle } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getMcpMonitoringSummary,
@@ -17,17 +18,17 @@ import { McpMonitoringDetails } from "./McpMonitoringDetails";
 import { McpMonitoringRankings } from "./McpMonitoringRankings";
 
 export function McpMonitoring({
+  additionalMetrics,
   scope,
   queryKey,
-  registeredServices,
   viewKey,
   onViewStatistics,
   scopeLoading,
   hasRange,
 }: {
+  additionalMetrics?: ReactNode;
   scope: "all" | "service" | "tool";
   queryKey: McpMonitoringQueryKey;
-  registeredServices: { count: number | null; loading: boolean };
   viewKey: string;
   onViewStatistics: (row: McpMonitoringRow) => void;
   scopeLoading: boolean;
@@ -67,10 +68,9 @@ export function McpMonitoring({
     loading ? t("common.loading") : value === null ? "—" : number.format(value);
   return (
     <UnavailableMonitoring
+      additionalMetrics={additionalMetrics}
       summaryLabel={t("ops.monitoring.mcp.summary")}
-      summaryBusy={
-        summaryLoading || summary.isFetching || registeredServices.loading
-      }
+      summaryBusy={summaryLoading || summary.isFetching}
       summaryNotice={
         summary.isError && (
           <Alert type="error" title={t("ops.loadError")} showIcon />
@@ -87,7 +87,10 @@ export function McpMonitoring({
                 ),
                 Icon: allServices ? Puzzle : Layers,
                 value: allServices
-                  ? format(registeredServices.count, registeredServices.loading)
+                  ? format(
+                      summaryData?.current_service_count ?? null,
+                      summaryLoading
+                    )
                   : format(summaryData?.tool_count ?? null, summaryLoading),
               },
             ]

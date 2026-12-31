@@ -417,7 +417,6 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
         options.tenantId,
         undefined,
         undefined,
-        undefined,
         (containerId) => {
           const temporaryContainer: McpContainer = {
             container_id: containerId,

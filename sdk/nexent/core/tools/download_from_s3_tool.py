@@ -20,13 +20,7 @@ class DownloadFromS3Tool(Tool):
 
     name = "download_from_s3"
     is_user_selectable = False
-    description = (
-        "Download an authorized S3/MinIO object into the run workspace. "
-        "Returns a local path for subsequent file tools."
-    )
-    description_zh = (
-        "将已授权的 S3/MinIO 对象下载到本轮隔离工作区，返回供文件工具使用的本地路径。"
-    )
+    description = ""
 
     inputs = {
         "s3_path": {

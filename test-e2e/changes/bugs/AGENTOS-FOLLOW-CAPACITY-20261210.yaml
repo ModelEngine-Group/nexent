@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: AGENTOS-FOLLOW-CAPACITY-20261210
+  change_type: bugfix
+  bug_id: AGENTOS-FOLLOW-CAPACITY-20261210
+  title: Bound async journal follow and surface Agent run overload
+  description: Move the blocking journal read out of Runtime control-io and report terminated Agent work to the subscriber.
+  observed_behavior: Synchronous Redis follow occupies control-io workers. Denied Agent work can end with a generic stream error or unavailable terminal data.
+  expected_behavior: Journal following uses a separate asynchronous Redis pool with the client defaults. Denied preparation returns retryable HTTP 429, distinguishing capacity rejection from queue timeout. Admitted runs that fail for either reason report the matching error in the live and replayed SSE.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The existing overload contract exercised Management pass-through. It did not exercise Runtime direct routes or the live termination message.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-096]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-AUTO-7CBDF5C068165594]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Controlled reads, thread rejection and journal frames isolate the cancellation, terminal persistence and public error behavior.
+    behaviors:
+    - Allow more concurrent asynchronous reads than the previous application limit and close the Redis pool on shutdown.
+    - Preserve the async replay cursor and propagate cancellation to the Redis client.
+    - Report failed asynchronous Redis connections, including pool exhaustion, as a retryable stream error.
+    - Persist distinct capacity and queue timeout errors for rejected admitted work and present them in both public SSE variants.
+    test_selectors:
+    - test/backend/app/test_agentos_resume.py
+    - test/backend/app/test_agentos_prepared_run.py
+    - test/backend/services/test_agentos_public_events.py
+  notes: >-
+    Design is in nexent-doc/nexent/agentos-control-io-saturation/design.md.
+    D2 uses synthetic identities and in-process ASGI clients, with no shared asset families.
+    Cross-replica recovery and high-load verification still require the updated Runtime in the test deployment.

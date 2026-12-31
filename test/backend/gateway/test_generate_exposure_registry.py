@@ -24,6 +24,26 @@ SCRIPT = REPO_ROOT / "scripts" / "generate_exposure_registry.py"
 SNAPSHOT = REPO_ROOT / "backend" / "gateway" / "exposure" / "registry.json"
 
 EXPECTED_ENABLED = {
+    ("GET", "/nb/v1/users"): "users.list",
+    ("GET", "/nb/v1/roles/options"): "roles.options",
+    ("GET", "/nb/v1/users/{user_id}/assignable-roles"): "users.assignable_roles",
+    ("GET", "/nb/v1/groups/tree"): "groups.tree",
+    ("PUT", "/nb/v1/users/{user_id}"): "users.update",
+    ("POST", "/nb/v1/users/{user_id}/password-reset"): "users.password_reset",
+    ("POST", "/nb/v1/users/batch-delete/preview"): "users.deletion_preview",
+    ("POST", "/nb/v1/users/batch-delete"): "users.batch_delete",
+    ("GET", "/nb/v1/users/import/template"): "users.import.template",
+    ("POST", "/nb/v1/users/import/preview"): "users.import.preview",
+    ("GET", "/nb/v1/users/import/{batch_id}/problems"): "users.import.problems",
+    ("POST", "/nb/v1/users/import/{batch_id}/execute"): "users.import.execute",
+    ("POST", "/nb/v1/users/import/{batch_id}/result"): "users.import.result",
+    ("DELETE", "/nb/v1/users/import/{batch_id}"): "users.import.close",
+    ("GET", "/nb/v1/tenants"): "tenants.list",
+    ("GET", "/nb/v1/tenants/{tenant_id}"): "tenants.detail",
+    ("GET", "/nb/v1/skills/official"): "skills.official",
+    ("POST", "/nb/v1/tenants"): "tenants.create",
+    ("PUT", "/nb/v1/tenants/{tenant_id}"): "tenants.update",
+    ("DELETE", "/nb/v1/tenants/{tenant_id}"): "tenants.delete",
     ("DELETE", "/nb/v1/conversations/{conversation_id}"): "conversations.delete",
     ("POST", "/nb/v1/conversations/batch-delete"): "conversations.batch_delete",
     ("GET", "/nb/v1/automations"): "automations.list",
@@ -75,7 +95,7 @@ def _run(script_args=()):
 
 
 def _gate_rows(document):
-    return [r for r in document["routes"] if "northbound_gates" in r.get("source", "")]
+    return [r for r in document["routes"] if r.get("source", "").startswith(("management.api.northbound.gates.", "ops.api.northbound_gates."))]
 
 
 def test_committed_snapshot_matches_declarations():
@@ -128,7 +148,7 @@ def test_legacy_northbound_rows_preserved():
     legacy = [
         r
         for r in document["routes"]
-        if r["path"].startswith("/nb/") and "northbound_gates" not in r.get("source", "")
+        if r["path"].startswith("/nb/") and not r.get("source", "").startswith(("management.api.northbound.gates.", "ops.api.northbound_gates."))
     ]
     assert len(legacy) >= 30, f"legacy northbound rows were lost: {len(legacy)}"
 
@@ -153,16 +173,20 @@ def test_emergency_exclusion_removes_capability(monkeypatch):
     """GATEWAY_NB_EXCLUDED_CAPABILITIES drops rows at load time."""
     sys.path.insert(0, str(REPO_ROOT / "backend"))
     sys.path.insert(0, str(REPO_ROOT))
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
-        {**dict(GATEWAY_AUTH_ENABLED="true"), "GATEWAY_NB_EXCLUDED_CAPABILITIES": "conversations.delete"}
+        {"GATEWAY_AUTH_ENABLED": "true",
+         "GATEWAY_NB_EXCLUDED_CAPABILITIES": "conversations.delete,users.password_reset,tenants.delete"}
     )
     monkeypatch.setattr(configuration, "load_settings", lambda: settings)
     registry_module.default_registry.cache_clear()
     try:
         registry = registry_module.default_registry()
+        assert registry.match("POST", "/nb/v1/users/u/password-reset") is None
+        assert registry.match("DELETE", "/nb/v1/tenants/t") is None
+        assert registry.match("GET", "/nb/v1/tenants/t") is not None
         assert registry.match("DELETE", "/nb/v1/conversations/123") is None
         assert registry.match("POST", "/nb/v1/conversations/batch-delete") is not None
     finally:
@@ -175,7 +199,7 @@ def test_emergency_exclusion_warns_on_unknown_id(monkeypatch, caplog):
     sys.path.insert(0, str(REPO_ROOT))
     import logging
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
@@ -202,18 +226,23 @@ def test_emergency_exclusion_by_raw_path_does_not_warn_unknown(monkeypatch, capl
     sys.path.insert(0, str(REPO_ROOT))
     import logging
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
         {**dict(GATEWAY_AUTH_ENABLED="true"),
-         "GATEWAY_NB_EXCLUDED_CAPABILITIES": "/nb/v1/conversations/{conversation_id}"}
+         "GATEWAY_NB_EXCLUDED_CAPABILITIES": ("/nb/v1/conversations/{conversation_id},"
+                                              "/nb/v1/users/{user_id}/password-reset,/nb/v1/tenants/{tenant_id}")}
     )
     monkeypatch.setattr(configuration, "load_settings", lambda: settings)
     registry_module.default_registry.cache_clear()
     try:
         with caplog.at_level(logging.WARNING):
             registry = registry_module.default_registry()
+        assert registry.match("POST", "/nb/v1/users/u/password-reset") is None
+        assert registry.match("DELETE", "/nb/v1/tenants/t") is None
+        assert registry.match("GET", "/nb/v1/tenants/t") is None
+        assert registry.match("GET", "/nb/v1/tenants") is not None
         assert registry.match("DELETE", "/nb/v1/conversations/123") is None
         assert not any("matched nothing" in record.message for record in caplog.records)
     finally:
@@ -228,7 +257,7 @@ async def test_gateway_app_honors_injected_exclusion_settings():
     import httpx
 
     from gateway.application import create_gateway_app
-    from gateway.configuration import GatewaySettings
+    from gateway.utils.configuration import GatewaySettings
 
     seen = []
 

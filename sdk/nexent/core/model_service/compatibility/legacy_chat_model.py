@@ -459,6 +459,7 @@ class LegacyChatModel(Model):
                 result.provider_input_tokens = (
                     message.usage.input_tokens if message.usage.origin == "provider" else None
                 )
+                result.model_request_id = self.last_attempt_id
                 result.model_attempt_id = self.last_attempt_id
                 result.model_attempt_number = event.attempt
                 result.model_attempt_commit_deferred = _defer_attempt_commit and not _suppress_attempt_stream

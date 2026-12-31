@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import asyncio
 import importlib
 import sys
 import types
@@ -8,6 +9,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from nexent.scheduler import ClaimedJob, ExecutionLease
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 
 def _load_scheduler_with_runner_stub(monkeypatch):
@@ -34,20 +37,6 @@ def _load_scheduler_with_runner_stub(monkeypatch):
     monkeypatch.setattr(module, "run_blocking", run_inline)
     monkeypatch.setattr(module.agent_automation_db, "list_pending_projections", lambda *_args: [])
     return module
-
-
-@pytest.mark.asyncio
-async def test_fixed_replica_store_starts_without_recovering_other_pods(monkeypatch):
-    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
-    recover = AsyncMock()
-    monkeypatch.setattr(scheduler_module, "run_blocking", recover)
-    store = scheduler_module.AgentAutomationLeaseStore()
-    store.fixed_replicas = True
-
-    await store.recover()
-
-    recover.assert_not_awaited()
-    assert store._recovery_time is None
 
 
 @pytest.mark.asyncio
@@ -196,23 +185,6 @@ async def test_store_keeps_once_and_post_recovery_occurrences_runnable(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_store_claims_tasks_as_sdk_jobs(monkeypatch):
-    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
-    calls = {}
-
-    def fake_claim(owner_id, limit, lease_seconds):
-        calls.update(owner_id=owner_id, limit=limit, lease_seconds=lease_seconds)
-        return [{"task_id": 42, "instruction": "run"}]
-
-    monkeypatch.setattr(scheduler_module.agent_automation_db, "claim_due_tasks", fake_claim)
-
-    jobs = await scheduler_module.AgentAutomationLeaseStore().claim_due("scheduler-a", 2, 30)
-
-    assert jobs == [ClaimedJob(job_id=42, payload={"task_id": 42, "instruction": "run"})]
-    assert calls == {"owner_id": "scheduler-a", "limit": 2, "lease_seconds": 30}
-
-
-@pytest.mark.asyncio
 async def test_executor_passes_lease_owner_as_fencing_token(monkeypatch):
     scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
     captured = {}
@@ -329,6 +301,121 @@ async def test_scheduler_wrapper_honors_feature_flag_and_delegates_lifecycle(mon
     assert recovery.done()
     inner.start.assert_awaited_once()
     inner.stop.assert_awaited_once()
+
+
+def test_scheduler_replaces_config_without_stopping_or_restarting(monkeypatch):
+    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
+    initial = scheduler_module.SchedulerConfig(poll_interval_seconds=5)
+    inner = types.SimpleNamespace(
+        config=initial,
+        start=AsyncMock(),
+        stop=AsyncMock(),
+    )
+    service = scheduler_module.AgentAutomationScheduler()
+    service._scheduler = inner
+    snapshot = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": 11,
+            "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS": 1,
+            "AGENT_AUTOMATION_LEASE_SECONDS": 45,
+            "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": 10,
+        }
+    )
+    listeners = {}
+    unsubscribe = Mock()
+    subscribe = Mock(side_effect=lambda listener: listeners.update(callback=listener) or unsubscribe)
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(runtime_module, "add_configuration_listener", subscribe)
+
+    service._subscribe_configuration()
+    service._subscribe_configuration()
+
+    assert inner.config.poll_interval_seconds == 11
+    assert inner.config.max_concurrency == 1
+    assert inner.config.lease_seconds == 45
+    assert inner.config.shutdown_grace_seconds == 10
+    subscribe.assert_called_once()
+    inner.start.assert_not_called()
+    inner.stop.assert_not_called()
+
+    changed = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": 7,
+            "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS": 3,
+            "AGENT_AUTOMATION_LEASE_SECONDS": 90,
+            "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": 20,
+        }
+    )
+    listeners["callback"](snapshot, changed)
+    assert inner.config.poll_interval_seconds == 7
+    assert inner.config.max_concurrency == 3
+    assert inner.config.lease_seconds == 90
+    assert inner.config.shutdown_grace_seconds == 20
+
+    unchanged = inner.config
+    listeners["callback"](changed, changed)
+    assert inner.config is unchanged
+
+    service._unsubscribe_configuration()
+    unsubscribe.assert_called_once()
+
+
+def test_scheduler_logs_when_first_configuration_snapshot_is_not_loaded(monkeypatch):
+    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
+    service = scheduler_module.AgentAutomationScheduler()
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    unsubscribe = Mock()
+    monkeypatch.setattr(
+        runtime_module, "add_configuration_listener", Mock(return_value=unsubscribe)
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "get_config_snapshot",
+        Mock(side_effect=runtime_module.ConfigurationNotReadyError("not ready")),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        scheduler_module.logger,
+        "warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+
+    service._subscribe_configuration()
+
+    assert warnings == [
+        "Automation scheduler started before the first configuration snapshot was loaded"
+    ]
+    assert service._configuration_subscription.is_subscribed is True
+    service._unsubscribe_configuration()
+    unsubscribe.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_recovery_loop_sleeps_with_the_hot_reloaded_poll_interval(monkeypatch):
+    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
+    service = scheduler_module.AgentAutomationScheduler()
+    service._scheduler = types.SimpleNamespace(
+        config=types.SimpleNamespace(poll_interval_seconds=2.5)
+    )
+    reconcile = AsyncMock(side_effect=RuntimeError("offline"))
+    service._store = types.SimpleNamespace(reconcile_pending_projection=reconcile)
+    sleeps = []
+
+    async def stop_after_sleep(delay):
+        sleeps.append(delay)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(scheduler_module.asyncio, "sleep", stop_after_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await service._recover_projections()
+
+    assert sleeps == [2.5]
+    reconcile.assert_awaited_once()
 
 
 @pytest.mark.asyncio

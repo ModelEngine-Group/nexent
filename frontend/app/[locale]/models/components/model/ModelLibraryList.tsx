@@ -607,7 +607,7 @@ function ModelRow({
         >
           <ShieldCheck className="size-4" />
         </RowAction>
-        <Can permission="model:update">
+        <Can permission="model:edit">
           <RowAction
             label={
               model.migrationStatus === "failed" ||

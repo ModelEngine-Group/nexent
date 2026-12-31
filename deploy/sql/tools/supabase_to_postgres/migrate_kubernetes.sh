@@ -2,9 +2,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 # Kubernetes API operations stay on the host; the Job only connects to PostgreSQL.
 job_name="account-migration-$(date +%s)-$$-$RANDOM"
-secret_created=false job_created=false credential_dir=""
+secret_created=false job_created=false sql_created=false credential_dir=""
 finish_kubernetes() {
   if [ "$job_created" = true ]; then platform delete job "$job_name" --ignore-not-found --timeout=30s >/dev/null 2>&1 || printf 'Migration Job cleanup incomplete: %s\n' "$job_name" >&2; fi
+  if [ "$sql_created" = true ]; then platform delete configmap "nexent-sql-files-$job_name" --ignore-not-found >/dev/null 2>&1 || printf 'Migration SQL cleanup incomplete: %s\n' "$job_name" >&2; fi
   if [ "$secret_created" = true ]; then platform delete secret "$job_name" --ignore-not-found >/dev/null 2>&1 || printf 'Migration Secret cleanup incomplete: %s\n' "$job_name" >&2; fi
   if [ -n "$credential_dir" ] && [ -d "$credential_dir" ]; then
     # Only remove files created by this invocation, never recursively delete paths.
@@ -45,6 +46,42 @@ job_diagnostics() {
 }
 connection_keys=(POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_DB NEXENT_POSTGRES_PASSWORD
   SUPABASE_POSTGRES_HOST SUPABASE_POSTGRES_PORT SUPABASE_POSTGRES_USER SUPABASE_POSTGRES_DB SUPABASE_POSTGRES_PASSWORD)
+# Use exactly the same Helm rendering and relative filenames as bootstrap.
+# Even whitespace differences change checksums and would trigger a replay.
+create_sql_configmap() {
+  local chart="$SCRIPT_DIR/../../../k8s/helm/nexent"
+  [ -f "${NEXENT_ACCOUNT_SQL_VALUES:-}" ] || fail "Deployment SQL values are missing"
+  # Helm evaluates all enabled charts even with --show-only. This SQL-only
+  # render has no Runtime deployment and cannot attest to sandbox isolation.
+  helm template nexent-account "$chart" -f "$NEXENT_ACCOUNT_SQL_VALUES" \
+    --set-string "global.namespace=$namespace" --set-string "global.upgradeSuffix=-$job_name" \
+    --set nexent-runtime.enabled=false --set-string nexent-common.secrets.jwtSecret=unused \
+    --show-only charts/nexent-common/templates/init-sql-configmap.yaml |
+    platform create -f - >/dev/null || fail "Cannot create the private migration SQL ConfigMap"
+  sql_created=true
+}
+
+render_sql_volume() {
+  local file
+  cat <<YAML
+          volumeMounts:
+            - name: sql
+              mountPath: /opt/nexent/sql
+              readOnly: true
+      volumes:
+        - name: sql
+          configMap:
+            name: nexent-sql-files-$job_name
+            items:
+              - key: init.sql
+                path: init.sql
+YAML
+  for file in "$SCRIPT_DIR"/../../migrations/*.sql; do
+    [ -f "$file" ] || fail "Deployment SQL files are missing"
+    printf '              - key: migrations-%s\n                path: migrations/%s\n' "${file##*/}" "${file##*/}"
+  done
+}
+
 run_migration() {
   local host="${SUPABASE_POSTGRES_HOST:-}" present replicas key phase output pull_secrets pull_secret
   case "$host" in ''|supabase_db|supabase-db-mini|nexent-supabase-db) host="" ;; esac
@@ -78,6 +115,11 @@ run_migration() {
     source_port="${service_port:-$source_port}"
   fi
   export_connections
+  local job_timeout=$((timeout + 60))
+  if [ "$deploy" = true ]; then
+    job_timeout=$((job_timeout + 1800))
+    create_sql_configmap
+  fi
   credential_dir="$(mktemp -d "${TMPDIR:-/tmp}/nexent-account.XXXXXXXX")"
   local secret_args=()
   for key in "${connection_keys[@]}"; do
@@ -96,7 +138,7 @@ metadata:
   name: $job_name
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: $((timeout + 60))
+  activeDeadlineSeconds: $job_timeout
   template:
     metadata:
       labels:
@@ -114,6 +156,7 @@ spec:
           command:
 YAML
     for key in "${worker_command[@]}"; do printf '            - %s\n' "$(quote_yaml "$key")"; done
+    if [ "$deploy" = true ]; then render_sql_volume; fi
     if [ -n "$pull_secrets" ]; then
       printf '      imagePullSecrets:\n'
       while IFS= read -r pull_secret; do [ -z "$pull_secret" ] || printf '        - name: %s\n' "$(quote_yaml "$pull_secret")"; done <<< "$pull_secrets"
@@ -124,7 +167,7 @@ YAML
   job_created=true
   # Secret content is already in Kubernetes; remove host credential files now.
   for key in "${connection_keys[@]}"; do rm -f "$credential_dir/$key"; done
-  local deadline=$((SECONDS + timeout + 60))
+  local deadline=$((SECONDS + job_timeout))
   while [ "$SECONDS" -lt "$deadline" ]; do
     phase="$(platform get job "$job_name" -o 'jsonpath={.status.succeeded}:{.status.failed}')"
     case "$phase" in
@@ -136,13 +179,8 @@ YAML
   case "$phase" in 1:*) ;; *) job_diagnostics; fail "Migration Job timed out; inspect image access and database connectivity" ;; esac
   log_stage result "Migration Job succeeded; checking committed result."
   output="$(platform logs "job/$job_name" -c migration)"
-  printf '%s\n' "$output"
-  log_stage result "Worker result: $output"
-  if worker_flag skipped "$output"; then log_stage skipped "Concurrent inspection found complete data; source cleanup was not attempted."; return; fi
-  if [ "$apply" = true ]; then
-    worker_flag committed "$output" || fail "Worker did not confirm a committed migration; original source was retained"
-    log_stage committed "Account schema, business profiles and credential coverage committed."
-  fi
+  check_worker_result "$output"
+  if [ "$apply" = true ] && [ "$cleanup_source" = false ]; then return 0; fi
   if [ "$apply" = true ] && [ -n "$source_name" ]; then
     for key in nexent-supabase-kong nexent-supabase-auth "$source_name"; do
       log_stage cleanup "Committed migration; removing source workload $key and retaining storage."

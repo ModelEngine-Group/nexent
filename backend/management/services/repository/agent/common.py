@@ -13,10 +13,11 @@ from contracts.constants.constants import (
     SYSTEM_TENANT_ID,
 )
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.rbac import has_permission
 from management.db.agent.catalog import reset_agent_repository_status
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.services.permission.identity.display import repository_identity_fields
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from management.services.identity.display import repository_identity_fields
 
 logger = logging.getLogger("agent_repository_service")
 
@@ -96,13 +97,13 @@ def _validate_create_listing_permission(
     user_id: str,
     agent_info: Dict[str, Any],
 ) -> None:
-    """Only ADMIN, or DEV who created the agent, may share to marketplace."""
+    """A role that may create listings shares its own agents; full scope shares any."""
     user_role = _get_user_role(user_id)
-    if has_any_role(user_role, {'ADMIN'}):
-        return
-    if has_any_role(user_role, {'DEV'}):
+    if has_permission(user_role, "agent_market:create"):
         agent_created_by = agent_info.get("created_by")
-        if agent_created_by is not None and str(agent_created_by) == str(user_id):
+        if has_permission(user_role, "agent_market:full_scope") or (
+            agent_created_by is not None and str(agent_created_by) == str(user_id)
+        ):
             return
         raise UnauthorizedError("Not authorized to create repository listing")
     raise UnauthorizedError(
@@ -114,6 +115,7 @@ def _to_summary_item(
     record: Dict[str, Any],
     *,
     download_total: Optional[int] = None,
+    viewer_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Map a DB record to a lightweight marketplace summary item."""
     agent_id = record.get("agent_id")
@@ -138,7 +140,11 @@ def _to_summary_item(
         "icon_url": record.get("icon_url"),
         "downloads": downloads,
         "content": record.get("content"),
+        "published_at": _serialize_created_at(record.get("published_at")),
         "publisher_tenant_id": record.get("publisher_tenant_id"),
+        "is_publisher": bool(
+            viewer_user_id and viewer_user_id == record.get("publisher_user_id")
+        ),
         "is_official": record.get("publisher_tenant_id") == SYSTEM_TENANT_ID,
         "is_main_agent": record.get("is_main_agent", True),
     }

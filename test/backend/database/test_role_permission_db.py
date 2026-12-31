@@ -33,7 +33,7 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(return_value="t
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -80,7 +80,7 @@ class MockRolePermission:
 
 
 # Add the mocked db_models module to sys.modules
-sys.modules['management.db.identity.models'] = db_models_mock
+sys.modules['infrastructure.rdb.account_record'] = db_models_mock
 
 # Mock exceptions module
 exceptions_mock = MagicMock()
@@ -101,7 +101,7 @@ sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
 # Now we can safely import the module under test
-from management.db.identity.role_permission import get_all_role_permissions, check_role_permission, get_permissions_by_category
+from infrastructure.rdb.role_permissions import get_all_role_permissions, check_role_permission, get_permissions_by_category
 
 
 @pytest.fixture
@@ -127,8 +127,8 @@ def test_get_all_role_permissions_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.role_permission.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.as_dict", lambda obj: obj.__dict__)
 
     result = get_all_role_permissions()
 
@@ -161,7 +161,7 @@ def test_check_role_permission_true(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.get_db_session", lambda: mock_ctx)
 
     result = check_role_permission(
         user_role="USER",
@@ -195,7 +195,7 @@ def test_check_role_permission_false(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.get_db_session", lambda: mock_ctx)
 
     result = check_role_permission(
         user_role="USER",
@@ -229,8 +229,8 @@ def test_get_permissions_by_category_success(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.role_permission.as_dict", lambda obj: obj.__dict__)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.as_dict", lambda obj: obj.__dict__)
 
     result = get_permissions_by_category("KNOWLEDGE_BASE")
 
@@ -246,7 +246,7 @@ def test_database_error_handling(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.get_db_session", lambda: mock_ctx)
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         get_permissions_by_category("USER")
@@ -271,7 +271,7 @@ def test_check_role_permission_partial_match(monkeypatch, mock_session):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.role_permission.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.role_permissions.get_db_session", lambda: mock_ctx)
 
     result = check_role_permission(
         user_role="USER",

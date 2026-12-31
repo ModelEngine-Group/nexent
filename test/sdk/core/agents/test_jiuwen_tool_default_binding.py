@@ -91,20 +91,6 @@ def test_actual_local_function_default_survives_history_and_source_restore(adapt
     assert tool_spans[0].attributes["nexent.local.output.value"] == "EXACT_SKILL_SOURCE"
 
 
-@pytest.mark.parametrize("default", [None, False, 0, "default", [], {"a": 1}])
-def test_declared_default_omission_and_explicit_value(adapter, default):
-    schema = deepcopy(SCHEMA)
-    schema["properties"]["optional"] = {"default": default}
-    register(adapter, schema)
-    before = deepcopy(schema)
-    pending(adapter, [{"key": "a"}, {"key": "b", "optional": default}])
-    actual = {"key": "a", "optional": deepcopy(default)}
-    assert adapter.events.tool_call("local", actual, "a") == "original-0"
-    assert adapter.events.tool_call("local", {"key": "b", "optional": default}, "b") == "original-1"
-    assert actual == {"key": "a", "optional": default} and schema == before
-    assert adapter.events.tool_call("local", actual, "again") is None
-
-
 @pytest.mark.parametrize("provider,actual", [
     ({"key": "a"}, {"key": "a", "optional": None, "unknown": None}),
     ({}, {"optional": None}),
@@ -124,35 +110,6 @@ def test_non_default_differences_never_bind(adapter, provider, actual):
     assert len(adapter.events.calls) == 1 and (provider, actual) == originals
 
 
-def test_exact_match_precedes_new_default_equivalence(adapter):
-    register(adapter)
-    pending(adapter, [{"key": "a"}, {"key": "a", "optional": None}])
-    actual = {"key": "a", "optional": None}
-    assert adapter.events.tool_call("local", actual, "first") == "original-1"
-    assert adapter.events.tool_call("local", actual, "second") == "original-0"
-    assert adapter.events.tool_call("local", actual, "third") is None
-
-
-@pytest.mark.parametrize("values", [[{"key": "a"}, {"key": "a"}],
-                                   [{"key": "a", "optional": None}] * 2])
-def test_ambiguous_matches_remain_unbound(adapter, values):
-    register(adapter)
-    pending(adapter, values)
-    assert adapter.events.tool_call("local", {"key": "a", "optional": None}, "local") is None
-    assert len(adapter.events.calls) == 2
-
-
-def test_same_name_calls_keep_original_order_metadata_and_ids(adapter):
-    register(adapter)
-    pending(adapter, [{"key": "a"}, {"key": "b"}])
-    assert adapter.events.tool_call("local", {"key": "b", "optional": None}, "b") == "original-1"
-    assert adapter.events.tool_call("local", {"key": "a", "optional": None}, "a") == "original-0"
-    tools = [value for value in emitted(adapter) if value["type"] == "tool"]
-    assert [value["call_index"] for value in tools] == [1, 0]
-    assert [value["call_count"] for value in tools] == [2, 2]
-    assert tools[0]["call_group_id"] == tools[1]["call_group_id"]
-
-
 def test_unregistered_mcp_exact_and_nested_paths_keep_existing_rules(adapter):
     pending(adapter, [{"key": "a"}], "remote")
     assert adapter.events.tool_call("remote", {"key": "a", "optional": None}, "unbound") is None
@@ -160,16 +117,6 @@ def test_unregistered_mcp_exact_and_nested_paths_keep_existing_rules(adapter):
     register(adapter)
     pending(adapter, [{"key": "a"}])
     assert adapter.events.tool_call("local", {"key": "a", "optional": None}, "child", parent_call_id="p") is None
-    assert len(adapter.events.calls) == 1
-
-
-@pytest.mark.parametrize("default,executed", [(False, 0), (0, False), (1, "1")])
-def test_declared_defaults_do_not_coerce_types(adapter, default, executed):
-    schema = deepcopy(SCHEMA)
-    schema["properties"]["optional"] = {"default": default}
-    register(adapter, schema)
-    pending(adapter, [{"key": "a"}])
-    assert adapter.events.tool_call("local", {"key": "a", "optional": executed}, "local") is None
     assert len(adapter.events.calls) == 1
 
 

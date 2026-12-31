@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-FILE-DISPLAY-20261208
+  change_type: bugfix
+  bug_id: CHAT-FILE-DISPLAY-20261208
+  title: Merge repeated generated file events in live chat
+  description: Align live file cards and the conversation artifact count with the stored object identity.
+  observed_behavior: A local child and its parent can publish the same object in separate file events. The live UI appends both entries, while restored history displays one.
+  expected_behavior: Each assistant message keeps one card per object_name. A later event replaces its metadata in place. Distinct objects and entries without a key remain visible.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The frontend stream and attachment tests exercise rendering and download behavior, but omit repeated object keys across file events.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-065]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Repeated objects replace metadata and retain card identity in complete frames and buffered tail frames.
+    - Equal display names with different object keys and legacy entries without a key retain distinct cards.
+    - Invalid file payloads retain the valid attachments already received.
+    reason: Exercise the actual chat stream adapter at its transport boundary and verify the attachment snapshot consumed by the card and artifact count. UT-FE-003 and WB-EXECUTION-RECOVERY-D4-001 cover neighboring rendering and conversation recovery paths. JIUWEN-RESOURCES-D3-003 covers delegated document generation and download. The changed behavior is local to the frontend accumulator.
+    test_selectors:
+    - frontend/tests/workbench/UnifiedOutputStream.test.ts::updates one live file card per object key
+    - frontend/tests/workbench/UnifiedOutputStream.test.ts::retains distinct live file cards and ignores an invalid artifact payload
+  notes: See RUNTIME-MINIO-008 in runtime-minio-file-tools/specs/minio-file-tools/spec.md. The public SSE payload and stored history retain their contracts.

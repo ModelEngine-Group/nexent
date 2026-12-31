@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Skill manager for loading and managing skills from local storage."""
 
 import io
@@ -596,37 +598,15 @@ class SkillManager:
         }
 
         local_dir = self.resolve_skill_dir(skill_name, tenant_id=tenant_id)
-        if os.path.exists(local_dir):
-            for root, dirs, files in os.walk(local_dir):
-                rel_root = os.path.relpath(root, local_dir)
-
-                if rel_root == ".":
-                    for f in files:
-                        # Use just the filename (relative to skill directory)
-                        tree.setdefault("children", []).append({
-                            "name": f,
-                            "type": "file"
-                        })
-                    continue
-
-                parts = rel_root.split(os.sep)
-                current = tree
-                for part in parts:
-                    found = None
-                    for child in current.get("children", []):
-                        if child.get("name") == part and child.get("type") == "directory":
-                            found = child
-                            break
-                    if not found:
-                        found = {"name": part, "type": "directory", "children": []}
-                        current.setdefault("children", []).append(found)
-                    current = found
-
-                for f in files:
-                    current.setdefault("children", []).append({
-                        "name": f,
-                        "type": "file"
-                    })
+        directories = {local_dir: tree}
+        for root, _, files in os.walk(local_dir):
+            if root == local_dir:
+                node = tree
+            else:
+                node = {"name": os.path.basename(root), "type": "directory", "children": []}
+                directories[os.path.dirname(root)]["children"].append(node)
+                directories[root] = node
+            node["children"].extend({"name": name, "type": "file"} for name in files)
 
         return tree
 

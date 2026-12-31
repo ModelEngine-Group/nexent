@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: KB-SEARCH-AGENT-COPY
+  change_type: bugfix
+  bug_id: KB-SEARCH-AGENT-COPY
+  title: Preserve knowledge scope when copying an Agent
+  description: Normalize the scope from legacy Agent detail responses before saving the copy.
+  observed_behavior: The copy submits an array field with the old string value and reports success even when saving a tool fails.
+  expected_behavior: Legacy knowledge scopes reach the copy's tool update as string arrays, and a rejected tool update reports copy failure.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The copy journey checks naming and availability. The retrieval journey checks scope while testing, but neither inspects the copied tool configuration or its failure feedback.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-043, AGENT-EDITOR-WORKFLOWS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [PW-AGENT-COPY-01, AGENT-KNOWLEDGE-RETRIEVAL-D4-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [frontend/tests/component/agentConfigActions.test.tsx]
+    behaviors:
+    - Copy a legacy JSON or comma-separated scope, an array scope, an unset scope, and a third-party tool configuration.
+    - Report and avoid a success notification when a copied tool configuration is rejected.
+    reason: The component runs the copy flow and real API serializers against controlled HTTP responses. The existing browser journeys separately cover repository copying and knowledge scope display.

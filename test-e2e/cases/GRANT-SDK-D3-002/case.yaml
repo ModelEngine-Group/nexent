@@ -1,0 +1,48 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: GRANT-SDK-D3-002
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-005, GRANT-SDK-RULE-006, GRANT-SDK-RULE-009]
+  title: Tenant-scoped grant persistence and rollback
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify grant replacement, reads and cleanup across real PostgreSQL transactions.
+  preconditions:
+  - A dedicated local PostgreSQL test database allows creation of a case-owned schema.
+  test_data: {profile: mock, resource: shared resource ID in two tenants, groups: [active, other tenant, deleted]}
+  steps:
+  - order: 1
+    action: Save grants for two tenants, replace one tenant's grants and query the resource, direct group and effective access. In a separate test hold one replacement open while a second writer targets the same resource.
+    expected: Queries return the new grants only for the matching tenant. A concurrent writer waits for the resource lock and can replace successfully after the first writer commits.
+  - order: 2
+    action: Attempt a replacement with a group outside the tenant and another replacement whose insert is rejected by PostgreSQL.
+    expected: Both attempts fail and the previously committed grants are readable from a fresh transaction.
+  - order: 3
+    action: Delete by group and delete by resource.
+    expected: Each deletion removes only the selected tenant and group or resource records.
+  expected_results:
+  - Successful replacements are visible after commit, concurrent writes serialize, and direct access follows the stored grant.
+  - Rejected writes preserve the previous committed grants.
+  - Group and resource cleanup retain unrelated grants.
+  forbidden_side_effects: [No writes to a pre-existing schema or tenant dataset.]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  integration_boundary: [Permission SDK through SQLAlchemy and real PostgreSQL sessions.]
+  observations: [Fresh transaction queries, returned effective access, validation and PostgreSQL failures.]
+  cleanup: [Drop only the case-owned schema and close database sessions.]
+  acceptance:
+  - id: AC-01
+    description: Tenant-scoped replacement, direct reads and cleanup persist correctly.
+    steps: [1, 3]
+    expected_results: [1, 3]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Validation and an insert error both preserve previously committed grants.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

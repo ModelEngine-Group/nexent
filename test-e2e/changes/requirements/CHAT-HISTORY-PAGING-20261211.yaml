@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-HISTORY-PAGING-20261211
+  change_type: requirement
+  requirement_id: CHAT-HISTORY-PAGING-20261211
+  title: Page long conversation histories and look up automation results by run
+  description: Restore the newest 20 turns in both chat surfaces, prepend older turns, preserve legacy reads, and fetch only the automation run reply.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR, F-126]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [CHAT-HISTORY-D3-001, CHAT-HISTORY-D4-001]
+    modified: [AUTO-RESULT-D4-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Reject invalid and cross-conversation cursors and preserve the legacy read.
+    - Resolve an owned run reply, validate its scope, and handle missing replies.
+    - Interpret a branch index relative to the loaded history when supplied an anchor.
+    reason: Unit tests isolate control flow and use D3 and D4 for PostgreSQL and browser behavior.
+    test_selectors:
+    - test/backend/services/test_conversation_history_pages.py
+    - frontend/tests/workbench/AutomationResultExpansion.test.tsx

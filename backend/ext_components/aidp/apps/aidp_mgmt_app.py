@@ -20,22 +20,52 @@ import json
 import logging
 import time
 from http import HTTPStatus
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, Any, List, Literal, Optional
 from urllib.parse import quote
-from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, File, HTTPException, Path, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from nexent.core.concurrency import run_blocking
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.exc import IntegrityError
 from starlette.background import BackgroundTask
 
-import management.services.permission.identity.session as auth_utils_module
+from contracts.access.resource_grant import GroupGrantRequest
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, UnauthorizedError
-from contracts.roles import has_any_role
+from contracts.errors.exceptions import AppException, ValidationError
+from ext_components.aidp.apps.aidp_chunk_routes import aidp_chunk_router
+from ext_components.aidp.apps.aidp_folder_routes import aidp_folder_router
+from ext_components.aidp.apps.aidp_mgmt_common import (
+    AIDP_FILE_UUID_PATTERN,
+    AidpFileUuid,
+    FolderPath,
+    _auth,
+    _credentials,
+    _relative_path_to_directory,
+)
+from ext_components.aidp.apps.aidp_sensitive_word_routes import (
+    aidp_sensitive_word_router,
+)
+from ext_components.aidp.apps.aidp_summary_routes import aidp_summary_router
+from ext_components.aidp.apps.aidp_triple_routes import aidp_triple_router
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbNotFoundError,
@@ -67,23 +97,28 @@ from ext_components.aidp.services.aidp_service import (
     list_aidp_doc_history_impl,
     list_aidp_docs_impl,
     list_aidp_models_impl,
-    merge_graph_config_update,
     remove_aidp_docs_impl,
     retry_aidp_docs_impl,
     select_aidp_channel,
+    serialize_graph_config_update,
     stream_aidp_doc_impl,
     stream_aidp_preview_impl,
     update_aidp_kb_impl,
     upload_aidp_docs_impl,
 )
-from management.services.knowledge_base.providers.shared_aidp import delete_aidp_kb_impl, get_bound_agents
-import management.services.permission.identity.session as auth_utils_module
-from management.db.identity.user_tenant import get_user_role_by_tenant
-from management.services.permission.identity.display import enrich_cas_usernames
-from management.services.tag.library import TagManagementService
-from nexent.core.concurrency import run_blocking
+from management.services.identity.display import enrich_cas_usernames
+from management.services.knowledge_base.providers.shared_aidp import (
+    delete_aidp_kb_impl,
+    get_bound_agents,
+)
+
 
 aidp_mgmt_router = APIRouter(prefix="/aidp-mgmt")
+aidp_mgmt_router.include_router(aidp_folder_router)
+aidp_mgmt_router.include_router(aidp_sensitive_word_router)
+aidp_mgmt_router.include_router(aidp_chunk_router)
+aidp_mgmt_router.include_router(aidp_summary_router)
+aidp_mgmt_router.include_router(aidp_triple_router)
 logger = logging.getLogger("aidp_mgmt_app")
 
 AIDP_MAX_UPLOAD_FILE_COUNT = 50
@@ -145,7 +180,10 @@ def _cleanup_document_assignments_for_deleted_knowledge_base(
     user_id: str,
 ) -> None:
     """Keep document assignment usage in sync after AIDP confirms knowledge-base deletion."""
-
+    # Imported lazily: the tag service pulls in the MCP container stack, which
+    # is unnecessary for the rest of the AIDP router and makes test collection
+    # depend on Docker/paramiko being importable.
+    from management.services.tag.library import TagManagementService
 
     TagManagementService.cleanup_document_assignments_for_knowledge_base(
         tenant_id, "aidp", knowledge_base_id, user_id
@@ -157,19 +195,29 @@ def _cleanup_document_assignments_for_deleted_knowledge_base(
 # ---------------------------------------------------------------------------
 
 
+KbName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+KbDescription = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
+EmbeddingModelName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1)
+]
+
+
 class CreateKbRequest(BaseModel):
     """Request body for creating a knowledge base."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(..., description="Knowledge base name (required)")
-    description: str = Field(
-        ...,
-        min_length=1,
-        max_length=255,
-        description="Knowledge base description (required)",
+    name: str = Field(
+        ..., description="Knowledge base name; empty defers to AIDP's name"
     )
-    embedding_model: str = Field(..., min_length=1, description="Embedding model identifier")
+    description: KbDescription = Field(
+        ..., description="Knowledge base description (required)"
+    )
+    embedding_model: EmbeddingModelName = Field(
+        ..., description="Embedding model identifier"
+    )
     chunk_token_num: int = Field(512, ge=256, le=4096, strict=True, description="Chunk size in tokens")
     chunk_overlap_num: int = Field(51, ge=0, strict=True, description="Chunk overlap in tokens")
     vlm_model: str = Field("", description="VLM model identifier for caption generation")
@@ -177,6 +225,13 @@ class CreateKbRequest(BaseModel):
     topk: int = Field(10, ge=1, le=100, strict=True, description="Top-K retrieval count")
     similarity: float = Field(0.0, ge=0, le=1, description="Similarity score threshold")
     caption_enable: int = Field(0, ge=0, le=1, strict=True, description="Caption generation toggle, int 0 or 1")
+    sensitive_intercept_enable: int = Field(
+        0,
+        ge=0,
+        le=1,
+        strict=True,
+        description="Sensitive word interception toggle for future files, int 0 or 1",
+    )
     chunk_mode: int = Field(
         0, ge=0, le=1, strict=True, description="Chunking mode: 0 smart splitting, 1 legal clauses"
     )
@@ -190,28 +245,42 @@ class CreateKbRequest(BaseModel):
             "AIDP graph_config string; it is omitted entirely when the graph is disabled."
         ),
     )
-    # Nexent-side permission payload. Never forwarded to AIDP.
+    summary_enable: bool = Field(
+        False,
+        description="Whether AIDP generates a file summary for each ingested file",
+    )
+    summary_model: Optional[str] = Field(
+        None,
+        description="AIDP LLM model_name used for summaries; required when summary_enable is true",
+    )
+    summary_preview: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether the generated summary is previewable. The service mirrors "
+            "summary_enable onto this hidden field and never accepts a mismatch."
+        ),
+    )
+    # Nexent-side grants. Never forwarded to AIDP. A request without them
+    # creates a knowledge base that only its creator and full-scope roles reach.
+    grant: Optional[GroupGrantRequest] = Field(
+        None,
+        description="Resource grants (scope + items). An empty item list creates no grant.",
+    )
+    # Older callers send these two fields instead of ``grant``. They are read
+    # only when ``grant`` is absent.
     ingroup_permission: Optional[str] = Field(
-        "READ_ONLY",
-        description="Permission level for authorised groups: EDIT / READ_ONLY / PRIVATE",
+        None,
+        description="Deprecated in favour of grant: EDIT / READ_ONLY / PRIVATE",
     )
     group_ids: Optional[List[int]] = Field(
         None,
-        description="Group IDs granted the in-group permission. Empty/ignored when PRIVATE.",
+        description="Deprecated in favour of grant: group IDs granted the in-group permission.",
     )
 
-
-    @field_validator("description", mode="before")
+    @field_validator("summary_model")
     @classmethod
-    def trim_description(cls, value):
+    def trim_summary_model(cls, value):
         return value.strip() if isinstance(value, str) else value
-
-    @field_validator("embedding_model")
-    @classmethod
-    def require_embedding_model(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Embedding model is required")
-        return value
 
     @model_validator(mode="after")
     def validate_creation_settings(self):
@@ -219,6 +288,13 @@ class CreateKbRequest(BaseModel):
             raise ValueError("chunk_overlap_num must not exceed half of chunk_token_num")
         if self.caption_enable and not self.vlm_model.strip():
             raise ValueError("VLM model is required when caption generation is enabled")
+        # The hidden preview flag mirrors the single user-facing summary switch.
+        self.summary_preview = self.summary_enable
+        if self.summary_enable:
+            if not (self.summary_model or "").strip():
+                raise ValueError("summary_model is required when summary_enable is true")
+        else:
+            self.summary_model = None
         return self
 
 
@@ -238,6 +314,12 @@ class UpdateKbRequest(BaseModel):
     caption_enable: Optional[int] = Field(
         None, ge=0, le=1, description="Caption (VLM) generation toggle, int 0 or 1"
     )
+    sensitive_intercept_enable: Optional[int] = Field(
+        None,
+        ge=0,
+        le=1,
+        description="Sensitive word interception toggle, int 0 or 1",
+    )
     vlm_model: Optional[str] = Field(None, description="VLM model identifier for caption generation")
     is_exist_graph: Optional[bool] = Field(
         None,
@@ -256,6 +338,26 @@ class UpdateKbRequest(BaseModel):
             "graph_config string; requires the graph to be enabled."
         ),
     )
+    # Grants are saved before the AIDP metadata update. A request that carries
+    # only ``grant`` is rejected, as is one without any field.
+    grant: Optional[GroupGrantRequest] = Field(
+        None,
+        description="Resource grants (scope + items) replacing the current grants.",
+    )
+    summary_enable: Optional[bool] = Field(
+        None, description="File summary switch; same field as on creation"
+    )
+    summary_model: Optional[str] = Field(
+        None, description="AIDP LLM model_name; required when summary_enable is true"
+    )
+    summary_preview: Optional[bool] = Field(
+        None, description="Hidden mirror of summary_enable; always forced to match"
+    )
+
+    @field_validator("summary_model")
+    @classmethod
+    def trim_summary_model(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_chunk_settings(self):
@@ -265,59 +367,100 @@ class UpdateKbRequest(BaseModel):
             and self.chunk_overlap_num > self.chunk_token_num / 2
         ):
             raise ValueError("chunk_overlap_num must not exceed half of chunk_token_num")
+        _validate_summary_update(self)
         return self
 
 
 class SetPermissionRequest(BaseModel):
-    """Save permissions and optionally synchronize explicitly changed metadata."""
+    """Save grants and optionally synchronize explicitly changed metadata."""
 
-    name: Optional[str] = Field(None, min_length=1, description="Changed KB name; omit when unchanged")
+    name: KbName | None = Field(None, description="Changed KB name; omit when unchanged")
     description: Optional[str] = Field(None, description="Changed description; omit when unchanged")
-    ingroup_permission: str = Field(..., description="EDIT / READ_ONLY / PRIVATE")
+    grant: Optional[GroupGrantRequest] = Field(
+        None,
+        description="Resource grants (scope + items) replacing the current grants.",
+    )
+    # Older callers send these two fields instead of ``grant``.
+    ingroup_permission: Optional[str] = Field(
+        None, description="Deprecated in favour of grant: EDIT / READ_ONLY / PRIVATE",
+    )
     group_ids: Optional[List[int]] = Field(
         None,
-        description="Group IDs granted the in-group permission. Ignored when PRIVATE.",
+        description="Deprecated in favour of grant: group IDs granted the in-group permission.",
     )
+    summary_enable: Optional[bool] = Field(
+        None, description="File summary switch; same field as on creation"
+    )
+    summary_model: Optional[str] = Field(
+        None, description="AIDP LLM model_name; required when summary_enable is true"
+    )
+    summary_preview: Optional[bool] = Field(
+        None, description="Hidden mirror of summary_enable; always forced to match"
+    )
+
+    @field_validator("summary_model")
+    @classmethod
+    def trim_summary_model(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_summary_update(self):
+        _validate_summary_update(self)
+        return self
+
+    @model_validator(mode="after")
+    def require_grant_fields(self):
+        if self.grant is None and self.ingroup_permission is None and self.group_ids is None:
+            raise ValueError("Either grant or ingroup_permission is required")
+        return self
 
 
 class RemoveAidpDocumentsRequest(BaseModel):
 
-    file_uuids: List[UUID] = Field(..., min_length=1, description="AIDP file UUIDs")
+    file_uuids: List[AidpFileUuid] = Field(..., min_length=1, description="AIDP file UUIDs")
+
+
+class RetryAidpFileInfo(BaseModel):
+    """One failed file and whether only its graph stage should rerun."""
+
+    file_uuid: AidpFileUuid
+    only_retry_graph: bool = False
 
 
 class RetryAidpDocumentsRequest(BaseModel):
-    """AIDP accepts one or more failed file UUIDs in a single retry request."""
+    """AIDP accepts one or more failed files in a single retry request."""
 
-    file_uuids: List[UUID] = Field(..., min_length=1)
+    retry_file_info: List[RetryAidpFileInfo] = Field(..., min_length=1)
 
 
 class DownloadAidpDocumentRequest(BaseModel):
     """AIDP file selected for download."""
 
-    file_uuid: UUID = Field(..., description="AIDP file UUID")
+    file_uuid: AidpFileUuid = Field(..., description="AIDP file UUID")
 
 
-# ---------------------------------------------------------------------------
-# Auth helpers
-# ---------------------------------------------------------------------------
+def _validate_summary_update(model) -> None:
+    """Validate summary fields on an existing knowledge base.
 
-
-async def _auth(request: Request) -> tuple[str, str]:
-    """Resolve ``(user_id, tenant_id)`` from the Authorization header.
-
-    Raises 401 for missing/invalid tokens or empty tenant contexts so the
-    caller never has to defend against partially-authenticated state.
+    The edit path accepts the same three fields as creation. When the switch is
+    present it is authoritative: enabling requires a model and forces the
+    hidden preview flag on; disabling forces both false. Supplying only the
+    model/preview without the switch is ambiguous for a partial PATCH and is
+    rejected instead of guessed.
     """
-    auth = request.headers.get("Authorization")
-    if not auth:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail="Missing Authorization header")
-    try:
-        user_id, tenant_id = auth_utils_module.get_current_user_id(auth)
-    except UnauthorizedError as exc:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    if not tenant_id:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail="No tenant context")
-    return user_id, tenant_id
+    if model.summary_enable is None:
+        if model.summary_model is not None or model.summary_preview is not None:
+            raise ValueError(
+                "summary_enable is required when summary fields are provided"
+            )
+        return
+    if model.summary_enable:
+        if not (model.summary_model or "").strip():
+            raise ValueError("summary_model is required when summary_enable is true")
+        model.summary_model = model.summary_model.strip()
+    else:
+        model.summary_model = None
+    model.summary_preview = bool(model.summary_enable)
 
 
 def _infer_is_multimodal(detail: dict) -> bool:
@@ -344,42 +487,61 @@ def _infer_is_multimodal(detail: dict) -> bool:
     return caption in (1, "1", True)
 
 
+def _coerce_optional_bool(value) -> bool | None:
+    """Read a boolean AIDP may spell as bool, number, or text."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes", "是"}:
+            return True
+        if normalized in {"false", "0", "no", "否", ""}:
+            return False
+    return None
+
+
+def _normalize_int_toggle(value: Any, default: int = 0) -> int:
+    """Normalize an AIDP 0/1 toggle without hiding an explicit enabled value."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return 1 if value else 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "是"}:
+            return 1
+        if normalized in {"0", "false", "no", "否", ""}:
+            return 0
+    return default
+
+
 def _normalize_kb_config_fields(detail: dict) -> dict:
-    """Extract configuration fields the frontend expects from the AIDP detail response.
+    """Project the normalized AIDP detail onto the management response."""
+    detail["topk"] = detail.get("top_k")
+    detail["is_multimodal"] = _infer_is_multimodal(detail)
 
-    AIDP stores chunking and embedding configuration inside ``kms_config_str``
-    (a JSON string) and uses ``top_k`` instead of ``topk``. The frontend reads
-    ``chunk_mode``, ``embedding_model``, ``topk``, ``similarity``, ``vlm_model``,
-    ``caption_enable``, ``chunk_token_num`` and ``chunk_overlap_num`` as
-    top-level fields. Without this normalization every configuration field
-    on the detail "Information" tab renders as unknown ("-").
-    """
-    if not isinstance(detail, dict):
-        return detail
+    # Summary configuration: a historical KB may not report these fields at
+    # all, which means summaries are off. The hidden preview flag mirrors the
+    # switch when AIDP omits it; an explicit `false` reported alongside
+    # `summary_enable=true` is preserved so the page can show "not previewable".
+    summary_enable = _coerce_optional_bool(detail.get("summary_enable"))
+    detail["summary_enable"] = bool(summary_enable)
+    summary_preview = _coerce_optional_bool(detail.get("summary_preview"))
+    detail["summary_preview"] = (
+        detail["summary_enable"] if summary_preview is None else summary_preview
+    )
+    summary_model = detail.get("summary_model")
+    detail["summary_model"] = (
+        summary_model.strip() if isinstance(summary_model, str) else ""
+    )
 
-    # Parse kms_config_str and merge its keys as top-level fields, but never
-    # overwrite a value already present at the top level (the top-level value
-    # is more authoritative if AIDP ever starts returning it natively).
-    raw_kms = detail.get("kms_config_str")
-    if isinstance(raw_kms, str) and raw_kms.strip():
-        try:
-            kms = json.loads(raw_kms)
-            if isinstance(kms, dict):
-                for key, value in kms.items():
-                    if key not in detail or detail[key] is None:
-                        detail[key] = value
-        except (json.JSONDecodeError, ValueError):
-            logger.warning("Failed to parse kms_config_str for KB %s", detail.get("kds_id"))
-
-    # Map AIDP's top_k -> topk (the frontend / create payload field name).
-    if "topk" not in detail or detail["topk"] is None:
-        top_k = detail.get("top_k")
-        if top_k is not None:
-            detail["topk"] = top_k
-
-    # Derive is_multimodal from caption_enable when not already present.
-    if "is_multimodal" not in detail or detail["is_multimodal"] is None:
-        detail["is_multimodal"] = _infer_is_multimodal(detail)
+    # Historical KBs predate the sensitive-word toggle; treat a missing value
+    # as disabled while keeping an explicit upstream 1 intact.
+    detail["sensitive_intercept_enable"] = _normalize_int_toggle(
+        detail.get("sensitive_intercept_enable"), 0
+    )
 
     # Normalize the graph configuration for the frontend. AIDP serializes the
     # three graph toggles as "是"/"否" and the hop count as a string, while the
@@ -404,13 +566,10 @@ def _normalize_kb_config_fields(detail: dict) -> dict:
         if isinstance(hop, str) and hop.strip().isdigit():
             graph["retrieve_subgraph_hop"] = int(hop.strip())
         detail["graph_config"] = graph
-        # AIDP nests the graph LLM model inside graph_config; lift it to the
-        # top-level field the detail view renders when the top level has none.
-        top_model = detail.get("llm_model_name")
-        if not (isinstance(top_model, str) and top_model.strip()):
-            nested_model = graph.get("llm_model_name")
-            if isinstance(nested_model, str) and nested_model.strip():
-                detail["llm_model_name"] = nested_model
+        detail["llm_model_name"] = (graph.get("llm_model_name") or "").strip() or None
+    else:
+        detail["graph_config"] = None
+        detail["llm_model_name"] = None
 
     return detail
 
@@ -424,19 +583,78 @@ def _raise_aidp_conflict(exc: IntegrityError) -> None:
     )
 
 
-def _credentials() -> tuple[str, str]:
-    return AIDP_SERVER_URL, AIDP_API_KEY
+def _rollback_created_kb(server_url: str, api_key: str, kds_id: str, tenant_id: str, user_id: str) -> None:
+    """Delete an AIDP knowledge base whose local registry row could not be saved."""
+    try:
+        delete_aidp_kb_impl(server_url, api_key, kds_id)
+    except Exception as rollback_err:
+        logger.critical(
+            "AIDP rollback failed for kds_id=%s (orphan remains): %s",
+            kds_id, rollback_err,
+        )
+        perms.update_resource_status(
+            kb_id=kds_id, tenant_id=tenant_id, status="ORPHANED",
+            updated_by=user_id,
+        )
 
 
-def _is_user_role(user_id: str, tenant_id: str) -> bool:
-    """Return whether the caller is a regular USER in the current tenant.
+def _grant_items(
+    grant: GroupGrantRequest | None,
+    ingroup_permission: str | None,
+    group_ids: List[int] | None,
+    tenant_id: str,
+) -> list[tuple[int, str]]:
+    """Return validated ``(group_id, action)`` pairs for a create or update request.
 
-    Missing tenant-role data is treated as USER so an authenticated caller
-    cannot bypass the personal-KB boundary while its tenant context is being
-    provisioned.
+    ``grant`` wins when it is present. Otherwise the deprecated fields are
+    converted: ``EDIT`` grants ``edit``, ``READ_ONLY`` grants ``view`` and
+    ``PRIVATE`` grants nothing. A create request that carries neither leaves
+    the knowledge base without grants. Groups are checked before any side
+    effect, so an invalid grant is rejected before AIDP is called.
     """
-    role = get_user_role_by_tenant(user_id, tenant_id)
-    return has_any_role(role, {"USER"}) and not has_any_role(role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"})
+    if grant is not None:
+        group_ids = [item.group_id for item in grant.items]
+        actions = {item.group_id: item.action for item in grant.items}
+    elif group_ids is None and ingroup_permission is None:
+        return []
+    else:
+        level = ingroup_permission or READ_ONLY
+        if level not in {EDIT, READ_ONLY, PRIVATE}:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail=f"Unsupported ingroup_permission: {level!r}",
+            )
+        if level == PRIVATE:
+            return []
+        if not group_ids:
+            raise HTTPException(
+                status_code=HTTPStatus.BAD_REQUEST,
+                detail="group_ids is required when ingroup_permission is READ_ONLY or EDIT",
+            )
+        group_ids = list(dict.fromkeys(group_ids))
+        actions = {group_id: "edit" if level == EDIT else "view" for group_id in group_ids}
+    try:
+        valid_group_ids = perms._validate_group_ids_strict(group_ids, tenant_id)
+    except AidpGroupValidationError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail=str(exc),
+        )
+    return [(group_id, actions[group_id]) for group_id in valid_group_ids]
+
+
+def _replace_grants(
+    kds_id: str,
+    user_id: str,
+    tenant_id: str,
+    grant: GroupGrantRequest | None,
+    ingroup_permission: str | None,
+    group_ids: List[int] | None,
+) -> None:
+    """Replace the grants of one knowledge base for the caller, or raise 404."""
+    grants = _grant_items(grant, ingroup_permission, group_ids, tenant_id)
+    if not perms.replace_grants(kb_id=kds_id, tenant_id=tenant_id, grants=grants, actor_id=user_id):
+        raise AidpKbNotFoundError(kb_id=kds_id, tenant_id=tenant_id)
 
 
 def _current_accessible_rows(
@@ -468,10 +686,10 @@ def _current_accessible_rows(
 
 def _has_kb_card_metadata(row: dict) -> bool:
     """Return whether the catalog row already contains every card field."""
-    has_name = bool(row.get("kds_name") or row.get("name"))
+    has_name = bool(row.get("kds_name"))
     has_description = "description" in row
-    has_created_at = "created_at" in row or "create_time" in row
-    has_multimodal = "is_multimodal" in row or "caption_enable" in row
+    has_created_at = "create_time" in row
+    has_multimodal = "caption_enable" in row
     return has_name and has_description and has_created_at and has_multimodal
 
 
@@ -495,18 +713,12 @@ def _load_cached_doc_count(server_url: str, api_key: str, kb_id: str) -> int:
 
 # Knowledge bases whose all-status history has already been reported as
 # unavailable. Documents are polled every few seconds while they process, so the
-# fallback is reported once per KB instead of once per poll.
+# missing channel is reported once per KB instead of once per poll.
 _HISTORY_FALLBACK_REPORTED: set[str] = set()
 
 
 def _log_history_fallback(kds_id: str, reason: str) -> None:
-    """Report (once per KB) that the document list fell back to ingested files.
-
-    The status column can only be filled from the history payload, so a silent
-    fallback shows up as a column of dashes. Logging the concrete reason keeps
-    the cause traceable: an AIDP build without the endpoint, a channel list whose
-    fields we cannot read, and a failing history request all land here.
-    """
+    """Report once per KB when no channel is available for upload history."""
     if kds_id in _HISTORY_FALLBACK_REPORTED:
         logger.debug(
             "AIDP file history still unavailable for KB %s (%s)",
@@ -528,13 +740,7 @@ def _resolve_doc_history_channel(
     api_key: str,
     kds_id: str,
 ) -> dict | None:
-    """Resolve the ingestion channel whose directory feeds ``kds_id``.
-
-    Returns ``None`` when AIDP exposes no channel carrying both ``fs_id`` and a
-    source directory, in which case the caller keeps using the completed-files
-    listing. The channel payload shape is reported when resolution fails, so an
-    unreadable field name is visible instead of silently degrading.
-    """
+    """History requires the channel file system and its source directory."""
     channels = get_cached_aidp_channels(
         server_url=server_url,
         api_key=api_key,
@@ -545,7 +751,7 @@ def _resolve_doc_history_channel(
     if channel is None:
         _log_history_fallback(
             kds_id,
-            "no channel exposes fs_id + a source dir (channels=%d, sample keys=%s)"
+            "no matching destination channel (channels=%d, sample keys=%s)"
             % (len(channels), sorted(channels[0].keys()) if channels else []),
         )
     return channel
@@ -574,6 +780,7 @@ async def list_knowledge_bases(
         str | None,
         Query(max_length=200, description="Optional name filter forwarded to AIDP"),
     ] = None,
+    unbound_only: bool = False,
 ) -> JSONResponse:
     """List KBs the caller can access, optionally filtered by name.
 
@@ -581,7 +788,8 @@ async def list_knowledge_bases(
     1. Fetch the AIDP catalog visible to the configured credentials, narrowed
        server-side by ``keyword`` when one is supplied.
     2. Intersect that catalog with the caller's effective Nexent permissions.
-    3. Paginate the intersection, then fetch details for the visible page.
+    3. For binding candidates, exclude KBs linked to an ontology before pagination.
+    4. Fetch visible card details for the regular knowledge base list.
 
     A non-blank ``keyword`` therefore narrows both the fetched set and the
     reported ``total_count``: both describe the filtered, permission-scoped set.
@@ -601,6 +809,9 @@ async def list_knowledge_bases(
         owner="config",
     )
     access_resolve_ms = (time.perf_counter() - started_at) * 1000
+    if unbound_only:
+        rows = [row for row in rows if row.get("bind_lib_type") != "ontology"]
+
     total_count = len(rows)
     if total_count == 0:
         return JSONResponse(
@@ -614,7 +825,7 @@ async def list_knowledge_bases(
     detail_semaphore = asyncio.Semaphore(5)
 
     async def resolve_detail(row: dict) -> tuple[dict, str]:
-        if _has_kb_card_metadata(row):
+        if unbound_only or _has_kb_card_metadata(row):
             return {}, "ACTIVE"
         kb_id = row["kb_id"]
         async with detail_semaphore:
@@ -644,9 +855,7 @@ async def list_knowledge_bases(
             "kds_id": kb_id,
             "kds_name": (
                 detail.get("kds_name")
-                or detail.get("name")
                 or row.get("kds_name")
-                or row.get("name")
                 or ""
             ),
             "description": detail.get("description") or row.get("description") or "",
@@ -660,6 +869,19 @@ async def list_knowledge_bases(
             "is_multimodal": _infer_is_multimodal(detail or row),
             "vlm_model": detail.get("vlm_model") or row.get("vlm_model") or "",
             "caption_enable": detail.get("caption_enable", row.get("caption_enable", 0)),
+            "sensitive_intercept_enable": _normalize_int_toggle(
+                detail.get("sensitive_intercept_enable")
+                if detail.get("sensitive_intercept_enable") is not None
+                else row.get("sensitive_intercept_enable"),
+                0,
+            ),
+            "bind_lib_id": detail.get("bind_lib_id", row.get("bind_lib_id")),
+            "bind_lib_type": detail.get(
+                "bind_lib_type", row.get("bind_lib_type")
+            ),
+            "bind_lib_name": detail.get(
+                "bind_lib_name", row.get("bind_lib_name")
+            ),
             "created_at": _timestamp_to_iso(row.get("create_time")),
             "permission": row.get("permission"),
             "ingroup_permission": row.get("ingroup_permission"),
@@ -717,40 +939,11 @@ async def create_knowledge_base(
 ) -> JSONResponse:
     """Create a KB. Idempotent via ``kds_id`` unique-index backstop."""
     user_id, tenant_id = await _auth(request)
-
-    ingroup = body.ingroup_permission or READ_ONLY
-    is_user = _is_user_role(user_id, tenant_id)
-    if is_user:
-        # Personal KB is the only KB type a USER may create. Normalize rather
-        # than trusting the client, so direct API callers cannot create a
-        # shared AIDP KB by sending EDIT/READ_ONLY and group_ids.
-        ingroup = PRIVATE
-        valid_group_ids: list[int] = []
-    elif ingroup not in {EDIT, READ_ONLY, PRIVATE}:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=f"Unsupported ingroup_permission: {ingroup!r}",
-        )
-
-    elif ingroup != PRIVATE:
-        if not body.group_ids:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="group_ids is required when ingroup_permission is READ_ONLY or EDIT",
-            )
-        try:
-            valid_group_ids = perms._validate_group_ids_strict(body.group_ids, tenant_id)
-        except AidpGroupValidationError as exc:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail=str(exc),
-            )
-    else:
-        valid_group_ids = []
+    grants = _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
 
     server_url, api_key = _credentials()
     aidp_payload = body.model_dump(
-        exclude={"ingroup_permission", "group_ids"},
+        exclude={"grant", "ingroup_permission", "group_ids"},
         exclude_none=True,
     )
     try:
@@ -767,17 +960,12 @@ async def create_knowledge_base(
             f"Failed to create AIDP knowledge base: {exc}",
         )
 
-    kds_id = aidp_result.get("kds_id") or aidp_result.get("id")
-    if not kds_id:
+    kds_id = aidp_result.get("kds_id")
+    if kds_id is None:
         raise AppException(
             ErrorCode.AIDP_SERVICE_ERROR,
             "AIDP did not return a kds_id for the created knowledge base",
         )
-    # Normalize to string. AIDP may return kds_id as int or str; the DB
-    # schema declares ``kb_id VARCHAR(64)``, so PostgreSQL rejects a
-    # mixed-type comparison (``varchar = integer``) with an
-    # ``UndefinedFunction`` error. Cast once here so every downstream
-    # use (DB lookup, permission record insert, log messages) is a str.
     kds_id = str(kds_id)
 
     if aidp_permission_db.get_permission_by_kb_id(kds_id, tenant_id):
@@ -787,31 +975,28 @@ async def create_knowledge_base(
         )
 
     try:
-        perms.create_permission(
+        # The registry row and its grants are written in one transaction.
+        perms.create_permission_with_grants(
             kb_id=kds_id,
-            kds_name=body.name or aidp_result.get("kds_name") or aidp_result.get("name") or "",
+            kds_name=body.name,
             owner_user_id=user_id,
             tenant_id=tenant_id,
-            ingroup_permission=ingroup,
-            group_ids=valid_group_ids,
-            resource_status="CREATING",
+            grants=grants,
             created_by=user_id,
         )
     except IntegrityError as exc:
         _raise_aidp_conflict(exc)
+    except ValidationError as db_err:
+        # A group stopped being usable between the up-front check and the write.
+        logger.warning("Rejected grants for new AIDP KB %s: %s", kds_id, db_err)
+        _rollback_created_kb(server_url, api_key, kds_id, tenant_id, user_id)
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail=str(db_err),
+        )
     except Exception as db_err:
         logger.error("Failed to save KB permission, rolling back AIDP: %s", db_err)
-        try:
-            delete_aidp_kb_impl(server_url, api_key, kds_id)
-        except Exception as rollback_err:
-            logger.critical(
-                "AIDP rollback failed for kds_id=%s (orphan remains): %s",
-                kds_id, rollback_err,
-            )
-            perms.update_resource_status(
-                kb_id=kds_id, tenant_id=tenant_id, status="ORPHANED",
-                updated_by=user_id,
-            )
+        _rollback_created_kb(server_url, api_key, kds_id, tenant_id, user_id)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to save knowledge base permission record",
@@ -822,9 +1007,95 @@ async def create_knowledge_base(
     )
     invalidate_aidp_catalog_cache(server_url, api_key)
 
-    aidp_result = dict(aidp_result or {})
-    aidp_result["permission"] = EDIT
-    return JSONResponse(status_code=HTTPStatus.OK, content=aidp_result)
+    return JSONResponse(
+        status_code=HTTPStatus.OK,
+        content={**aidp_result, "kds_id": kds_id, "permission": EDIT},
+    )
+
+
+class KnowledgeBaseBatchReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kds_ids: list[str] = Field(..., min_length=1, max_length=100)
+
+    @field_validator("kds_ids")
+    @classmethod
+    def normalize_ids(cls, values: list[str]) -> list[str]:
+        deduped: list[str] = []
+        for value in values:
+            stripped = value.strip()
+            if stripped and stripped not in deduped:
+                deduped.append(stripped)
+        if not deduped:
+            raise ValueError("kds_ids must contain at least one non-empty id")
+        return deduped
+
+
+@aidp_mgmt_router.post("/knowledge-bases/batch-read")
+async def batch_read_knowledge_bases(
+    request: Request,
+    body: KnowledgeBaseBatchReadRequest,
+) -> JSONResponse:
+    """Resolve KB names/descriptions for a bounded list of ids.
+
+    AIDP's own KB list has no ids filter, so this Nexent-side proxy intersects
+    the caller's accessible catalog with the requested ids and reuses the same
+    permission-aware detail loader as the normal list. It is a batch query for
+    Nexent callers, not a claim that upstream AIDP provides one.
+    """
+    user_id, tenant_id = await _auth(request)
+    server_url, api_key = _credentials()
+    rows = await run_blocking(
+        "aidp-kb-batch-access",
+        _current_accessible_rows,
+        user_id,
+        tenant_id,
+        lane="control-io",
+        owner="config",
+    )
+    row_map = {row["kb_id"]: row for row in rows}
+    semaphore = asyncio.Semaphore(5)
+
+    async def resolve(kb_id: str) -> dict | None:
+        row = row_map.get(kb_id)
+        if row is None:
+            return None
+        detail: dict = {}
+        resource_status = "ACTIVE"
+        if not _has_kb_card_metadata(row):
+            async with semaphore:
+                try:
+                    detail = await run_blocking(
+                        "aidp-kb-batch-detail",
+                        _load_cached_kb_detail,
+                        server_url,
+                        api_key,
+                        kb_id,
+                        lane="control-io",
+                        owner="config",
+                    )
+                except AppException as exc:
+                    logger.warning(
+                        "AIDP batch KB detail failed for %s: %s", kb_id, exc
+                    )
+                    resource_status = "UNAVAILABLE"
+        return {
+            "kds_id": kb_id,
+            "kds_name": detail.get("kds_name")
+            or row.get("kds_name")
+            or "",
+            "description": detail.get("description")
+            or row.get("description")
+            or "",
+            "created_at": _timestamp_to_iso(row.get("create_time")),
+            "resource_status": resource_status,
+        }
+
+    results = await asyncio.gather(*(resolve(kb_id) for kb_id in body.kds_ids))
+    return JSONResponse(
+        status_code=HTTPStatus.OK,
+        content={"value": [item for item in results if item is not None]},
+    )
 
 
 @aidp_mgmt_router.get("/knowledge-bases/{kds_id}")
@@ -874,8 +1145,13 @@ async def get_knowledge_base(
         "aidp-detail-permission", aidp_permission_db.get_permission_by_kb_id,
         kds_id, tenant_id, lane="control-io", owner="config",
     ) or {}
-    detail["ingroup_permission"] = permission_record.get("ingroup_permission")
-    detail["group_ids"] = permission_record.get("group_ids") or []
+    # Grants are read from the grant table; the two legacy fields are a summary.
+    summary = await run_blocking(
+        "aidp-detail-grants", perms.get_grant_summary,
+        kds_id, tenant_id, lane="control-io", owner="config",
+    )
+    detail["ingroup_permission"] = summary["ingroup_permission"]
+    detail["group_ids"] = summary["group_ids"]
     detail["created_by"] = permission_record.get("owner_user_id")
     detail["creator_name"] = permission_record.get("creator_name")
 
@@ -895,14 +1171,13 @@ async def update_knowledge_base(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
-    payload = body.model_dump(exclude_none=True)
+    payload = body.model_dump(exclude_none=True, exclude={"grant"})
     if not payload:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
             detail="At least one supported knowledge base field must be provided for update",
         )
     server_url, api_key = _credentials()
-
     if "is_exist_graph" in payload or "graph_config" in payload:
         # The graph switch is one-way: disabling keeps the stored graph data
         # but the flag can never return to enabled, and the configuration is
@@ -928,22 +1203,22 @@ async def update_knowledge_base(
             )
         graph_updates = payload.pop("graph_config", None)
         if graph_updates is not None:
-            payload["graph_config"] = merge_graph_config_update(
-                {}, graph_updates
-            )
+            payload["graph_config"] = serialize_graph_config_update(graph_updates)
             # AIDP require is_exist_graph=true alongside any graph_config
             # edit; without it the PATCH returns HTTP 500. The graph is
             # confirmed enabled above, so echoing the flag is
             # safe and is not a re-enable attempt.
             payload["is_exist_graph"] = True
 
+    if body.grant is not None:
+        # Every check above rejects the request before anything is stored;
+        # the grants are stored before the AIDP metadata update.
+        _replace_grants(kds_id, user_id, tenant_id, body.grant, None, None)
+
     result = update_aidp_kb_impl(server_url, api_key, kds_id, payload)
 
     # Sync kds_name to permission table so the LLM name-to-id map stays current.
-    new_kds_name = (
-        (result.get("kds_name") if isinstance(result, dict) else None)
-        or body.name
-    )
+    new_kds_name = body.name
     if new_kds_name:
         perms.update_permission(
             kb_id=kds_id,
@@ -988,7 +1263,8 @@ async def delete_knowledge_base(
     server_url, api_key = _credentials()
     success = delete_aidp_kb_impl(server_url, api_key, kds_id)
     if success:
-        perms.soft_delete_permission(
+        # The registry row and its grants are removed in one transaction.
+        perms.delete_permission_with_grants(
             kb_id=kds_id, tenant_id=tenant_id, updated_by=user_id,
         )
         invalidate_aidp_catalog_cache(server_url, api_key)
@@ -1003,11 +1279,52 @@ async def upload_documents(
     request: Request,
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     files: List[UploadFile] = File(..., description="Files to upload"),
+    target_folder: Annotated[
+        FolderPath | None,
+        Form(description="Destination folder path; root is '/'"),
+    ] = None,
+    relative_paths: Annotated[
+        Optional[List[str]],
+        Form(description="One relative path per file, preserving directory levels"),
+    ] = None,
 ) -> JSONResponse:
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
+    normalized_target = target_folder
+    normalized_relative_paths: list[str] | None = None
+
+    if relative_paths is not None:
+        if target_folder is None:
+            raise HTTPException(
+                status_code=422,
+                detail="relative_paths requires target_folder",
+            )
+        if len(relative_paths) != len(files):
+            raise HTTPException(
+                status_code=422,
+                detail="relative_paths must have one entry per uploaded file",
+            )
+        try:
+            normalized_relative_paths = [
+                _relative_path_to_directory(path) for path in relative_paths
+            ]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     valid_files, validation_failures = _validate_upload_files(files)
+    # Validation drops files, so the relative paths have to follow the original
+    # upload order instead of being zipped with the shortened list.
+    valid_file_ids = {id(file) for file in valid_files}
+    valid_relative_paths = (
+        [
+            path
+            for file, path in zip(files, normalized_relative_paths)
+            if id(file) in valid_file_ids
+        ]
+        if normalized_relative_paths is not None
+        else None
+    )
     server_url, api_key = _credentials()
     if valid_files:
         result = await run_blocking(
@@ -1017,6 +1334,8 @@ async def upload_documents(
             api_key,
             kds_id,
             valid_files,
+            normalized_target,
+            valid_relative_paths,
             lane="control-io",
             owner="config",
         )
@@ -1061,7 +1380,7 @@ async def remove_documents(
         server_url,
         api_key,
         kds_id,
-        [str(file_uuid) for file_uuid in body.file_uuids],
+        list(body.file_uuids),
         lane="control-io",
         owner="config",
     )
@@ -1088,7 +1407,7 @@ async def download_document(
         server_url,
         api_key,
         kds_id,
-        str(body.file_uuid),
+        body.file_uuid,
     )
     response_headers = {
         "Content-Disposition": aidp_response.headers["Content-Disposition"],
@@ -1157,7 +1476,7 @@ def _stream_aidp_preview(aidp_response: httpx.Response) -> StreamingResponse:
 async def preview_document(
     request: Request,
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    file_uuid: Annotated[UUID, Path(description="AIDP file UUID")],
+    file_uuid: Annotated[str, Path(pattern=AIDP_FILE_UUID_PATTERN, description="AIDP file UUID")],
 ) -> StreamingResponse:
     """Stream one AIDP document inline so the browser can render it.
 
@@ -1174,7 +1493,7 @@ async def preview_document(
         server_url,
         api_key,
         kds_id,
-        str(file_uuid),
+        file_uuid,
     )
     return _stream_aidp_preview(aidp_response)
 @aidp_mgmt_router.get("/knowledge-bases/{kds_id}/files")
@@ -1328,7 +1647,8 @@ async def list_upload_tasks(
     stats = {
         "total": _history_count("total_record_count", total),
         "extracting": _history_count("processing_record_count"),
-        "failed": _history_count("failed_record_count"),
+        # History reports ingestion and graph failures as separate counts.
+        "failed": _history_count("failed_record_count") + _history_count("graph_failed_record_count"),
         "success": _history_count("success_record_count"),
         "queued": _history_count("waiting_record_count"),
     }
@@ -1348,10 +1668,12 @@ async def retry_upload_tasks(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: RetryAidpDocumentsRequest,
 ) -> JSONResponse:
-    """Retry selected failed tasks; the upstream request always carries a UUID array."""
+    """Retry selected failed tasks; the upstream request always carries a file array."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
-    file_uuids = list(dict.fromkeys(str(file_uuid) for file_uuid in body.file_uuids))
+    retry_file_info = list(
+        {item.file_uuid: item for item in body.retry_file_info}.values()
+    )
     server_url, api_key = _credentials()
     result = await run_blocking(
         "aidp-retry-upload-tasks",
@@ -1359,7 +1681,7 @@ async def retry_upload_tasks(
         server_url,
         api_key,
         kds_id,
-        file_uuids,
+        [item.model_dump() for item in retry_file_info],
         lane="control-io",
         owner="config",
     )
@@ -1374,39 +1696,12 @@ async def set_permission(
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
     body: SetPermissionRequest,
 ) -> JSONResponse:
-    """Save local permissions first, then synchronize supplied metadata changes."""
+    """Save grants first, then synchronize supplied metadata changes."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
 
-    if _is_user_role(user_id, tenant_id) and body.ingroup_permission != PRIVATE:
-        raise HTTPException(
-            status_code=HTTPStatus.FORBIDDEN,
-            detail="USER role can only manage PRIVATE personal knowledge bases",
-        )
-
-    if body.ingroup_permission not in {EDIT, READ_ONLY, PRIVATE}:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=f"Unsupported ingroup_permission: {body.ingroup_permission!r}",
-        )
-
-    if body.ingroup_permission == PRIVATE:
-        final_group_ids: list[int] = []
-    else:
-        if not body.group_ids:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail="group_ids is required when ingroup_permission is READ_ONLY or EDIT",
-            )
-        try:
-            final_group_ids = perms._validate_group_ids_strict(body.group_ids, tenant_id)
-        except AidpGroupValidationError as exc:
-            raise HTTPException(
-                status_code=HTTPStatus.BAD_REQUEST,
-                detail=str(exc),
-            )
-
-    metadata = body.model_dump(include={"name", "description"}, exclude_none=True)
+    grants = _grant_items(body.grant, body.ingroup_permission, body.group_ids, tenant_id)
+    metadata = body.model_dump(include={"name", "description", "summary_enable", "summary_model", "summary_preview"}, exclude_none=True)
     if "name" in metadata:
         metadata["name"] = metadata["name"].strip()
         if not metadata["name"]:
@@ -1416,8 +1711,7 @@ async def set_permission(
         kb_id=kds_id,
         tenant_id=tenant_id,
         user_id=user_id,
-        ingroup_permission=body.ingroup_permission,
-        group_ids=final_group_ids,
+        grants=grants,
         metadata=metadata,
         server_url=AIDP_SERVER_URL,
         api_key=AIDP_API_KEY,

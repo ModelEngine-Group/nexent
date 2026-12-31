@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: KB-SEARCH-CONTRACT-D2-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: KB-SEARCH-CONTRACT-D2-001
+acceptance_bindings:
+  AC-01: [test_catalog_and_validation_accept_both_contracts]
+  AC-02: [test_official_refresh_preserves_bound_scope]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  The case owns an in-process Management router and an HTTP transport fixture.
+  Both clients close at case exit. The definition and the identity are local
+  fixtures and the case creates no persistent resources.

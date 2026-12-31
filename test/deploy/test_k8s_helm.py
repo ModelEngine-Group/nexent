@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import base64
 import os
 import shlex
 import shutil
@@ -18,7 +19,6 @@ OFFICIAL_SKILLS_DIR = PROJECT_ROOT / "deploy" / "docker" / "assets" / "official-
 
 APPLICATION_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-mcp",
     "nexent-gateway",
     "nexent-ops",
@@ -37,7 +37,6 @@ THREE_REPLICA_APPLICATIONS = {
 APPLICATION_SINGLE_REPLICA = {
     "nexent-mcp",
     "nexent-config",
-    "nexent-data-process",
     "nexent-gateway",
     "nexent-runtime",
     "nexent-supabase-kong",
@@ -46,7 +45,6 @@ APPLICATION_SINGLE_REPLICA = {
 }
 STARTUP_RECOVERY_DEPLOYMENTS = {
     "nexent-config",
-    "nexent-data-process",
     "nexent-runtime",
 }
 APPLICATION_PVCS = {
@@ -56,6 +54,7 @@ APPLICATION_PVCS = {
     "nexent-logs",
     "nexent-project-config",
     "nexent-trajectory",
+    "nexent-ssh-keys",
 }
 INFRASTRUCTURE_PVCS = {
     "nexent-elasticsearch",
@@ -152,6 +151,15 @@ if [ "$1" = "template" ] && [ "$2" = "nexent-runtime-values" ]; then
 fi
 printf 'helm %s\\n' "$*" >> "$MOCK_LOG"
 case "$1" in
+  list)
+    if [[ "$*" == *--deployed* ]]; then
+      if [ "${MOCK_APP_EXISTS:-false}" = true ]; then echo nexent; fi
+      if [ "${MOCK_INFRA_EXISTS:-false}" = true ]; then echo nexent-infrastructure; fi
+    fi
+    exit 0 ;;
+  template)
+    if [ -n "${MOCK_RENDER_HELM:-}" ]; then exec "$MOCK_RENDER_HELM" "$@"; fi
+    ;;
   status)
     if [ "$2" = "nexent-infrastructure" ] && [ "${MOCK_INFRA_EXISTS:-false}" = "true" ]; then exit 0; fi
     if [ "$2" = "nexent" ] && [ "${MOCK_APP_EXISTS:-false}" = "true" ]; then exit 0; fi
@@ -181,6 +189,20 @@ if [[ "$*" == *"deployment/nexent-postgresql"*"migration psql"* ]]; then
   printf '{"legacy":false}\\n'
   exit 0
 fi
+case "$*" in
+  "create configmap nexent-upgrade-lock "*) echo configmap/nexent-upgrade-lock; exit 0 ;;
+  "get -n nexent namespace nexent -o json") echo '{"metadata":{"uid":"test-namespace"}}'; exit 0 ;;
+  "get deployment nexent-config "*'.spec.template.spec.containers['*'.image'*)
+    if [[ "$*" == *'.status.observedGeneration'*'.status.updatedReplicas'* ]]; then
+      echo "${MOCK_CONFIG_ROLLOUT:-2:2:1:1:1:1}"
+    fi
+    echo "${MOCK_CONFIG_SIDECAR:-sidecar}=registry.test:5000/auxiliary:latest"
+    echo "${MOCK_CONFIG_CONTAINER:-nexent-config}=registry.test:5000/management:${MOCK_CONFIG_TAG:-v2.8.3}"
+    exit 0 ;;
+  "get deployments "*) echo "nexent-config old-image"; exit 0 ;;
+  "delete -n nexent -f "*) [ "${MOCK_FAIL_JOB_CLEANUP:-}" != true ]; exit $? ;;
+  "create -n nexent -f "*) [ "${MOCK_FAIL_JOB_CREATE:-}" != true ]; exit $? ;;
+esac
 if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then exit 1; fi
 if [ "$1" = "get" ] && [ "$2" = "pvc" ]; then
   if [ "${MOCK_RUNTIME_STORAGE:-}" = "missing" ]; then exit 1; fi
@@ -231,6 +253,7 @@ if [ "$1" = "get" ] && [ "$2" = "deployment" ]; then
   if [ "$3" = "nexent-config" ] && [[ "$*" == *"/release-name"*".spec.replicas"* ]]; then
     if [ "${MOCK_MISSING_CONFIG:-false}" = "true" ]; then exit 1; fi
     printf '%s:%s:%s' "${MOCK_CONFIG_OWNER:-nexent}" "${MOCK_CONFIG_NAMESPACE:-nexent}" "${MOCK_CONFIG_REPLICAS:-1}"
+    if [[ "$*" == *readyReplicas* ]]; then printf ':%s' "${MOCK_CONFIG_READY:-1}"; fi
     exit 0
   fi
   if [ "${MOCK_APP_EXISTS:-false}" = "true" ]; then printf 'deployment/%s\\n' "$3"; fi
@@ -238,7 +261,10 @@ if [ "$1" = "get" ] && [ "$2" = "deployment" ]; then
 fi
 if [ "$1" = "scale" ] && [ "${MOCK_FAIL_SCALE:-false}" = "true" ]; then exit 1; fi
 if [ "$1" = "get" ] && [ "$2" = "jobs" ]; then
-  if [[ "$*" == *'app in (nexent-system-bootstrap,nexent-runtime-maintenance)'* ]]; then
+  if [[ "$*" == *'app in (nexent-system-bootstrap,nexent-runtime-maintenance'* ]]; then
+    if [[ "$*" == *'nexent-sql-migrate)'* ]] && [ "${MOCK_FAIL_SQL_WRITER:-false}" = true ]; then
+      echo 'nexent-sql-migrate-prior::'
+    fi
     if [ "${MOCK_FAIL_PREVIOUS_WRITER:-false}" = "true" ]; then printf 'nexent-runtime-maintenance-prior::\\n'; fi
   else
     printf 'nexent-system-bootstrap-test\\n'
@@ -406,6 +432,7 @@ def _infrastructure_existing_args() -> list[str]:
 
 def _template(chart: Path, release: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     baseline = [
+        "--set", "global.sandboxNetworkPolicyVerified=true",
         "--set", "nexent-runtime.replicaCount=1",
         "--set", "nexent-common.secrets.jwtSecret=helm-test-fixture-not-a-deployment-secret",
     ] if chart.name == "nexent" else []
@@ -417,52 +444,102 @@ def _documents(rendered: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
-def test_compose_sql_startup_is_owned_by_management(filename: str) -> None:
+def test_compose_waits_for_sql_applied_by_deployment_bootstrap(filename: str) -> None:
     path = PROJECT_ROOT / "deploy/docker/compose" / filename
     services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
-    management = services["nexent-config"]
-    assert management["environment"]["NEXENT_SQL_STARTUP_MODE"] == "migrate"
-    assert any("/opt/nexent/sql" in str(volume) for volume in management["volumes"])
-    assert "healthcheck" in management
-    for name, service in services.items():
-        if name == "nexent-config":
-            continue
-        environment = service.get("environment", {})
-        if isinstance(environment, list):
-            environment = {key: value for key, _, value in (item.partition("=") for item in environment)}
-        assert environment.get("NEXENT_SQL_STARTUP_MODE", "off") == "off", name
-        assert not any("/opt/nexent/sql" in str(volume) or "/docker-entrypoint-initdb.d/" in str(volume)
-                       for volume in service.get("volumes", [])), name
-    for name in ("nexent-runtime", "nexent-mcp", "nexent-data-process"):
-        assert services[name]["depends_on"]["nexent-config"]["condition"] == "service_healthy"
+    assert "nexent-sql-migrate" not in services
+    assert all("nexent-sql-migrate" not in service.get("depends_on", {}) for service in services.values())
+    assert "healthcheck" in services["nexent-management"]
+    for name in ("nexent-management", "nexent-runtime"):
+        service = services[name]
+        assert service["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
+        assert service["depends_on"]["nexent-postgresql"]["condition"] == "service_started"
+        assert service["depends_on"]["nexent-elasticsearch"]["condition"] == "service_healthy"
+        assert "../../sql:/opt/nexent/sql:ro" in service["volumes"]
+    assert "nexent-management" not in services["nexent-runtime"]["depends_on"]
+    assert "nexent-management" not in services["nexent-gateway"]["depends_on"]
+    mcp = services["nexent-mcp"]
+    assert mcp["depends_on"]["nexent-management"]["condition"] == "service_healthy"
+    assert not any("/opt/nexent/sql" in str(volume) for volume in mcp.get("volumes", []))
 
 
-def test_helm_sql_startup_is_owned_by_management(chart_dirs: dict[str, Path]) -> None:
+@pytest.mark.parametrize(("configured", "expected"), [
+    (None, "http://nexent-config:5010"),
+    ("http://nexent-management:5010/", "http://nexent-config:5010"),
+    ("https://management.example.internal:5010", "https://management.example.internal:5010"),
+])
+def test_runtime_callback_uses_helm_service_or_explicit_override(chart_dirs, configured, expected):
+    from dotenv import dotenv_values
+
+    args = [*_application_dynamic_args(), "--set", "global.sandboxProvider=docker"]
+    if configured is None:
+        example = dotenv_values(PROJECT_ROOT / "deploy/env/.env.example", interpolate=False)
+        configured = example.get("MANAGEMENT_AGENTOS_URL")
+    if configured is not None:
+        encoded = base64.b64encode(configured.encode()).decode()
+        args.extend(["--set-string", f"nexent-common.envFiles.rootData.MANAGEMENT_AGENTOS_URL={encoded}"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    documents = {(d["kind"], d["metadata"]["name"]): d for d in _documents(rendered.stdout)}
+    runtime = documents["Deployment", "nexent-runtime"]["spec"]["template"]["spec"]["containers"][0]
+    key = "MANAGEMENT_AGENTOS_URL"
+    effective = {}
+    for source in runtime["envFrom"]:
+        if "configMapRef" in source:
+            effective.update(documents["ConfigMap", source["configMapRef"]["name"]]["data"])
+        if "secretRef" in source:
+            data = documents["Secret", source["secretRef"]["name"]]["data"] or {}
+            if key in data:
+                effective[key] = base64.b64decode(data[key]).decode()
+    assert ("Service", "nexent-config") in documents
+    assert effective[key] == expected
+
+
+def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, Path]) -> None:
     rendered = _template(chart_dirs["application"], "nexent", [
-        *_application_dynamic_args(), "--set-file",
-        f"nexent-common.sqlFiles.init={(PROJECT_ROOT / 'deploy/sql/init.sql').as_posix()}",
+        *_application_dynamic_args(), "--set", "global.sandboxProvider=docker",
+        "--set-file", f"nexent-common.sqlFiles.init={(PROJECT_ROOT / 'deploy/sql/init.sql').as_posix()}",
     ])
     assert rendered.returncode == 0, rendered.stderr
-    sql_config = next(document for document in _documents(rendered.stdout)
+    docs = _documents(rendered.stdout)
+    sql_config = next(document for document in docs
                       if document.get("kind") == "ConfigMap" and document["metadata"]["name"] == "nexent-sql-files")
     assert sql_config["data"]["init.sql"].strip() == (PROJECT_ROOT / "deploy/sql/init.sql").read_text(encoding="utf-8").strip()
+    job = next(document for document in docs if document.get("kind") == "Job"
+               and document["metadata"]["labels"].get("app") == "nexent-sql-migrate")
+    pod = job["spec"]["template"]["spec"]
+    migrator = pod["containers"][0]
+    assert migrator["command"] == ["/opt/nexent/scripts/start-backend.sh", "true"]
+    assert migrator["envFrom"] == [
+        {"configMapRef": {"name": "nexent-config"}},
+        {"secretRef": {"name": "nexent-env"}},
+        {"secretRef": {"name": "nexent-monitoring-env"}},
+        {"secretRef": {"name": "nexent-secrets"}},
+    ]
+    migrator_env = {item["name"]: item.get("value") for item in migrator["env"]}
+    assert migrator_env["NEXENT_SQL_STARTUP_MODE"] == "migrate"
+    assert migrator_env["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
+    assert migrator["volumeMounts"] == [{"name": "nexent-sql-files", "mountPath": "/opt/nexent/sql", "readOnly": True}]
+    assert pod["automountServiceAccountToken"] is False
+
     deployments = {
-        document["metadata"]["name"]: document for document in _documents(rendered.stdout)
-        if document.get("kind") == "Deployment"
+        document["metadata"]["name"]: document for document in docs if document.get("kind") == "Deployment"
     }
-    for name in ("nexent-config", "nexent-runtime", "nexent-mcp", "nexent-data-process"):
+    for name in ("nexent-config", "nexent-runtime", "nexent-mcp"):
         pod = deployments[name]["spec"]["template"]["spec"]
         container = pod["containers"][0]
         env = {item["name"]: item.get("value") for item in container["env"]}
-        assert env["NEXENT_SQL_STARTUP_MODE"] == ("migrate" if name == "nexent-config" else "off")
+        wait_for_sql = name in {"nexent-config", "nexent-runtime"}
+        assert env["NEXENT_SQL_STARTUP_MODE"] == ("wait" if wait_for_sql else "off")
         mounts = {item["mountPath"] for item in container.get("volumeMounts", [])}
-        assert ("/opt/nexent/sql" in mounts) == (name == "nexent-config")
+        assert ("/opt/nexent/sql" in mounts) == wait_for_sql
         sql_volumes = [item for item in pod.get("volumes", []) if item.get("name") == "nexent-sql-files"]
-        assert bool(sql_volumes) == (name == "nexent-config")
-        if name != "nexent-config":
-            wait = next(item for item in pod["initContainers"] if item["name"] == "wait-for-management")
-            assert "http://nexent-config:5010/health/ready" in wait["command"][-1]
-            assert "psql" not in " ".join(wait["command"])
+        assert bool(sql_volumes) == wait_for_sql
+        dependencies = {item["name"]: item for item in pod.get("initContainers", [])}
+        if wait_for_sql:
+            assert "wait-for-management" not in dependencies
+        else:
+            assert "http://nexent-config:5010/health/ready" in dependencies["wait-for-management"]["command"][-1]
 
     infrastructure = _template(chart_dirs["infrastructure"], "nexent-infrastructure", _infrastructure_dynamic_args())
     assert infrastructure.returncode == 0, infrastructure.stderr
@@ -470,6 +547,32 @@ def test_helm_sql_startup_is_owned_by_management(chart_dirs: dict[str, Path]) ->
                     if document.get("kind") == "Deployment" and document["metadata"]["name"] == "nexent-postgresql")
     mounts = postgres["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
     assert all(not item["mountPath"].startswith("/docker-entrypoint-initdb.d") for item in mounts)
+
+
+def test_helm_renders_the_migration_job_when_management_is_disabled(chart_dirs: dict[str, Path]) -> None:
+    rendered = _template(chart_dirs["application"], "runtime-only", [
+        *_application_dynamic_args(), "--set", "global.sandboxProvider=docker",
+        "--set", "nexent-config.enabled=false", "--set", "nexent-mcp.enabled=false",
+        "--set", "nexent-data-process.enabled=false", "--set", "nexent-runtime.images.backend.tag=runtime-release",
+    ])
+    assert rendered.returncode == 0, rendered.stderr
+    docs = _documents(rendered.stdout)
+    assert not any(doc.get("kind") == "Deployment" and doc["metadata"]["name"] == "nexent-config" for doc in docs)
+    job, = [doc for doc in docs if doc.get("kind") == "Job"]
+    migrator = job["spec"]["template"]["spec"]["containers"][0]
+    assert migrator["image"].endswith(":runtime-release")
+    assert migrator["command"] == ["/opt/nexent/scripts/start-backend.sh", "true"]
+    assert migrator["envFrom"] == [
+        {"configMapRef": {"name": "nexent-config"}},
+        {"secretRef": {"name": "nexent-env"}},
+        {"secretRef": {"name": "nexent-monitoring-env"}},
+        {"secretRef": {"name": "nexent-secrets"}},
+    ]
+    assert {entry["name"] for entry in migrator["env"]} == {
+        "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_DB",
+        "NEXENT_POSTGRES_PASSWORD", "NEXENT_SQL_SKIP_IF_CURRENT",
+        "NEXENT_SQL_STARTUP_MODE",
+    }
 
 
 def _resource_ids(documents: list[dict]) -> set[tuple[str, str, str, str]]:
@@ -646,7 +749,6 @@ def test_nodeport_service_defaults_render_without_explicit_ports(chart_dirs: dic
     application_args = [*_application_dynamic_args()]
     for component in (
         "nexent-config",
-        "nexent-data-process",
         "nexent-mcp",
         "nexent-runtime",
         "nexent-supabase-auth",
@@ -778,7 +880,17 @@ def test_fixed_runtime_replicas_render_with_kubernetes_system_sandbox(
     assert runtime["spec"]["strategy"] == {"type": "Recreate"}
     pod = runtime["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "nexent-runtime-sandbox"
-    env = {entry["name"]: entry for entry in pod["containers"][0]["env"]}
+    container = pod["containers"][0]
+    assert container["resources"]["limits"] == {"cpu": 2, "memory": "2Gi"}
+    assert container["resources"]["requests"] == {"cpu": "500m", "memory": "256Mi"}
+    assert container["startupProbe"]["httpGet"] == {"path": "/health/live", "port": 5014}
+    assert container["livenessProbe"] == {
+        "tcpSocket": {"port": 5014}, "initialDelaySeconds": 10, "periodSeconds": 10,
+    }
+    assert container["readinessProbe"] == {
+        "tcpSocket": {"port": 5014}, "initialDelaySeconds": 5, "periodSeconds": 5,
+    }
+    env = {entry["name"]: entry for entry in container["env"]}
     assert env["NEXENT_SANDBOX_PROVIDER"]["value"] == "kubernetes"
     assert env["NEXENT_SANDBOX_DEFAULT_LEVEL"]["value"] == "kubernetes"
     assert env["NEXENT_SANDBOX_DEFAULT_SCOPE"]["value"] == "system"
@@ -824,8 +936,12 @@ def test_backend_charts_declare_delayed_process_health_probes(component: str, po
         deployment = (chart / "templates" / "_pod-spec.tpl").read_text(encoding="utf-8")
     values = yaml.safe_load((chart / "values.yaml").read_text(encoding="utf-8"))
 
-    assert deployment.count("path: /health/live") == 2
-    assert "path: /health/ready" in deployment
+    assert deployment.count("path: /health/live") == (1 if component == "nexent-runtime" else 2)
+    if component == "nexent-runtime":
+        assert deployment.count("tcpSocket:") == 2
+        assert "path: /health/ready" not in deployment
+    else:
+        assert "path: /health/ready" in deployment
     assert f"port: {port}" in deployment
     assert "initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}" in deployment
     assert values["probes"]["startup"] == {
@@ -851,26 +967,88 @@ def test_web_chart_declares_delayed_startup_probe() -> None:
     }
 
 
-def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
+@pytest.mark.parametrize("mode,scheme", [("disabled", "HTTP"), ("self-signed", "HTTPS"), ("custom", "HTTPS")])
+def test_web_exposes_one_port_and_matching_probes(chart_dirs, mode, scheme):
+    args = [*_application_dynamic_args(), "--set", f"global.webHttpsMode={mode}",
+            "--set", "global.webBasePath=/team/web", "--set-string", "nexent-web.config.authCookieSecure=false"]
+    if scheme == "HTTPS":
+        args.extend(["--set", "nexent-web.tls.cert=test-cert,nexent-web.tls.key=test-key"])
+    rendered = _template(chart_dirs["application"], "nexent", args)
+    assert rendered.returncode == 0, rendered.stderr
+    resources = {(x["kind"], x["metadata"]["name"]): x for x in _documents(rendered.stdout)}
+    assert ("Deployment", "nexent-nginx") not in resources
+    assert all(kind != "Ingress" for kind, _ in resources)
+    service = resources["Service", "nexent-web"]["spec"]
+    assert service["type"] == "NodePort" and "allocateLoadBalancerNodePorts" not in service
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "nodePort": 30000, "name": "web"}]
+    config = resources["ConfigMap", "nexent-config"]["data"]
+    assert config["CAS_CALLBACK_BASE_URL"] == config["OAUTH_CALLBACK_BASE_URL"] == f"{scheme.lower()}://localhost:30000/team/web"
+    deployment = resources["Deployment", "nexent-web"]["spec"]
+    assert deployment["strategy"] == {"type": "Recreate"}
+    web = deployment["template"]["spec"]["containers"][0]
+    assert [entry["containerPort"] for entry in web["ports"]] == [3000]
+    assert {
+        "name": "nexent-web-routes", "mountPath": "/etc/nexent-web/routes.d", "readOnly": True,
+    } in web["volumeMounts"]
+    assert {
+        "name": "nexent-web-routes", "configMap": {"name": "nexent-web-routes", "optional": True},
+    } in deployment["template"]["spec"]["volumes"]
+    assert ("ConfigMap", "nexent-web-routes") not in resources
+    for probe in ("startupProbe", "livenessProbe", "readinessProbe"):
+        assert web[probe]["httpGet"] == {"path": "/healthz", "port": 3000, "scheme": scheme}
+    assert (("Secret", "nexent-web-tls") in resources) == (scheme == "HTTPS")
+    gateway = resources["Deployment", "nexent-gateway"]["spec"]["template"]["spec"]["containers"][0]
+    env = {item["name"]: item["value"] for item in gateway["env"] if "value" in item}
+    assert env["NEXENT_AUTH_COOKIE_SECURE"] == str(scheme == "HTTPS").lower()
+
+
+@pytest.mark.parametrize("service_type", ["ClusterIP", "LoadBalancer"])
+def test_explicit_web_service_types_keep_the_cluster_port(chart_dirs, service_type):
+    rendered = _template(chart_dirs["application"], "nexent", [
+        *_application_dynamic_args(), "--set", f"nexent-web.services.web.type={service_type}",
+        "--set", "nexent-common.config.oauth.callbackBaseUrl=https://oauth.example.test:3000",
+        "--set", "nexent-common.config.cas.callbackBaseUrl=https://cas.example.test:3000",
+    ])
+    assert rendered.returncode == 0, rendered.stderr
+    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in _documents(rendered.stdout)}
+    config = resources["ConfigMap", "nexent-config"]["data"]
+    assert config["OAUTH_CALLBACK_BASE_URL"] == "https://oauth.example.test:3000"
+    assert config["CAS_CALLBACK_BASE_URL"] == "https://cas.example.test:3000"
+    service = resources["Service", "nexent-web"]["spec"]
+    assert service["type"] == service_type
+    assert service["ports"] == [{"port": 3000, "targetPort": 3000, "name": "web"}]
+    if service_type == "LoadBalancer":
+        assert service["allocateLoadBalancerNodePorts"] is False
+    else:
+        assert "allocateLoadBalancerNodePorts" not in service
+
+
+def test_management_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]) -> None:
     dynamic = _template(
         chart_dirs["application"],
         "nexent",
         _application_dynamic_args(),
     )
     assert dynamic.returncode == 0, dynamic.stderr
-    web = next(
+    management = next(
         document
         for document in _documents(dynamic.stdout)
         if document.get("kind") == "Deployment"
-        and document["metadata"]["name"] == "nexent-web"
+        and document["metadata"]["name"] == "nexent-config"
     )
-    container = web["spec"]["template"]["spec"]["containers"][0]
+    web = next(d for d in _documents(dynamic.stdout)
+               if d.get("kind") == "Deployment" and d["metadata"]["name"] == "nexent-web")
+    web_pod = web["spec"]["template"]["spec"]
+    assert all(mount["name"] != "nexent-project-config" and mount["mountPath"] != "/mnt/nexent-data/project-config"
+               for container in web_pod["containers"] for mount in container.get("volumeMounts", []))
+    assert all(volume["name"] != "nexent-project-config" for volume in web_pod.get("volumes", []))
+    container = management["spec"]["template"]["spec"]["containers"][0]
     assert all(("value" in item) != ("valueFrom" in item) for item in container["env"])
     env = {item["name"]: item["value"] for item in container["env"] if "value" in item}
     mounts = {item["name"]: item["mountPath"] for item in container["volumeMounts"]}
     volumes = {
         item["name"]: item["persistentVolumeClaim"]["claimName"]
-        for item in web["spec"]["template"]["spec"]["volumes"]
+        for item in management["spec"]["template"]["spec"]["volumes"] if "persistentVolumeClaim" in item
     }
     assert env["PROJECT_CONFIG_DIR"] == "/mnt/nexent-data/project-config"
     assert env["FILE_UPLOAD_SIZE_LIMIT"] == "10"
@@ -884,7 +1062,7 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
     )
     assert project_config_pvc["spec"]["resources"]["requests"]["storage"] == "1Gi"
 
-    local = _template(chart_dirs["application"], "nexent", [])
+    local = _template(chart_dirs["application"], "nexent", ["--set", "global.sharedStorage.mode=local,global.sandboxSingleNodeDevelopment=true"])
     assert local.returncode == 0, local.stderr
     project_config_pv = next(
         document
@@ -902,15 +1080,15 @@ def test_web_mounts_persistent_project_configuration(chart_dirs: dict[str, Path]
         _application_existing_args(),
     )
     assert existing.returncode == 0, existing.stderr
-    existing_web = next(
+    existing_management = next(
         document
         for document in _documents(existing.stdout)
         if document.get("kind") == "Deployment"
-        and document["metadata"]["name"] == "nexent-web"
+        and document["metadata"]["name"] == "nexent-config"
     )
     existing_volume = next(
         item
-        for item in existing_web["spec"]["template"]["spec"]["volumes"]
+        for item in existing_management["spec"]["template"]["spec"]["volumes"]
         if item["name"] == "nexent-project-config"
     )
     assert (
@@ -926,12 +1104,14 @@ def test_deploy_renders_generated_values_once_after_summary(
     common_script = project / "deploy" / "common" / "common.sh"
     deploy_script = project / "deploy" / "k8s" / "deploy.sh"
     for function_name in (
+        "deployment_print_summary",
         "deployment_apply_image_source",
         "deployment_prepare_monitoring_env",
         "deployment_render_helm_values",
     ):
         _instrument_shell_function(common_script, function_name)
     for function_name in (
+        "update_values_yaml",
         "render_k8s_runtime_config_values",
         "render_infrastructure_runtime_values",
         "render_persistence_values",
@@ -942,8 +1122,9 @@ def test_deploy_renders_generated_values_once_after_summary(
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.index("Helm charts:") < result.stdout.index("Rendering generated image values")
     commands = mock_log.read_text(encoding="utf-8").splitlines()
+    steps = [line.split()[1] for line in commands if line.startswith("instrument ")]
+    assert steps.index("deployment_print_summary") < steps.index("update_values_yaml")
     assert sum(line.startswith("instrument deployment_apply_image_source ") for line in commands) == 1
     assert sum(line.startswith("instrument deployment_prepare_monitoring_env ") for line in commands) == 1
     helm_value_renders = [
@@ -982,12 +1163,13 @@ def test_invalid_persistence_mode_fails_before_render_or_config_persistence(
     project, env, mock_log = isolated_k8s_project
     command = _deploy_command(project)
     command[command.index("--persistence-mode") + 1] = "unsupported"
+    _instrument_shell_function(project / "deploy" / "k8s" / "deploy.sh", "update_values_yaml")
 
     result = _run(command, check=False, env=env)
 
     assert result.returncode != 0
     assert "Unsupported persistence mode: unsupported" in result.stdout
-    assert "Rendering generated image values" not in result.stdout
+    assert not mock_log.exists() or "instrument update_values_yaml" not in mock_log.read_text(encoding="utf-8")
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -996,13 +1178,14 @@ def test_render_failure_does_not_persist_deploy_options_or_call_helm(
     isolated_k8s_project: tuple[Path, dict[str, str], Path],
 ) -> None:
     project, env, mock_log = isolated_k8s_project
+    _instrument_shell_function(project / "deploy" / "k8s" / "deploy.sh", "update_values_yaml")
     (project / "deploy" / "sql" / "init.sql").unlink()
 
     result = _run(_deploy_command(project), check=False, env=env)
 
     assert result.returncode != 0
     assert "SQL init file not found" in result.stdout
-    assert "Rendering generated image values" in result.stdout
+    assert "instrument update_values_yaml" in mock_log.read_text(encoding="utf-8")
     assert not (project / "deploy" / "k8s" / "deploy.options").exists()
     assert not mock_log.exists() or "helm " not in mock_log.read_text(encoding="utf-8")
 
@@ -1011,8 +1194,14 @@ def test_default_deploy_bootstraps_while_paused_then_activates_application(
     isolated_k8s_project: tuple[Path, dict[str, str], Path],
 ) -> None:
     project, env, mock_log = isolated_k8s_project
+    with (project / "deploy/env/.env").open("a", encoding="utf-8") as config:
+        config.write("OAUTH_CALLBACK_BASE_URL=https://identity.example.test/web\n")
     result = _run(_deploy_command(project), check=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
+    secrets_path = project / "deploy/k8s/helm/nexent/generated-secrets-values.yaml"
+    root_data = yaml.safe_load(secrets_path.read_text(encoding="utf-8"))["nexent-common"]["envFiles"]["rootData"]
+    assert base64.b64decode(root_data["CAS_CALLBACK_BASE_URL"]).decode() == "http://localhost:30000"
+    assert base64.b64decode(root_data["OAUTH_CALLBACK_BASE_URL"]).decode() == "https://identity.example.test/web"
     commands = mock_log.read_text(encoding="utf-8").splitlines()
 
     infrastructure_helm = next(
@@ -1116,7 +1305,6 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert failed.returncode != 0
     assert expected_error in failed.stdout
-    assert "Super Admin User Creation" not in failed.stdout
     failed_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in failed_commands) == 1
     assert "suadmin" not in failed_commands
@@ -1127,9 +1315,6 @@ def test_official_skills_sync_failure_retains_pause_and_retry_activates_after_bo
 
     assert retried.returncode == 0, retried.stdout + retried.stderr
     assert "Official skills synchronized" in retried.stdout
-    assert retried.stdout.index("Official skills synchronized") < retried.stdout.index(
-        "Super Admin User Creation"
-    )
     retry_commands = mock_log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("helm upgrade --install nexent ") for line in retry_commands) == 2
     assert sum(line.startswith("kubectl cp ") for line in retry_commands) == 1
@@ -1146,7 +1331,7 @@ def test_deploy_without_application_component_skips_official_skills_sync(
     project, env, mock_log = isolated_k8s_project
     env["MOCK_INFRA_EXISTS"] = "true"
     command = _deploy_command(project, "nexent")
-    command[command.index("--components") + 1] = "data-process"
+    command[command.index("--components") + 1] = "infrastructure"
 
     result = _run(command, check=False, env=env)
 

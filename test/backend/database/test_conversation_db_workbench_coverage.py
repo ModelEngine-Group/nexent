@@ -141,7 +141,7 @@ def test_rebind_conversation_agent_id_reports_compare_and_swap_result(
 @pytest.mark.parametrize("changed", [False, True])
 def test_persisted_workbench_contract_roundtrips_for_replacement(monkeypatch, joint, changed):
     from copy import deepcopy
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     current = WorkbenchSessionConfig(mode="generic_chat").model_dump(mode="json")
     proposed = WorkbenchSessionConfig(mode="generic_chat", requested_output_tokens=17 if changed else None).model_dump(mode="json")
@@ -166,7 +166,9 @@ def test_persisted_workbench_contract_roundtrips_for_replacement(monkeypatch, jo
 
 
 def test_unmigrated_workbench_schema_requires_the_session_migration():
-    with pytest.raises(conversation_db.WorkbenchError) as failure:
+    from contracts.errors.exceptions import WorkbenchError
+
+    with pytest.raises(WorkbenchError) as failure:
         conversation_db._assert_workbench_topology(
             SimpleNamespace(workbench_config={"schema_version": 3, "mode": "generic_chat"}),
             {"schema_version": 4, "mode": "generic_chat"})

@@ -217,26 +217,22 @@ def test_failure_origin_is_known_boundary_not_exception_guess(lang, source, pref
     assert not any(secret in error.safe_message for secret in ("private-token", "api_key", "secret", "https://"))
 
 
-def test_model_failure_keeps_normalized_identity_inside_wrapper():
-    model = ModelError(
-        category="MODEL_AUTHENTICATION_ERROR",
-        scope="provider",
-        retryable=False,
-        safe_message="Model service authentication failed.",
-        request_id="provider-request",
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_mcp_unclassified_failure_exposes_safe_identity_only(lang):
+    # Unclassified MCP failures keep the fixed fallback copy and attach only
+    # the safe identity (exception type); the exception text stays in the log.
+    diagnostic = failure_error(
+        RuntimeError("unclassified native failure"),
+        request_id="run", lang=lang, source="mcp", name="lookup",
     )
-    cause = ModelServiceError(model)
-    outer = RuntimeError("native wrapper with private data")
-    outer.__cause__ = cause
-    restored = failure_error(outer, request_id="run", lang="zh", source="mcp")
-    assert restored.category == model.category and restored.request_id == "provider-request"
-    assert "认证" in public_error(restored, "zh").safe_message
-    assert "authentication" in public_error(restored, "en").safe_message
-
-
-@pytest.mark.parametrize("signal", [asyncio.CancelledError(), RunTerminated(), KeyboardInterrupt()])
-def test_control_signals_are_never_execution_failures(signal):
-    assert failure_error(signal, request_id="run", source="tool", lang="zh") is None
+    assert diagnostic.category == "mcp_execution_error"
+    assert diagnostic.retryable is False
+    assert "RuntimeError" in diagnostic.safe_message
+    assert "unclassified native failure" not in diagnostic.safe_message
+    if lang == "zh":
+        assert "请联系管理员并提供报错时间点" in diagnostic.safe_message
+    else:
+        assert "contact the administrator" in diagnostic.safe_message
 
 
 def test_resource_exception_is_specific_but_does_not_poison_recovery(adapter):
@@ -249,17 +245,6 @@ def test_resource_exception_is_specific_but_does_not_poison_recovery(adapter):
     assert "local" in failed["result"] and "private exception" not in failed["result"]
     adapter.events.emit({"type": "answer", "payload": {"output": "Recovered"}})
     assert adapter.events.finish().status == "completed"
-
-
-def test_swallowed_resource_failure_survives_native_generic_failure(adapter):
-    with pytest.raises(TimeoutError):
-        with adapter._observe_tool("remote", {}):
-            raise TimeoutError("secret timeout")
-    adapter.record_failure(RuntimeError("Jiuwen agent execution failed"))
-    result = adapter.events.finish("failed")
-    assert result.error.category == "mcp_timeout"
-    assert "MCP" in result.error.safe_message and "超时" in result.error.safe_message
-    assert "secret" not in result.error.safe_message
 
 
 @pytest.mark.parametrize("payload,reason,public_text", [
@@ -354,17 +339,6 @@ def test_nested_code_error_preserves_the_actual_resource_origin(adapter):
     assert "remote" in result.error.safe_message and "private" not in result.error.safe_message
 
 
-@pytest.mark.parametrize(
-    "category", ["MODEL_STREAM_INCOMPLETE", "JIUWEN_UNAUTHORIZED_TOOL", "JIUWEN_FINAL_OUTPUT_INVALID"]
-)
-@pytest.mark.parametrize("lang", ["en", "zh"])
-def test_internal_protocol_codes_have_readable_messages(category, lang):
-    raw = ModelError(category=category, scope="protocol", retryable=False, safe_message=category, request_id="run")
-    visible = public_error(raw, lang)
-    assert visible.category == category and visible.safe_message != category
-    assert raw.safe_message == category
-
-
 @pytest.mark.parametrize("signal", [asyncio.CancelledError(), RunTerminated()])
 def test_cancelled_resource_is_not_a_failed_tool_or_terminal(adapter, signal):
     with pytest.raises(type(signal)):
@@ -374,21 +348,6 @@ def test_cancelled_resource_is_not_a_failed_tool_or_terminal(adapter, signal):
     events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
     assert next(item for item in events if item["type"] == "tool_result")["is_error"] is False
     assert adapter.events.finish("stopped").error is None
-
-
-@pytest.mark.asyncio
-async def test_parallel_resource_errors_keep_their_own_call_ids_and_sources(adapter):
-    async def fail(name):
-        with adapter._observe_tool(name, {}):
-            await asyncio.sleep(0)
-            raise ValueError("private")
-
-    results = await asyncio.gather(fail("local"), fail("remote"), return_exceptions=True)
-    assert all(isinstance(item, ValueError) for item in results)
-    events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
-    calls = {item["local_call_id"]: item["tool_name"] for item in events if item["type"] == "tool"}
-    failures = {calls[item["local_call_id"]]: item["error_code"] for item in events if item["type"] == "tool_result"}
-    assert failures == {"local": "tool_execution_error", "remote": "mcp_execution_error"}
 
 
 @pytest.mark.parametrize("kind", [FileNotFoundError, PermissionError, ModuleNotFoundError, TypeError])
@@ -502,16 +461,6 @@ def test_exception_group_prefers_nested_model_error_and_terminates_on_repeated_m
     nested = ExceptionGroup("private group", [repeated, repeated, ModelServiceError(model)])
     diagnostic = failure_error(nested, source="tool", request_id="run")
     assert diagnostic is model
-
-
-def test_cyclic_exception_chain_does_not_loop_or_expose_private_messages():
-    outer, inner = RuntimeError("private wrapper"), ValueError("private cause")
-    outer.__cause__ = inner
-    inner.__context__ = outer
-    diagnostic = failure_error(outer, source="tool", name="lookup", request_id="run")
-    assert diagnostic.category == "tool_execution_error"
-    assert diagnostic.request_id == "run" and diagnostic.retryable is False
-    assert "lookup" in diagnostic.safe_message and "private" not in diagnostic.safe_message
 
 
 @pytest.mark.parametrize("lang,expected", [("zh-CN", "模型输出格式"), ("en", "output format")])

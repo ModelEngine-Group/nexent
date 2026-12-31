@@ -4,6 +4,29 @@ Strict `validate_test_assets.py --phase implementation` remains the developer ga
 It fails on every finding. Daily uses `--daily-report <outside-checkout>/asset-validation.json`
 instead of `--generate`; it never rewrites repository assets or silently shrinks the plan.
 
+## Docker Daily scope
+
+Validate every registered Case before selecting the Docker plan. List Cases requiring a live cluster
+or an isolated release lab in `test-e2e/infra/config/docker-daily-exclusions.yaml`. Keep
+offline Helm rendering, Docker checks and mixed Features under test. Split live
+cluster acceptance into a separate Case when a contract spans both environments.
+Unfiltered plan and Daily use the same exclusions. Explicit selections remain
+available. The parent records the registered count and excluded IDs in
+`execution_scope`. Excluded Cases never count as passes or missed runs.
+
+After Docker preflight, validate and reload the Web Nginx configuration to resolve
+the current Gateway. Verify the deployment version through the Web origin.
+Inspect `d0/web-gateway.json` on failure. Other stages may proceed.
+Keep generated registry and Excel views outside the operational checkout.
+Use `--generate` in a development checkout when the reading views are needed.
+
+The shared Docker deployment runs `WEB-STATIC-SMOKE-D3-001` (read-only Web
+and Gateway) and `DEPLOY-WEB-IMAGE-D5-001` (temporary image containers).
+Run `WEB-STATIC-ENTRY-D3-001` with the four private releases described in
+its profile and `DEPLOY-WEB-STATIC-D5-001` with the offline Compose VM lab.
+Keep both available through explicit Case selection. Their acceptance requires
+separate results. Never substitute shared services for either lab.
+
 ## D1 case-level parallelism
 
 The optional `d1_case_workers` setting in the test home's `config/pipeline.yaml`
@@ -120,6 +143,53 @@ restores Local before releasing the deployment lock. Cases marked `both` require
 both Core executions. Cases marked `roundtrip` also verify behavior after the
 return to Local. Count one result per Case and retain each group's receipt.
 
+### Private Jiuwen fixtures
+
+Use a dedicated test actor. Keep fixture JSON outside the checkout, readable
+only by the test runner. Set the following keys in the machine's daily.env.
+Use the Management container for probes and the Runtime container for sandbox
+checks. Disable automatic memory on these test agents before publishing so a
+follow-up that must use only saved history cannot invoke search_memory.
+
+- NEXENT_JIUWEN_CONCURRENCY_CONFIG points to a JSON file with container,
+  source_agent_id and model_id. Pin three distinct published sandbox children.
+  Each returns its own labelled arithmetic result once per new task.
+- NEXENT_IMAGE_AGENT_ID selects an agent with analyze_image. Use an owned
+  upload and its saved user message for NEXENT_IMAGE_SOURCE_MESSAGE_ID and
+  NEXENT_IMAGE_USER_ID. NEXENT_IMAGE_EXPECTED_FACT must describe the image.
+  NEXENT_IMAGE_MODEL_ID is a saved vlm record, even if the same provider
+  also offers the model as an llm.
+- NEXENT_REAL_HITL_CONFIG selects a published clarification source using
+  container, source_agent_id and core (jiuwen). NEXENT_SKILL_FILES_CONFIG
+  selects a docx source using container, source_agent_id, user_id and two
+  distinct saved model_ids.
+- NEXENT_RESOURCE_ACCEPTANCE_CONFIG specifies container, user_id, skill_source,
+  knowledge_source, child_model and parent_model. Use knowledge_id to scope
+  retrieval to a private indexed F1 rules fixture. Set mcp_identity to the
+  matching test identity to register the worker's date tool and journal its
+  deletion. Existing sites can keep a registered mcp_tool_id instead.
+- Set NEXENT_JIUWEN_FULL_SANDBOX_IMAGE to the cached full sandbox image
+  containing Node and docx when Local uses a lightweight image. Only the
+  Jiuwen group with a document case uses the Runtime override. The deployment
+  controller verifies the original sandbox image again on return to Local.
+
+### A2A retries and mode switch failures
+
+The A2A retry group runs only CTR-038 and CTR-043. Under the deployment lock,
+the runner reads the Management configuration snapshot after Local preflight.
+It uses the test operations account through Gateway to set only
+`A2A_AGENT_INVOCATION_TIMEOUT_SECONDS` to 10 seconds, verifies the snapshot,
+and restores the recorded timeout before the next group. The original value
+may differ from the default. Check `a2a-retry-timeout/timeout-restoration.json`
+for the readback. If a private backup still contains `a2a-pending.json`,
+reconcile the original and live settings before recovery. A concurrent change
+is never overwritten automatically.
+
+After a mode switch failure, inspect the group's `switch-failure.json`.
+Execution continues only after verified Local recovery. Affected Cases have
+`BLOCKED_BY_DEPENDENCY` receipts and the batch cannot pass. A failed rollback,
+source change or interrupted worker still stops the campaign.
+
 ## Retrying a failed deployment
 
 The scheduled `daily-launch.py` holds the test-home Daily lock and checkout
@@ -131,7 +201,11 @@ The freshly synchronized worker verifies its inherited locks and revision before
 checking owner exit, complete backup index/checksums, exact
 owned paths, Local baseline and absence of unrelated configuration edits. A failed
 check prevents recovery, deployment and Case execution; it does not undo the code
-update or delete any marker. Legacy journals require a terminal prior-batch receipt.
+update or delete any marker. If execution aborts before Local restoration, the
+campaign records that abort before starting restoration. When restoration is
+interrupted, the next Daily can use that record after verifying the recorded
+owner has exited. A stale `RUNNING` status without abort evidence still blocks
+automatic recovery. Legacy journals require a terminal prior-batch receipt.
 The worker saves the old journal and current configuration privately under
 `runtime/daily-recovery/`, then restores only the four owned configuration files.
 It can also revalidate a before-image already prepared by an older supervisor
@@ -139,7 +213,7 @@ without creating another backup. Prior reports, original backups and
 business data/volumes remain intact. Historical business-result files are not
 deployment-recovery authority and may be missing or damaged without blocking a
 validated redeploy. Their original evidence remains untouched. Active locks,
-validated configuration backups and the prior owner's terminal status
+validated configuration backups and prior-batch terminal or abort evidence
 remain mandatory. The legacy `recovery_cases` catalog field is optional and no longer
 participates in scheduling or Case-reference validation.
 
@@ -153,11 +227,23 @@ before starting a fresh launcher. Do not delete recovery markers to force an upg
 The old journal remains pending through synchronization, asset validation and
 doctor. A new deployment campaign then adopts responsibility with its own backup
 and pending journal. It builds/deploys the latest synchronized revision, requires
-preflight and runtime-mode verification before starting ordinary Cases. Final Local
-restoration, service readiness and deployment-mode checks must pass before clearing
-that campaign's unchanged journal. Business Cases are never recovery gates: they run
-once in their normal group, and FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result
-without suppressing independent Cases. A fault-injection pending journal is retained
+preflight and runtime-mode verification before starting ordinary Cases. The Web
+readiness probe checks HTTP, while mode verification checks Gateway and the
+Management and Runtime containers that consume the mode settings. A build failure
+before deployment skips Local recovery when no previous recovery was adopted.
+A failed initial deployment without a mode change restores its backed-up config
+and retains its journal for the next verified deployment. After a mode switch or
+adoption of an earlier recovery, Local restoration, service readiness and
+deployment-mode checks must pass before clearing the unchanged journal.
+Reports preserve the primary failure and record any separate recovery failure.
+Jiuwen and TFP use the same environment recovery checks. Verify the restored
+Core and any changed workspace mounts, then finish managed fixture cleanup.
+Only planned dual-Core roundtrip Cases run their declared restore-local phase.
+Run `PW-KB-LOCAL-01` once in its ordinary D4 group when selected. Its result
+and `DERIVED_VIEW_STALE` warnings stay in the campaign report without gating
+the deployment switch or Local recovery.
+FAIL/TIMEOUT/CLEANUP_FAILED remains a failed result without suppressing independent
+Cases. A fault-injection pending journal is retained
 as evidence, not used as an admission or continuation gate by the launcher, Case
 coordinator or deployment campaign. It does not block build, redeploy, later groups
 or completion of Local configuration restoration. Existing service/mode preflight
@@ -307,6 +393,5 @@ longer schedules extra startup/finalization business tests or makes them a gate.
 
 The `tfp` profile switches the Runtime sandbox and monitoring configuration for
 `TFP-D3-001` and `TFP-D4-001` only. See the [TFP fixture setup](../../automation/shared/tool_fastpath_fixture.md)
-for machine-local inputs. After a TFP switch, `PW-KB-LOCAL-01` verifies restored
-Local knowledge access in a separate evidence directory. This verification
-completes TFP restoration and does not add a duplicate row to the batch.
+for machine-local inputs. Verify the original workspace mount and monitoring
+configuration on return to Local without adding business Cases to the batch.

@@ -13,7 +13,7 @@ Nexent 平台提供北向 RESTful API，允许外部业务系统通过 HTTP 协�
 | **停止对话** | 中断正在进行的流式响应 |
 | **会话清理** | 删除单个对话或批量删除对话（级联清理消息与关联的自动化任务） |
 | **自动化任务查询** | 列出当前用户的定时自动化任务，查询任务详情 |
-| **文件下载** | 下载对话附件或知识库文件，支持预签名 URL 与字节流两种模式 |
+| **文件下载** | 对象存储文件支持预签名 URL 或字节流。AIDP 知识库原文件及图片直接返回字节流 |
 
 > 其他能力（如 Agent 发现、模型列表、API Key 管理、健康检查、文件获取、知识库管理、A2A 协议等）见下文 [其他可用接口](#其他可用接口)。
 
@@ -43,7 +43,7 @@ Authorization: Bearer {access_key}
 ### 示例请求
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -92,27 +92,29 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
-| `/api/nb/v1/chat/run` | POST | 启动对话（流式响应） |
-| `/api/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
-| `/api/nb/v1/conversations` | GET | 列出当前用户的所有对话 |
-| `/api/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
-| `/api/nb/v1/conversations/{conversation_id}` | DELETE | 删除对话 |
-| `/api/nb/v1/conversations/batch-delete` | POST | 批量删除对话 |
-| `/api/nb/v1/generate_title` | POST | 生成对话标题 |
-| `/api/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
-| `/api/nb/v1/automations` | GET | 列出当前用户的自动化任务 |
-| `/api/nb/v1/automations/{task_id}` | GET | 获取自动化任务详情 |
-| `/api/nb/v1/file/download/{object_name}` | GET | 下载文件（预签名 URL 或字节流） |
+| `/nb/v1/chat/attachments/upload` | POST | 上传对话附件 |
+| `/nb/v1/chat/run` | POST | 启动对话（流式响应） |
+| `/nb/v1/chat/stop/{conversation_id}` | GET | 停止对话 |
+| `/nb/v1/conversations` | GET | 列出当前用户的所有对话 |
+| `/nb/v1/conversations/{conversation_id}` | GET | 获取对话历史 |
+| `/nb/v1/conversations/{conversation_id}` | DELETE | 删除对话 |
+| `/nb/v1/conversations/batch-delete` | POST | 批量删除对话 |
+| `/nb/v1/generate_title` | POST | 生成对话标题 |
+| `/nb/v1/conversations/{conversation_id}/title` | PUT | 更新对话标题 |
+| `/nb/v1/automations` | GET | 列出当前用户的自动化任务 |
+| `/nb/v1/automations/{task_id}` | GET | 获取自动化任务详情 |
+| `/nb/v1/file/download/{object_name}` | GET | 下载文件（预签名 URL 或字节流） |
+| `/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download` | GET | 下载 AIDP 知识库原文件的当前版本 |
+| `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | 下载 AIDP 知识库检索命中的图片原图 |
 
-> 标题前带 🆕 的章节为近期新增接口：会话清理（2 个）、自动化任务查询（2 个）、文件下载（1 个）。
+> 🆕 标记近期新增的接口。
 
 ## ▶️ 启动对话
 
 启动与 Agent 的对话，返回流式响应（SSE）。
 
 ```http
-POST /api/nb/v1/chat/run
+POST /nb/v1/chat/run
 ```
 
 ### 请求体
@@ -139,12 +141,16 @@ POST /api/nb/v1/chat/run
 | `Content-Type` | 是 | `application/json` |
 | `Idempotency-Key` | 否 | 幂等键，用于防止重复提交 |
 
+每次新提交请使用新的 `Idempotency-Key`。同一租户、同一用户重试时，请保持键和请求体一致。首次请求返回 SSE。运行中重试返回 HTTP 429，建议按 `Retry-After` 等待。运行结束后，系统按 `NORTHBOUND_IDEMPOTENCY_TTL_SECONDS` 保留记录，默认 600 秒。
+
+保留期内重试返回 HTTP 200 和 JSON 回执，包含原 `conversation_id`、`run_id`、`status` 和 `journal_available`。客户端可用会话 ID 查询历史消息。回执中的 `admitted` 表示已受理，最终结果以会话历史为准。相同键配合不同请求体会返回 HTTP 409。保留期结束后，再次使用该键会发起新运行。
+
 ### 请求示例
 
 基础对话请求：
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -156,7 +162,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 带附件的对话请求：
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -171,7 +177,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
 带工具参数覆盖的请求：
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/run" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -284,7 +290,7 @@ data: {"type":"final_answer","content":"1. 通知发给谁？\n   - 内部团队
 将问题和可读答案组合成普通文本，调用现有接口，并使用该会话的真实 `conversation_id`：
 
 ```bash
-curl -N 'https://your-nexent-domain.com/api/nb/v1/chat/run' \
+curl -N 'https://your-nexent-domain.com/nb/v1/chat/run' \
   -H "Authorization: Bearer ${NEXENT_API_KEY}" \
   -H 'Content-Type: application/json' \
   -d '{"conversation_id":123,"agent_name":"general-assistant","query":"补充上一轮问题：通知发给内部团队，其他补充：仅研发部门。"}'
@@ -294,16 +300,16 @@ curl -N 'https://your-nexent-domain.com/api/nb/v1/chat/run' \
 
 ### 普通停止与兼容性
 
-使用 `GET /api/nb/v1/chat/stop/{conversation_id}` 停止当前运行。收到 HTTP 200 后，旧运行已释放会话占用，可以用原会话 ID 发送下一轮。新 query 可以读取原始任务、停止说明和已保存的部分结果。停止不会回滚已发生的外部操作。
+使用 `GET /nb/v1/chat/stop/{conversation_id}` 停止当前运行。收到 HTTP 200 后，旧运行已释放会话占用，可以用原会话 ID 发送下一轮。新 query 可以读取原始任务、停止说明和已保存的部分结果。停止不会回滚已发生的外部操作。
 
 旧 HITL 专属路由、审批、暂停续跑、四表运行依赖和密钥配置已移除。北向 `/chat/run` 若收到 `enable_hitl`、`hitl_run_id` 或 `hitl_after_event`，明确返回 `400`；字段即使为 false、null 或零也不能继续发送。Web 与 runtime 应同步更新。普通身份、权限、附件、元数据及错误响应保持原有约定。
 
 ## 📎 上传对话附件
 
-在调用 `/api/nb/v1/chat/run` 之前，先上传附件获取可在请求中引用的 URL。
+在调用 `/nb/v1/chat/run` 之前，先上传附件获取可在请求中引用的 URL。
 
 ```http
-POST /api/nb/v1/chat/attachments/upload
+POST /nb/v1/chat/attachments/upload
 Content-Type: multipart/form-data
 ```
 
@@ -316,7 +322,7 @@ Content-Type: multipart/form-data
 ### 请求示例
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/attachments/upload" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/chat/attachments/upload" \
   -H "Authorization: Bearer your-access-key-here" \
   -F "files=@report.pdf" \
   -F "files=@diagram.png"
@@ -351,7 +357,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/attachments/upload" 
 ```
 
 - `type`：图片文件为 `image`，其余为 `file`；部分响应可能携带 `presigned_url` 字段
-- 将返回的 `object_name`（或 `url`）作为 `/api/nb/v1/chat/run` 接口中 `attachments` 字段的值
+- 将返回的 `object_name`（或 `url`）作为 `/nb/v1/chat/run` 接口中 `attachments` 字段的值
 
 ## ⏹️ 停止对话
 
@@ -360,7 +366,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/chat/attachments/upload" 
 终止正在进行的对话（流式响应）。
 
 ```http
-GET /api/nb/v1/chat/stop/{conversation_id}
+GET /nb/v1/chat/stop/{conversation_id}
 ```
 
 ### 路径参数
@@ -378,7 +384,7 @@ GET /api/nb/v1/chat/stop/{conversation_id}
 ### 请求示例
 
 ```bash
-curl -X GET "https://your-nexent-domain.com/api/nb/v1/chat/stop/123" \
+curl -X GET "https://your-nexent-domain.com/nb/v1/chat/stop/123" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -387,7 +393,7 @@ curl -X GET "https://your-nexent-domain.com/api/nb/v1/chat/stop/123" \
 获取指定对话的所有消息历史。
 
 ```http
-GET /api/nb/v1/conversations/{conversation_id}
+GET /nb/v1/conversations/{conversation_id}
 ```
 
 ### 路径参数
@@ -425,7 +431,7 @@ GET /api/nb/v1/conversations/{conversation_id}
 获取当前用户的所有对话列表。
 
 ```http
-GET /api/nb/v1/conversations
+GET /nb/v1/conversations
 ```
 
 ### 响应示例
@@ -464,7 +470,7 @@ GET /api/nb/v1/conversations
 根据对话的初始问题自动生成标题并持久化。
 
 ```http
-POST /api/nb/v1/generate_title
+POST /nb/v1/generate_title
 ```
 
 ### 请求体
@@ -478,7 +484,7 @@ POST /api/nb/v1/generate_title
 ### 请求示例
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/generate_title" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/generate_title" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -502,7 +508,7 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/generate_title" \
 手动更新对话的标题。
 
 ```http
-PUT /api/nb/v1/conversations/{conversation_id}/title
+PUT /nb/v1/conversations/{conversation_id}/title
 ```
 
 ### 路径参数
@@ -527,7 +533,7 @@ PUT /api/nb/v1/conversations/{conversation_id}/title
 ### 请求示例
 
 ```bash
-curl -X PUT "https://your-nexent-domain.com/api/nb/v1/conversations/123/title?title=Q3销售分析" \
+curl -X PUT "https://your-nexent-domain.com/nb/v1/conversations/123/title?title=Q3销售分析" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -536,7 +542,7 @@ curl -X PUT "https://your-nexent-domain.com/api/nb/v1/conversations/123/title?ti
 删除当前用户名下的一个对话。**软删除**，对话记录、消息、消息单元、搜索来源、图片来源与轨迹摘要一并打上删除标记，不会物理清除；绑定在该对话上的自动化任务会被取消运行并软删除（尽力而为，清理失败不阻断删除）。每次调用（包括被拒绝的调用）都会写入一条安全审计记录。
 
 ```http
-DELETE /api/nb/v1/conversations/{conversation_id}
+DELETE /nb/v1/conversations/{conversation_id}
 ```
 
 ### 路径参数
@@ -548,7 +554,7 @@ DELETE /api/nb/v1/conversations/{conversation_id}
 ### 请求示例
 
 ```bash
-curl -X DELETE "https://your-nexent-domain.com/api/nb/v1/conversations/123" \
+curl -X DELETE "https://your-nexent-domain.com/nb/v1/conversations/123" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -587,7 +593,7 @@ curl -X DELETE "https://your-nexent-domain.com/api/nb/v1/conversations/123" \
 一次请求删除多个对话，语义与[删除对话](#🆕-删除对话)一致。**整体请求不会因个别对话失败而失败**：无权访问、已删除的 ID 会被跳过并放入 `failed_ids`，其余正常删除。
 
 ```http
-POST /api/nb/v1/conversations/batch-delete
+POST /nb/v1/conversations/batch-delete
 Content-Type: application/json
 ```
 
@@ -606,7 +612,7 @@ Content-Type: application/json
 ### 请求示例
 
 ```bash
-curl -X POST "https://your-nexent-domain.com/api/nb/v1/conversations/batch-delete" \
+curl -X POST "https://your-nexent-domain.com/nb/v1/conversations/batch-delete" \
   -H "Authorization: Bearer your-access-key-here" \
   -H "Content-Type: application/json" \
   -d '{"conversation_ids": [123, 124, 125]}'
@@ -640,14 +646,14 @@ curl -X POST "https://your-nexent-domain.com/api/nb/v1/conversations/batch-delet
 | `422` | — | 请求体不是合法 JSON、缺少 `conversation_ids`、或元素不是整数（返回 FastAPI 原生 `detail` 数组） |
 | `401` | — | 未携带或无效 API Key |
 
-> 删除对话属于**不可逆操作**（软删除，但北向接口不提供恢复能力），建议先用 `GET /api/nb/v1/conversations` 核对 ID 再调用。
+> 删除对话属于**不可逆操作**（软删除，但北向接口不提供恢复能力），建议先用 `GET /nb/v1/conversations` 核对 ID 再调用。
 
 ## 🆕 列出自动化任务
 
 列出当前用户名下的自动化任务（定时任务）。仅返回当前用户创建且未删除的任务，按更新时间倒序排列。
 
 ```http
-GET /api/nb/v1/automations
+GET /nb/v1/automations
 ```
 
 ### 查询参数
@@ -677,11 +683,11 @@ GET /api/nb/v1/automations
 
 ```bash
 # 第 1 页，每页 10 条，只看启用中的任务
-curl "https://your-nexent-domain.com/api/nb/v1/automations?page=1&page_size=10&status=ENABLED" \
+curl "https://your-nexent-domain.com/nb/v1/automations?page=1&page_size=10&status=ENABLED" \
   -H "Authorization: Bearer your-access-key-here"
 
 # 按标题关键词搜索
-curl "https://your-nexent-domain.com/api/nb/v1/automations?search=%E5%91%A8%E6%8A%A5" \
+curl "https://your-nexent-domain.com/nb/v1/automations?search=%E5%91%A8%E6%8A%A5" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -802,7 +808,7 @@ curl "https://your-nexent-domain.com/api/nb/v1/automations?search=%E5%91%A8%E6%8
 按 ID 获取当前用户名下的一个自动化任务，返回的字段与列表接口中的任务对象完全一致。
 
 ```http
-GET /api/nb/v1/automations/{task_id}
+GET /nb/v1/automations/{task_id}
 ```
 
 ### 路径参数
@@ -814,7 +820,7 @@ GET /api/nb/v1/automations/{task_id}
 ### 请求示例
 
 ```bash
-curl "https://your-nexent-domain.com/api/nb/v1/automations/5" \
+curl "https://your-nexent-domain.com/nb/v1/automations/5" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -869,7 +875,7 @@ curl "https://your-nexent-domain.com/api/nb/v1/automations/5" \
 - **`stream`**：服务端直接返回**字节流**。适合服务端之间传输，或者对象存储不对外暴露的场景。
 
 ```http
-GET /api/nb/v1/file/download/{object_name}
+GET /nb/v1/file/download/{object_name}
 ```
 
 ### 路径参数
@@ -909,21 +915,21 @@ GET /api/nb/v1/file/download/{object_name}
 
 ```bash
 # 模式一：获取预签名 URL（有效期 1 小时）
-curl "https://your-nexent-domain.com/api/nb/v1/file/download/attachments/user123/20261127_report.pdf?expires=3600" \
+curl "https://your-nexent-domain.com/nb/v1/file/download/attachments/user123/20261127_report.pdf?expires=3600" \
   -H "Authorization: Bearer your-access-key-here"
 
 # 模式二：直接拉取字节流并保存
 curl -o report.pdf \
-  "https://your-nexent-domain.com/api/nb/v1/file/download/attachments/user123/20261127_report.pdf?download=stream" \
+  "https://your-nexent-domain.com/nb/v1/file/download/attachments/user123/20261127_report.pdf?download=stream" \
   -H "Authorization: Bearer your-access-key-here"
 
 # 指定下载文件名
 curl -o report.pdf \
-  "https://your-nexent-domain.com/api/nb/v1/file/download/attachments/user123/20261127_report.pdf?download=stream&filename=Q3%E9%94%80%E5%94%AE%E6%8A%A5%E5%91%8A.pdf" \
+  "https://your-nexent-domain.com/nb/v1/file/download/attachments/user123/20261127_report.pdf?download=stream&filename=Q3%E9%94%80%E5%94%AE%E6%8A%A5%E5%91%8A.pdf" \
   -H "Authorization: Bearer your-access-key-here"
 
 # 知识库文件（多级路径）
-curl "https://your-nexent-domain.com/api/nb/v1/file/download/knowledge_base/42/abc123/source.pdf?download=stream" \
+curl "https://your-nexent-domain.com/nb/v1/file/download/knowledge_base/42/abc123/source.pdf?download=stream" \
   -H "Authorization: Bearer your-access-key-here"
 ```
 
@@ -970,6 +976,96 @@ curl "https://your-nexent-domain.com/api/nb/v1/file/download/knowledge_base/42/a
 | `401` | — | 未携带或无效 API Key |
 
 > `ignore` 模式返回的预签名 URL 在有效期内**任何人**凭 URL 都能下载，请像保管密码一样保管，不要写入日志或前端可见的位置。
+
+## 🆕 下载 AIDP 知识库原文件
+
+下载指定知识库中原文件的**当前版本**。同一文档有多个命中切片时，只需下载一次。
+
+```http
+GET /nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download
+```
+
+使用 Nexent 北向 API Key，所属用户须对当前租户下的目标知识库有读取权限。链接本身不含凭证，每次请求都要携带 `Authorization` 请求头。
+
+| 路径参数 | 类型 | 说明 |
+|------|------|------|
+| `kds_id` | string | 文件所在的 AIDP 知识库 ID |
+| `file_uuid` | UUID | AIDP 原文件的 UUID，可使用带连字符的格式或 32 位十六进制字符串 |
+
+两个路径参数均为必填项，无需查询参数。配置北向访问地址后，若检索命中的元数据同时包含这两个字段，检索工具会在结果中提供 `northbound_api_download_url`。调用方可直接对该地址发起带鉴权头的 GET 请求。
+
+### 请求示例
+
+将示例中的域名、知识库 ID 和文件 UUID 替换为实际值，按原文件类型指定保存文件名。
+
+```bash
+curl --fail --show-error --output manual.pdf \
+  -H "Authorization: Bearer ${NEXENT_API_KEY}" \
+  "https://your-nexent-domain.com/nb/v1/knowledge-bases/kb-42/files/4e779b95-bc61-4d2d-bec4-3405717e1836/download"
+```
+
+### 响应
+
+成功时返回 `200` 和文件字节流。`Content-Type` 沿用上游的文件类型，缺省为 `application/octet-stream`。上游提供 `Content-Disposition` 或 `X-File-Size` 时一并返回。
+
+| 状态码 | 说明 |
+|------|------|
+| 401 | 北向 API Key 缺失或无效 |
+| 403 | 当前用户没有目标知识库的读取权限 |
+| 404 | 当前租户下找不到知识库，或指定知识库中找不到该文件 |
+| 422 | `file_uuid` 格式不正确 |
+| 502 | 从 AIDP 获取原文件失败 |
+
+## 🆕 下载知识库图片
+
+下载 AIDP 知识库检索命中图片切片对应的 PNG 原图。图片切片由 AIDP `ViewImage` 按图片文件 ID 提供，本接口用北向 API Key 代替 AIDP 凭证，调用方无需持有 AIDP API Key。
+
+```http
+GET /nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp
+```
+
+### 路径参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `kb_id` | string | 是 | 知识库 ID；AIDP 场景即 `kds_id` |
+| `image_id` | string | 是 | 图片文件 ID；AIDP 场景格式为 `{file_ino_no}_{图片uuid}.png` |
+
+### 查询参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `source` | string | 是 | 图片来源：`aidp` 可用；`local` 预留给 Nexent 本地知识库，当前返回 `501` |
+
+> 本接口是新的 gate，网关 registry 只暴露 canonical 的 `/nb/v1/...`。如果部署在网关前使用 `/api` 作为对外前缀，由 ingress 把 `/api/nb/v1/...` 映射到 `/nb/v1/...`；网关本身不再复制第二条 `/api/nb/v1` 入口。
+
+### 鉴权与权限
+
+请求头携带 `Authorization: Bearer {access_key}`。调用方必须对目标知识库有 `READ` 权限；无权限返回 `403`，知识库不存在返回 `404`。
+
+### 响应
+
+成功返回 `200`，`Content-Type: image/png`，响应体为 PNG 字节流。失败时：
+
+| HTTP | 场景 |
+|------|------|
+| `401` | 未携带或无效 API Key |
+| `403` | 无该知识库 READ 权限 |
+| `404` | 知识库或图片不存在 |
+| `422` | `image_id` 不是合法 AIDP 图片 ID，或 `source` 缺失/非法 |
+| `501` | `source=local`（尚未实现） |
+| `502` | AIDP 取图失败 |
+
+### 如何获取下载 URL
+
+AIDP 图片切片在**北向运行**的工具结果中会带有 `northbound_api_image_download_url`，值就是上面的 URL（含 `source=aidp`）。北向调用方在提示词里要求输出图片下载地址时，模型会将该 URL 写入最终答案；随后用同一个 API Key 调该 URL 即可下载。普通页面运行不会产生该字段。
+
+```bash
+# 以上一步答案中的 URL 为例
+curl -H "Authorization: Bearer your-access-key-here" \
+  "https://your-nexent-domain.com/nb/v1/knowledge-bases/kb-42/images/142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png/download?source=aidp" \
+  -o image.png
+```
 
 ## 📊 监控面板接口
 
@@ -1060,26 +1156,79 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
   -d '{"start_date": "2026-11-20", "end_date": "2026-11-27"}'
 ```
 
+## 用户与租户管理
+
+使用管理员的 `Authorization: Bearer <API Key>`，请求路径统一加上 `/nb/v1`。这些接口管理可登录用户。创建仅供 API 调用的账号请使用 `/nb/v1/api-users/batch`。JSON 成功响应包含 `message`、`requestId` 和 `data`。请勿在日志里记录口令、工作簿或包含密码的响应。
+
+### 查询和维护用户
+
+管理员可管理本租户，超级管理员可用查询参数 `tenant_id` 指定其他租户。查询用户、角色、分组及导入时省略该参数会使用调用者所在租户。按用户 ID 操作时由系统检查目标所属租户。
+
+| 方法与路径 | 使用方法 |
+| --- | --- |
+| `GET /users` | `page` 默认 1，`page_size` 默认 20，最大 100。用 `search` 搜索邮箱或用户名，重复传 `roles` 和 `group_ids` 筛选。按创建时间排序，`sort_order` 可选 `asc` 或 `desc`。读取 `data.users` 和 `data.total`，旧账号的 `username` 可能为空。 |
+| `GET /roles/options` | 查询内置及自定义角色。 |
+| `GET /users/{user_id}/assignable-roles` | 获取可授予、可移除及锁定的角色。 |
+| `GET /groups/tree` | 返回用户组、父组 ID、路径和成员数。 |
+| `PUT /users/{user_id}` | 请求体示例 `{"roles":["DEV","USER"],"group_ids":[12,15]}`。传完整角色列表。省略组列表保留原组，空数组清空组。任一项失败均不写入。 |
+| `POST /users/{user_id}/password-reset` | 必填 `admin_password` 验证操作人的本地密码。可选 `password` 指定新密码，省略则生成。成功时读取 `data.password`，目标用户原会话失效，下次登录必须改密。 |
+| `POST /users/batch-delete/preview` | 提交 `{"tenant_id":"<tenant>","user_ids":["<user>"]}`，可选 1 至 500 项。检查 `user_count`、`personal_kb_count` 和按所有者分组的 `personal_knowledge_bases`。数量为 null 表示无法获取。 |
+| `POST /users/batch-delete` | 确认后提交与预览相同的请求体。读取 `deleted_count`。存在受保护用户时整批拒绝。 |
+
+### 用 Excel 批量创建及修改
+
+同一批次使用同一操作人、租户和 Management 进程。多副本环境需保证请求进入同一进程。预览或结果在进程重启后失效。
+
+1. 用 `GET /users/import/template` 下载模板，在首个工作表填写数据。说明页示例不会导入。文件上限 2 MiB，最多 500 行数据。
+2. 用 `POST /users/import/preview` 将 .xlsx 文件作为原始请求体上传。按邮箱匹配已有用户。新用户须填写唯一用户名，角色留空默认 `USER`，密码留空自动生成。已有用户保留用户名和密码，角色或组留空保留对应设置。
+3. 查看 `data.batch_id`、`data.summary` 和 `data.rows`。若 `summary.problem` 大于零，用 `GET /users/import/{batch_id}/problems` 下载异常行。导出时密码已清空，修正并按需补填后重新预览。
+4. 无异常时用 `POST /users/import/{batch_id}/execute` 整批提交。若数据已变化，请重新预览。执行响应的 `rows` 仅为新账号返回初始密码。
+5. 当 `result_available` 为 true 时，可在 10 分钟内用 `POST /users/import/{batch_id}/result` 下载一次 Excel。用 `DELETE /users/import/{batch_id}` 提前关闭批次，成功返回 204，已入库的用户不受影响。
+
+```bash
+curl -H "Authorization: Bearer $NEXENT_API_KEY" \
+  -H "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+  --data-binary @users.xlsx "$BASE_URL/nb/v1/users/import/preview?tenant_id=$TENANT_ID"
+```
+
+### 创建和维护租户
+
+| 方法与路径 | 权限及用途 |
+| --- | --- |
+| `GET /tenants` | 超级管理员分页查询，读取 `data.tenants`。 |
+| `GET /tenants/{tenant_id}` | 超级管理员或本租户管理员查看租户名称及默认组。 |
+| `GET /skills/official` | 超级管理员查询官方技能及安装状态，可指定 `tenant_id`。 |
+| `POST /tenants` | 超级管理员填写 `tenant_name` 创建租户。可传 `initial_admin` 对象，包含 `email`、`username`、`password`。可选 `skill_names` 字符串数组和 `locale`（zh 或 en）。 |
+| `PUT /tenants/{tenant_id}` | 超级管理员或本租户管理员提交 `{"tenant_name":"新名称"}` 重命名。 |
+| `DELETE /tenants/{tenant_id}` | 仅超级管理员可删除，操作会级联清理租户资源。 |
+
+创建成功返回 201，默认组、标签库及可选的首位管理员随租户一并初始化。首位管理员加入默认组并在首次登录时改密。技能在创建后安装，请核对 `installed_skill_names`。安装失败时租户仍保留。
+
+常见错误包括 403 权限不足、404 目标不存在或批次已不可用、409 业务冲突、413 文件过大和 429 资源超限。网关可通过 `GATEWAY_NB_EXCLUDED_CAPABILITIES` 单独关闭 `tenants.delete` 或 `users.password_reset`。按路径排除会同时禁用该路径上的所有方法。
+
 ## 🧭 其他可用接口
 
-除对话与聊天接口外，北向 API 还提供以下能力（路径均以 `/api/nb/v1` 为前缀）：
+除对话与聊天接口外，北向 API 还提供以下能力（路径均以 `/nb/v1` 为前缀）：
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/nb/v1/health` | GET | 健康检查 |
-| `/api/nb/v1/agents` | GET | 列出可调用的 Agent |
-| `/api/nb/v1/agents/{agent_name}` | GET | 查询指定 Agent 详情 |
-| `/api/nb/v1/agents/{agent_name}/knowledge-bases` | GET | 查询 Agent 关联的知识库 |
-| `/api/nb/v1/models` | GET | 列出可用模型 |
-| `/api/nb/v1/api-keys/refresh` | POST | 刷新 API Key |
-| `/api/nb/v1/api-keys` | DELETE | 吊销 API Key |
-| `/api/nb/v1/api-users/batch` | POST | 批量创建北向调用账户 |
-| `/api/nb/v1/file/fetch?presigned_url=...` | GET | 通过预签名 URL 代理获取文件内容（对象存储仅容器网络可达时使用；由签名校验，无需 API Key） |
-| `/api/nb/v1/knowledge/*` | — | 知识库资产接口（索引、分块、混合检索、文件上传/下载），仅限资产属主租户 |
+| `/nb/v1/health` | GET | 健康检查 |
+| `/nb/v1/agents` | GET | 列出可调用的 Agent |
+| `/nb/v1/agents/{agent_name}` | GET | 查询指定 Agent 详情 |
+| `/nb/v1/agents/{agent_name}/knowledge-bases` | GET | 查询 Agent 关联的知识库 |
+| `/nb/v1/models` | GET | 列出可用模型 |
+| `/nb/v1/api-keys/refresh` | POST | 刷新 API Key |
+| `/nb/v1/api-keys` | DELETE | 吊销 API Key |
+| `/nb/v1/api-users/batch` | POST | 批量创建北向调用账户 |
+| `/nb/v1/file/fetch?presigned_url=...` | GET | 通过预签名 URL 代理获取文件内容（对象存储仅容器网络可达时使用；由签名校验，无需 API Key） |
+| `/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download` | GET | 下载 AIDP 知识库原文件的当前版本 |
+| `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | 下载 AIDP 知识库检索命中的图片原图 |
+| `/nb/v1/knowledge/*` | — | 知识库资产接口（索引、分块、混合检索、文件上传/下载），仅限资产属主租户 |
+
 
 A2A 服务还支持：
 
-- `GET /api/nb/a2a/{endpoint_id}/tasks/{task_id}`：按 ID 查询任务（支持 `historyLength` 参数返回历史）
+- `GET /nb/a2a/{endpoint_id}/tasks/{task_id}`：按 ID 查询任务（支持 `historyLength` 参数返回历史）
 - JSON-RPC 方法：`SendStreamingMessage`（流式）、`GetTask`
 - Agent Card 支持 ETag / `If-None-Match` 协商缓存，命中返回 `304`
 
@@ -1123,7 +1272,7 @@ headers = {
 
 # 1. 上传附件
 upload_response = requests.post(
-    f"{BASE_URL}/api/nb/v1/chat/attachments/upload",
+    f"{BASE_URL}/nb/v1/chat/attachments/upload",
     headers={"Authorization": f"Bearer {API_KEY}"},
     files={"files": open("sales-data.csv", "rb")}
 )
@@ -1132,7 +1281,7 @@ object_name = upload_data["files"][0]["object_name"]
 
 # 2. 启动对话（流式响应）
 with requests.post(
-    f"{BASE_URL}/api/nb/v1/chat/run",
+    f"{BASE_URL}/nb/v1/chat/run",
     headers=headers,
     json={
         "agent_name": "data-analyst",
@@ -1149,7 +1298,7 @@ with requests.post(
 
 # 3. 查询对话历史
 history_response = requests.get(
-    f"{BASE_URL}/api/nb/v1/conversations/123",
+    f"{BASE_URL}/nb/v1/conversations/123",
     headers=headers
 )
 print(history_response.json())
@@ -1162,7 +1311,7 @@ const BASE_URL = "https://your-nexent-domain.com";
 const API_KEY = "your-access-key-here";
 
 async function streamChat() {
-  const response = await fetch(`${BASE_URL}/api/nb/v1/chat/run`, {
+  const response = await fetch(`${BASE_URL}/nb/v1/chat/run`, {
     method: "POST",
     headers: {
       "Authorization": `Bearer ${API_KEY}`,
@@ -1196,11 +1345,11 @@ streamChat();
 
 ### Q: 对话接口支持流式输出吗？
 
-是的，`POST /api/nb/v1/chat/run` 返回 SSE（Server-Sent Events）流式响应，可实时接收 Agent 的部分输出。
+是的，`POST /nb/v1/chat/run` 返回 SSE（Server-Sent Events）流式响应，可实时接收 Agent 的部分输出。
 
 ### Q: 如何停止正在进行的对话？
 
-调用 `GET /api/nb/v1/chat/stop/{conversation_id}` 终止对话。
+调用 `GET /nb/v1/chat/stop/{conversation_id}` 终止对话。
 
 ### Q: tool_params 中的未知参数会怎样？
 
@@ -1208,15 +1357,11 @@ streamChat();
 
 ### Q: 附件是否必须先上传？
 
-是的，附件需要先通过 `/api/nb/v1/chat/attachments/upload` 上传，获取 `object_name` 后再通过 `attachments` 字段传递给对话接口。
+是的，附件需要先通过 `/nb/v1/chat/attachments/upload` 上传，获取 `object_name` 后再通过 `attachments` 字段传递给对话接口。
 
 ### Q: 本地开发环境如何访问？
 
-| 部署方式 | 路径前缀 |
-|----------|----------|
-| Docker 部署 | 替换为 `http://localhost:5013/api/nb/v1` |
-| Kubernetes 部署 | 替换为 `http://localhost:30013/api/nb/v1` |
-| 生产环境 | 替换为实际服务器域名或公网 IP |
+在 Web 地址和部署前缀后加上 `/nb/v1`。例如，从 `http://localhost:3000/zh/` 进入时，使用 `http://localhost:3000/nb/v1`。从 `https://example.com/team/web/zh/` 进入时，使用 `https://example.com/team/web/nb/v1`。
 
 ### Q: 多个附件如何上传？
 
@@ -1224,7 +1369,7 @@ streamChat();
 
 ### Q: 对话历史会保留多久？
 
-对话历史默认长期保留，除非用户主动删除或租户配置了过期策略。调用方可以通过 `DELETE /api/nb/v1/conversations/{conversation_id}` 或 `POST /api/nb/v1/conversations/batch-delete` 主动清理不再需要的对话，参见[删除对话](#🆕-删除对话)。
+对话历史默认长期保留，除非用户主动删除或租户配置了过期策略。调用方可以通过 `DELETE /nb/v1/conversations/{conversation_id}` 或 `POST /nb/v1/conversations/batch-delete` 主动清理不再需要的对话，参见[删除对话](#🆕-删除对话)。
 
 ## 🔗 相关资源
 

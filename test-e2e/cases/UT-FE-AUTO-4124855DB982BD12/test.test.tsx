@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,6 +7,10 @@ import { useState } from "react";
 
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 import ResourceCard from "@/components/resource/ResourceCard";
+
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: null }),
+}));
 
 beforeAll(() => {
   if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
@@ -93,7 +99,7 @@ describe("CreateResourceCard/ResourceCard/ResourceCardGrid", () => {
     expect(active?.textContent?.trim()).toBe("1");
 
     fireEvent.click(pageItems[1] as HTMLElement);
-    expect(onPageChange).toHaveBeenCalledWith(2, 4);
+    expect(onPageChange).toHaveBeenCalledWith(2);
   });
 
   it("renders the create placeholder with aria-label and occupies one slot", () => {

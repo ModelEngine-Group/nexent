@@ -1,7 +1,9 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 "use client";
-import { hasRole } from "@/lib/roles";
+
+import { ResourceGrantAction } from "./ResourceGrantAction";
+import { isSuperAdmin, isTenantAdmin } from "@/lib/roles";
 
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,10 +29,14 @@ import {
   QUOTA_USAGE_CHANGED_EVENT,
 } from "@/lib/quotaEvents";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
+import { useKnowledgeDeletions } from "@/hooks/knowledge/useKnowledgeDeletions";
 import { useKnowledgeList } from "@/hooks/knowledge/useKnowledgeList";
+import { useKnowledgeGrantConfirmation } from "@/hooks/knowledge/useKnowledgeGrantConfirmation";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import quotaService from "@/services/quotaService";
 import { type KnowledgeBase } from "@/types/knowledgeBase";
@@ -71,22 +77,26 @@ export default function KnowledgeList({
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
+  const { trackDeletions } = useKnowledgeDeletions();
   const [kbView, setKbView] = useState<"shared" | "personal">("shared");
   const { data, isLoading, refetch } = useKnowledgeList(tenantId);
   const knowledgeBases = data || [];
   const [keyword, setKeyword] = useState("");
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  // Client-side pagination of the filtered rows.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.knowledge");
   const [previewingKnowledgeId, setPreviewingKnowledgeId] = useState<
     string | null
   >(null);
 
   // Get actual user role from auth context
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
+  const confirmAccessLoss = useKnowledgeGrantConfirmation(hasPermission);
   const userRole = user?.roles ?? user?.role;
-  // Only ADMIN can edit per-KB soft quotas
-  const isAdmin = hasRole(userRole, "ADMIN");
-  // SU and ADMIN can both manage tenant hard limit
-  const canManageQuota = hasRole(userRole, "ADMIN") || hasRole(userRole, "SU");
+  // A role with kb:full_scope can manage quotas and per-KB soft limits.
+  const isAdmin = hasPermission("kb:full_scope");
+  const canManageQuota = hasPermission("kb:full_scope");
 
   // Fetch groups for group selection
   const { data: groupData } = useGroupList(tenantId);
@@ -190,17 +200,26 @@ export default function KnowledgeList({
   // Get group names for knowledge base
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
+    // A knowledge base may still carry IDs of groups deleted after the grant
+    // was written. Falling back to a raw "Group 28" label would surface an
+    // internal identifier as if it were a real group name, so unresolved IDs
+    // are dropped instead.
     return groupIds
-      .map((id) => groupNameMap.get(id) || `Group ${id}`)
-      .filter(Boolean);
+      .map((id) => groupNameMap.get(id))
+      .filter((name): name is string => Boolean(name));
   };
 
   const handleDelete = async (knowledgeId: string) => {
     try {
-      await knowledgeBaseService.deleteKnowledgeBase(knowledgeId);
-      message.success(t("tenantResources.knowledgeBase.deleted"));
+      const receipt = await knowledgeBaseService.deleteKnowledgeBase(knowledgeId);
+      if (receipt.status === "pending") {
+        trackDeletions([receipt.knowledge_id]);
+        message.info(t("knowledgeBase.message.deletePending"));
+      } else {
+        message.success(t("tenantResources.knowledgeBase.deleted"));
+      }
       handleRefetch();
-    } catch (error: any) {
+    } catch (error) {
       message.error(
         formatKnowledgeBaseDeleteError(
           error,
@@ -269,7 +288,9 @@ export default function KnowledgeList({
       setEditingQuotaKb(null);
       fetchQuotaUsage();
     } catch (err: any) {
-      message.error(err.message || "Failed to update quota");
+      message.error(
+        err.message || t("tenantResources.personalCapacity.quotaUpdateFailed")
+      );
     } finally {
       setSavingQuota(false);
     }
@@ -528,7 +549,7 @@ export default function KnowledgeList({
     {
       title: t("common.actions"),
       key: "actions",
-      width: 140,
+      width: 216,
       fixed: "right",
       render: (_, record: KnowledgeBase) => {
         if (isExternalSource(record)) {
@@ -549,6 +570,21 @@ export default function KnowledgeList({
                   size="small"
                 />
               </Tooltip>
+            )}
+            {!readOnly && record.permission !== "READ_ONLY" && (
+              <ResourceGrantAction
+                tenantId={tenantId}
+                resourceType="kb"
+                resourceId={record.id}
+                name={record.name}
+                confirmSave={(draft, previous) =>
+                  confirmAccessLoss(record.permission, draft, previous)
+                }
+                onSave={(grant) =>
+                  knowledgeBaseService.updateKnowledgeBase(record.id, { grant })
+                }
+                onSaved={refetch}
+              />
             )}
             <Tooltip title={t("tenantResources.knowledgeBase.viewSummary")}>
               <Button
@@ -706,7 +742,7 @@ export default function KnowledgeList({
                 icon={<SettingOutlined className="h-4 w-4" />}
                 onClick={() => setQuotaModalVisible(true)}
               >
-                {hasRole(userRole, "SU")
+                {isSuperAdmin(userRole)
                   ? t("quota.allocateStorage", "Allocate Storage")
                   : t("quota.quotaManagement", "Quota Management")}
               </Button>
@@ -718,7 +754,21 @@ export default function KnowledgeList({
             dataSource={filteredKnowledgeBases}
             loading={isLoading}
             rowKey="id"
-            pagination={{ pageSize: 10 }}
+            pagination={{
+              current: page,
+              pageSize,
+              showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+              pageSizeOptions: PAGE_SIZE_OPTIONS,
+              onChange: (nextPage, nextPageSize) => {
+                // A new page size restarts from page 1.
+                if (nextPageSize !== pageSize) {
+                  setPageSize(nextPageSize);
+                  setPage(1);
+                } else {
+                  setPage(nextPage);
+                }
+              },
+            }}
             className="flex-1 [&_.ant-table]:h-full"
             scroll={{ y: "calc(100vh - 560px)" }}
           />
@@ -733,7 +783,7 @@ export default function KnowledgeList({
           />
 
           {/* Quota modal: SU gets simple tenant allocation; ADMIN gets full quota management */}
-          {hasRole(userRole, "SU") && (
+          {isSuperAdmin(userRole) && (
             <SuQuotaModal
               open={quotaModalVisible}
               tenantId={tenantId}
@@ -745,7 +795,7 @@ export default function KnowledgeList({
               onUsageChange={handleQuotaUsageChange}
             />
           )}
-          {hasRole(userRole, "ADMIN") && (
+          {isTenantAdmin(userRole) && !isSuperAdmin(userRole) && (
             <QuotaSettingsModal
               open={quotaModalVisible}
               tenantId={tenantId}

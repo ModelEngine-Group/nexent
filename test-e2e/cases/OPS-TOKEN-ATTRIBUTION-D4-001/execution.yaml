@@ -1,0 +1,11 @@
+schema_version: '1.0'
+case_id: OPS-TOKEN-ATTRIBUTION-D4-001
+preparation:
+  families: []
+notes: The browser-local service fixture is owned by the test page and released when the page closes.
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: OPS-TOKEN-ATTRIBUTION-D4-001
+acceptance_bindings:
+  AC-01: [OPS-TOKEN-ATTRIBUTION-D4-001]

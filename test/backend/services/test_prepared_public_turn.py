@@ -8,18 +8,17 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import (
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.protocol import (
     AgentLegacyResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityConversationRun,
     ModelBindings, RunModelBinding,
 )
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import (
-    AppException, NorthboundStopInProgressError, RuntimeMetadataVersionConflict,
-    RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
-from management.services.agent import prepared_turn, runtime_client
+from contracts.errors.exceptions import AppException, NorthboundStopInProgressError, RuntimeMetadataVersionConflict
+from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
 from management.services.automation import confirmation
 
 
@@ -70,6 +69,24 @@ def flow(mocker):
         resume=AsyncMock(return_value=StreamingResponse(chunks(), media_type="text/event-stream")),
     )
     return operations, compile_snapshot, client, staged
+
+
+@pytest.mark.asyncio
+async def test_stage_conversation_returns_snapshot_before_runtime_admission(flow):
+    operations, compile_snapshot, client, turn = flow
+    staged = await prepared_turn.stage_conversation_turn(
+        PAYLOAD, AgentRequest.model_validate(PAYLOAD.request), *ACTOR,
+        find_active_run=client.find_active_run, metrics_started_ns=12345,
+    )
+
+    assert staged.turn is turn
+    assert staged.snapshot is compile_snapshot.return_value
+    assert staged.created is False
+    assert operations == ["stage"]
+    assert prepared_turn.store.stage_turn.call_args.args[5]["metrics_started_ns"] == 12345
+    client.find_active_run.assert_awaited_once_with(REFERENCE.conversation_id, *ACTOR)
+    client.start_prepared_run.assert_not_awaited()
+    client.resume.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -177,12 +194,14 @@ async def test_restart_confirms_a_lost_ack_and_projects_into_the_reserved_messag
     ))
     mocker.patch.object(prepared_turn, "get_prepared_projection_receipt", return_value=None)
     project = mocker.patch.object(prepared_turn, "resume_assistant_projection")
+    finalize_metrics = mocker.patch.object(prepared_turn, "finalize_turn_metrics", return_value=None)
 
     await prepared_turn.reconcile_turn(staged, client)
 
     client.inspect_run.assert_awaited_once_with(AgentRunLookup(**REFERENCE.model_dump()), *ACTOR)
     assert project.await_args.args[1:] == (REFERENCE, *ACTOR)
     assert project.await_args.kwargs["assistant_message_id"] == 61
+    assert finalize_metrics.call_args.args[0].assistant_message_id == 61
     assert operations == ["confirm", "close"]
     client.start_prepared_run.assert_not_awaited()
 
@@ -227,7 +246,7 @@ async def test_cursorless_resume_uses_the_pending_prepared_turn(flow, mocker):
     "completed", "failed", "stopped", "awaiting", "unknown", "foreign", "disabled", "no_assistant_message",
 ])
 async def test_cursorless_resume_handles_only_owned_prepared_turns(flow, mocker, state):
-    from fastapi import HTTPException
+    from agentos.errors import ConversationRunError
 
     from infrastructure.rdb.agent_admission import AdmissionScopeError
 
@@ -240,7 +259,7 @@ async def test_cursorless_resume_handles_only_owned_prepared_turns(flow, mocker,
     payload = CompatibilityConversationRun(request={"query": "", "conversation_id": 42}, resume=True)
     if state == "foreign":
         lookup.side_effect = AdmissionScopeError
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(ConversationRunError) as denied:
             await runtime_client.forward_conversation_run(payload, *ACTOR)
         assert denied.value.status_code == 403
         assert denied.value.detail == "Conversation is not accessible to the current identity"
@@ -248,7 +267,7 @@ async def test_cursorless_resume_handles_only_owned_prepared_turns(flow, mocker,
         from contracts.errors.exceptions import WorkbenchError
 
         lookup.side_effect = WorkbenchError("WORKBENCH_DISABLED", status_code=404)
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(ConversationRunError) as denied:
             await runtime_client.forward_conversation_run(payload, *ACTOR)
         assert denied.value.status_code == 404
         assert denied.value.detail == {"code": "WORKBENCH_DISABLED"}
@@ -257,12 +276,12 @@ async def test_cursorless_resume_handles_only_owned_prepared_turns(flow, mocker,
         if state == "unknown":
             assert result is client.resume_legacy.return_value
         elif state == "awaiting":
-            assert json.loads(result.body) == {"status": "streaming", "message": "Waiting for Runtime admission"}
+            assert result == {"status": "streaming", "message": "Waiting for Runtime admission"}
         elif state == "no_assistant_message":
-            assert json.loads(result.body) == {"status": None, "message": "Stream already None: no_assistant_message"}
+            assert result == {"status": None, "message": "Stream already None: no_assistant_message"}
             client.find_active_run.assert_not_awaited()
         else:
-            assert json.loads(result.body) == {"status": state, "message": f"Stream already {state}: backend_{state}"}
+            assert result == {"status": state, "message": f"Stream already {state}: backend_{state}"}
     lookup.assert_called_once_with(42, *ACTOR)
     if state == "unknown":
         client.resume_legacy.assert_awaited_once_with(AgentLegacyResume(conversation_id=42), *ACTOR)
@@ -295,7 +314,7 @@ async def test_cursorless_resume_confirms_legacy_receipt_with_agentos(flow, mock
 
     client.inspect_run.assert_awaited_once_with(AgentRunLookup(**REFERENCE.model_dump()), *ACTOR)
     if status in {"completed", "failed", "stopped"}:
-        assert json.loads(response.body) == {"status": status, "message": f"Stream already {status}: backend_{status}"}
+        assert response == {"status": status, "message": f"Stream already {status}: backend_{status}"}
         client.find_active_run.assert_not_awaited()
         client.resume_legacy.assert_not_awaited()
     else:
@@ -308,7 +327,7 @@ async def test_cursorless_resume_confirms_legacy_receipt_with_agentos(flow, mock
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["completed", "failed", "stopped", "other-message", "other-conversation", "unconfirmed", 404, 422, 503])
 async def test_cursorless_resume_inspects_old_terminal_message_without_receipt(flow, mocker, outcome):
-    from contracts.agentos import AgentMessageRunLookup
+    from agentos.protocol import AgentMessageRunLookup
 
     _, _, client, _ = flow
     status = outcome if outcome in {"completed", "failed", "stopped"} else "failed"
@@ -332,7 +351,7 @@ async def test_cursorless_resume_inspects_old_terminal_message_without_receipt(f
     client.inspect_run.assert_awaited_once_with(AgentMessageRunLookup(conversation_id=42, assistant_message_id=61), *ACTOR)
     client.resume.assert_not_awaited()
     if outcome in {"completed", "failed", "stopped"}:
-        assert json.loads(result.body) == {"status": status, "message": f"Stream already {status}: backend_{status}"}
+        assert result == {"status": status, "message": f"Stream already {status}: backend_{status}"}
         client.find_active_run.assert_not_awaited()
         client.resume_legacy.assert_not_awaited()
     else:
@@ -343,7 +362,7 @@ async def test_cursorless_resume_inspects_old_terminal_message_without_receipt(f
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["available", "missing", "expired", "old_runtime", "missing_message", "broken"])
 async def test_cursorless_resume_adapts_retained_legacy_journal(flow, mocker, mode):
-    from contracts.agentos import AgentResume
+    from agentos.protocol import AgentResume
 
     _, _, client, _ = flow
     fallback = StreamingResponse(iter(()))
@@ -403,7 +422,7 @@ async def test_cursorless_resume_adapts_retained_legacy_journal(flow, mocker, mo
 
 @pytest.mark.asyncio
 async def test_explicit_workbench_resume_obeys_disabled_feature_before_lookup(flow, mocker):
-    from fastapi import HTTPException
+    from agentos.errors import ConversationRunError
 
     _, _, client, _ = flow
     client.resume_legacy = AsyncMock()
@@ -414,7 +433,7 @@ async def test_explicit_workbench_resume_obeys_disabled_feature_before_lookup(fl
         request={"query": "", "conversation_id": 42, "entrypoint": "workbench"}, resume=True,
     )
 
-    with pytest.raises(HTTPException) as denied:
+    with pytest.raises(ConversationRunError) as denied:
         await runtime_client.forward_conversation_run(payload, *ACTOR)
 
     assert denied.value.status_code == 404
@@ -458,22 +477,9 @@ async def test_first_prepared_turn_compiles_before_creating_a_conversation(flow,
 
 
 @pytest.mark.asyncio
-async def test_unexportable_first_turn_never_creates_a_conversation(flow, mocker):
-    operations, compile_snapshot, client, _ = flow
-    mocker.patch.object(prepared_turn.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id)
-    compile_snapshot.return_value = None
-    request = AgentRequest(query="question", agent_id=7, enable_automation_tool=False)
-    payload = PAYLOAD.model_copy(update={"request": request.model_dump(mode="json", exclude_none=True)})
-
-    assert await prepared_turn.start_turn(payload, request, *ACTOR, client) is None
-    assert operations == [] and request.conversation_id is None
-    client.start_prepared_run.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["prepared", "unsupported", "ambiguous", "metadata", "active"])
 async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, outcome):
-    from management.services.agent import conversation_submission
+    from web.server import conversation_submission
 
     fallback = AsyncMock(return_value=StreamingResponse(iter(())))
     prepared = StreamingResponse(iter(()))
@@ -487,7 +493,7 @@ async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, 
     release = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
     mocker.patch.object(prepared_turn, "find_pending_turn", return_value=REFERENCE if outcome == "active" else None)
 
-    async def submit(payload, user, tenant, dispatch, *, include_claim_headers):
+    async def submit(payload, user, tenant, dispatch, *, owner, include_claim_headers):
         assert not include_claim_headers
         assert payload.idempotency_key.startswith("prepared-")
         return await dispatch(payload.model_copy(update={"claimed_run_id": REFERENCE.run_id}), user, tenant)
@@ -511,6 +517,7 @@ async def test_northbound_dispatch_never_falls_back_to_legacy_execution(mocker, 
 
     assert start.await_count == 1
     assert start.await_args.kwargs.get("metadata_from_northbound", False) == metadata_request
+    assert start.await_args.kwargs.get("northbound_run") is True
     assert release.await_count == 0
     fallback.assert_not_awaited()
 
@@ -613,10 +620,15 @@ async def test_prepared_turn_stages_metadata_and_keeps_the_snapshot_version_head
     operations, compile_snapshot, client, _ = flow
     request = AgentRequest.model_validate({**PAYLOAD.request, "metadata": {}})
 
-    response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, client, metadata_from_northbound=northbound)
+    response = await prepared_turn.start_turn(
+        PAYLOAD, request, *ACTOR, client,
+        metadata_from_northbound=northbound,
+        northbound_run=northbound,
+    )
 
     assert operations == ["stage", "start", "confirm"]
     assert compile_snapshot.await_args.kwargs.get("metadata_from_northbound", False) is northbound
+    assert compile_snapshot.await_args.kwargs.get("northbound_run", False) is northbound
     assert prepared_turn.store.stage_turn.call_args.args[5]["metadata_update"] == {
         "expected_version": 1, "value": {},
     }
@@ -657,9 +669,9 @@ async def test_recovery_discards_run_stopped_before_runtime_admission(flow):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stale", ["configuration", "metadata"])
 async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
-    from fastapi import HTTPException
+    from agentos.errors import ConversationRunError
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     config = WorkbenchSessionConfig(mode="generic_chat")
     request = AgentRequest(
@@ -677,9 +689,9 @@ async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
 
     mocker.patch.object(prepared_turn, "_io", side_effect=inline)
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
-    client = SimpleNamespace(start_prepared_run=AsyncMock())
+    client = SimpleNamespace(start_prepared_run=AsyncMock(), find_active_run=AsyncMock())
     if stale == "configuration":
-        with pytest.raises(HTTPException) as error:
+        with pytest.raises(ConversationRunError) as error:
             await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, client)
         assert error.value.status_code == 409
         assert error.value.detail == {"code": "WORKBENCH_CONFIG_VERSION_CONFLICT", "current_version": 2}
@@ -690,11 +702,12 @@ async def test_workbench_stale_revision_rejects_before_runtime(mocker, stale):
         assert error.value.details == {"current_version": 4}
     reject.assert_awaited_once_with(PAYLOAD, *ACTOR)
     client.start_prepared_run.assert_not_awaited()
+    client.find_active_run.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_workbench_compiler_failure_never_dispatches_legacy_request(mocker):
-    from management.services.agent import conversation_submission
+    from web.server import conversation_submission
 
     payload = CompatibilityConversationRun(request={
         "query": "question", "entrypoint": "workbench", "workbench": {"mode": "generic_chat"},
@@ -705,10 +718,10 @@ async def test_workbench_compiler_failure_never_dispatches_legacy_request(mocker
     mocker.patch.object(prepared_turn, "start_turn", return_value=None)
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
 
-    async def submit(claimed, owner, tenant, dispatch, *, include_claim_headers):
+    async def submit(claimed, user_id, tenant, dispatch, *, owner, include_claim_headers):
         assert not include_claim_headers
         assert claimed.idempotency_key.startswith("prepared-")
-        return await dispatch(claimed.model_copy(update={"claimed_run_id": REFERENCE.run_id}), owner, tenant)
+        return await dispatch(claimed.model_copy(update={"claimed_run_id": REFERENCE.run_id}), user_id, tenant)
 
     mocker.patch.object(conversation_submission, "submit_conversation", side_effect=submit)
     from contracts.errors.exceptions import ValidationError
@@ -730,9 +743,9 @@ async def test_native_knowledge_scope_conflict_cancels_the_admitted_run(flow, mo
     prepared_turn.store.confirm_turn.side_effect = prepared_turn.store.PreparedTurnConflict()
     client.stop_run = AsyncMock()
 
-    from fastapi import HTTPException
+    from agentos.errors import ConversationRunError
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, client)
 
     assert error.value.status_code == 409

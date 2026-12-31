@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from contracts.evaluation import EvalCaseStatus, EvalRunStatus
+from contracts.evaluation.requests import EvalCaseStatus, EvalRunStatus
 from management.db.evaluation.runs import fail_interrupted_no_set_runs_on_startup, list_dispatchable_pending_runs
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentEvaluation, AgentEvaluationCase

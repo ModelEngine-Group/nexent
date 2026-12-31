@@ -32,15 +32,15 @@ def _parts(content):
     raise JiuwenProtocolError("JIUWEN_MESSAGE_CONTENT_INVALID")
 
 
-def resource_view(messages, tools, *, prefix=(), text_protocol=False):
+def resource_view(messages, tools, *, prefix=(), text_protocol=False, protocol_instruction=PROTOCOL_INSTRUCTION):
     """Keep ordering, actual call IDs and authorized definitions; copy caller data."""
     current = [{"role": "user", "content": messages}] if isinstance(messages, str) else [_mapping(m) for m in messages]
     boundary = 0
     while boundary < len(current) and current[boundary]["role"] in {"system", "developer"}:
         boundary += 1
     current[boundary:boundary] = [_mapping(message) for message in prefix]
-    if text_protocol:
-        current.insert(0, {"role": "system", "content": PROTOCOL_INSTRUCTION})
+    if text_protocol and protocol_instruction:
+        current.insert(0, {"role": "system", "content": protocol_instruction})
     roles = {"system": "application_instruction", "developer": "application_instruction", "user": "user_input",
              "assistant": "assistant_history", "tool": "tool_result"}
     items = []

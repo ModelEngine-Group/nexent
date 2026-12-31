@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-OUTPUT-LIFECYCLE-20261215
+  change_type: bugfix
+  bug_id: SBL-OUTPUT-LIFECYCLE-20261215
+  title: Preserve delegated outputs and reconcile interrupted Docker scripts
+  description: PR 4641 review of lazy workspace ownership, publication and execution lifetime.
+  observed_behavior: A delegation-only parent missed child archives, temporary files could be published, a failed pull masked script output and an unknown exit could pin a closed lease indefinitely.
+  expected_behavior: Publish eligible outputs once through the parent, exclude run-level tmp, retain successful script output on sync failure and release interrupted executions only after confirmation.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_boundary
+    description: Existing tests did not follow child-only archives, root temporary files, failed post-script callbacks or execution references past the initial inspection deadline.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-CORE-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Recover a parallel child's Docker archive once without allocating a parent kernel.
+    - Keep unconfirmed references across outages and release them after exit or loss of the original container generation.
+    - Reject root tmp artifacts while allowing outputs and preserve successful Skill results across synchronization failures.
+    reason: Controlled Docker inspections, archive contents and upload spies exercise boundaries not observable in a healthy live run.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_parallel_sandbox.py
+    - test/sdk/core/agents/test_sandbox_environment.py
+    - test/sdk/core/agents/test_sandbox_output_sync.py
+  notes: Reuse runtime-sandbox-on-demand-loading SBL-R01 through SBL-R04 and SBL-CORE-D3-001 for live Docker ownership and Skill regression. The output filter is shared SDK logic independent of Kubernetes kernel startup. No change to Kubernetes provisioning or remote dispatch.

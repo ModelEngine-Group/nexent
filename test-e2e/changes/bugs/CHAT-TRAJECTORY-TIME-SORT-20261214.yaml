@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-TIME-SORT-20261214
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-TIME-SORT-20261214
+  title: 恢复轨迹列表最后执行时间的双向排序
+  description: 最后执行时间列循环切换升序和降序，保持已有分页和筛选规则。
+  observed_behavior: 默认降序后点击表头会取消排序，页面随即恢复默认降序。
+  expected_behavior: 默认降序，首次点击升序，再次点击降序。排序保留筛选并回到第一页，操作时间筛选不改变排序。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 原组件测试只从累计耗时切入时间排序，浏览器旅程只验证时间筛选不会改变默认降序。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-JOURNEY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 从默认降序直接连续点击最后执行时间，检查表头方向和请求参数一致。
+    - 保留原有日期筛选隔离和从其他列切回的检查。
+    reason: 仅修改前端列排序配置，组件测试覆盖受控表格，已有浏览器旅程验证真实列表请求。服务端协议和排序逻辑保持不变。
+    test_selectors:
+    - frontend/tests/component/trajectoryTimeFilter.test.tsx
+  notes: >
+    对应 chat-local-file-trajectory/design.md 的 TRJ-RULE-003，复用可观测性责任域的浏览器旅程 AC-01。
+    使用已有独立浏览器上下文和私有 HTTP 路由清理，无共享准备资源。保留原旅程未完成的验收状态。

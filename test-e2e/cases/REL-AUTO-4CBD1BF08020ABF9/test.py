@@ -10,12 +10,13 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import inspect as schema_inspect
 
-from contracts.constants.constants import CONFIG_SERVICE_NAME, NORTHBOUND_SERVICE_NAME
+from nexent.storage.errors import InvalidInput
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.object_storage.client import minio_client
 from management.db.models import KnowledgeFileLifecycle
-from management.db.knowledge_base.file_lifecycle import create_file_record, delete_file_record, get_file_record, list_uploading_files_created_before
-from management.recovery import fail_interrupted_uploads
+from management.db.knowledge_base.file_lifecycle import get_file_record
+from shared.factories.knowledge_lifecycle import remove_lifecycle, seed_lifecycle
+from management.services.system.recovery import _interrupted_uploads, fail_interrupted_uploads
 
 
 def _set_create_time(file_id: str, create_time: datetime) -> None:
@@ -43,6 +44,7 @@ def test_interrupted_upload_recovery_ownership_isolation() -> None:
     tenant_id = 'rel-auto-' + run_id
     index_name = 'rel_auto_recovery_idx_' + run_id
     knowledge_id = -int(run_id[:12], 16)
+    owner_service = 'owner-' + uuid.uuid4().hex[:16]
     bucket = minio_client.default_bucket
     object_a = 'rel_auto_upload_recovery/' + run_id + '/a.bin'
     object_b = 'rel_auto_upload_recovery/' + run_id + '/b.bin'
@@ -51,12 +53,13 @@ def test_interrupted_upload_recovery_ownership_isolation() -> None:
     file_c = uuid.uuid4().hex
     file_d = uuid.uuid4().hex
 
+    other_service = 'other-' + run_id[:16]
     cutoff = datetime.utcnow()
     expired = cutoff - timedelta(hours=1)
     within_grace = cutoff + timedelta(minutes=5)
 
     def create(file_id, owner, object_name, original_filename):
-        return create_file_record(
+        return seed_lifecycle(
             file_id=file_id,
             tenant_id=tenant_id,
             knowledge_id=knowledge_id,
@@ -70,10 +73,10 @@ def test_interrupted_upload_recovery_ownership_isolation() -> None:
         )
 
     try:
-        create(file_a, CONFIG_SERVICE_NAME, object_a, 'recovery-a.bin')
-        create(file_b, NORTHBOUND_SERVICE_NAME, object_b, 'recovery-b.bin')
+        create(file_a, owner_service, object_a, 'recovery-a.bin')
+        create(file_b, other_service, object_b, 'recovery-b.bin')
         create(file_c, None, None, 'recovery-c.bin')
-        create(file_d, CONFIG_SERVICE_NAME, None, 'recovery-d.bin')
+        create(file_d, owner_service, None, 'recovery-d.bin')
 
         _set_create_time(file_a, expired)
         _set_create_time(file_b, expired)
@@ -86,17 +89,17 @@ def test_interrupted_upload_recovery_ownership_isolation() -> None:
         assert minio_client.file_exists(object_a, bucket)
         assert minio_client.file_exists(object_b, bucket)
 
-        boundary = list_uploading_files_created_before(cutoff, CONFIG_SERVICE_NAME)
+        boundary = _interrupted_uploads(cutoff, owner_service)
         boundary_ids = {record['file_id'] for record in boundary}
         assert file_a in boundary_ids
         assert file_b not in boundary_ids
         assert file_c not in boundary_ids
         assert file_d not in boundary_ids
 
-        with pytest.raises(ValueError):
-            list_uploading_files_created_before(cutoff, '')
+        with pytest.raises(InvalidInput):
+            list(_interrupted_uploads(cutoff, ''))
 
-        fail_interrupted_uploads(cutoff, CONFIG_SERVICE_NAME)
+        fail_interrupted_uploads(cutoff, owner_service)
 
         record_a = get_file_record(file_id=file_a)
         record_b = get_file_record(file_id=file_b)
@@ -126,8 +129,4 @@ def test_interrupted_upload_recovery_ownership_isolation() -> None:
                     minio_client.delete_file(object_name, bucket)
             except Exception:
                 pass
-        for file_id in (file_a, file_b, file_c, file_d):
-            try:
-                delete_file_record(file_id)
-            except Exception:
-                pass
+        remove_lifecycle(file_a, file_b, file_c, file_d)

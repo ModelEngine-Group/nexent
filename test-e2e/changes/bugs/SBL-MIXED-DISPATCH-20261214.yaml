@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-MIXED-DISPATCH-20261214
+  change_type: bugfix
+  bug_id: SBL-MIXED-DISPATCH-20261214
+  title: Allow independent Jiuwen Runtime reads alongside one authorized Kubernetes Skill script
+  description: Kubernetes SYSTEM conversation 40 serialized the script before two independent metadata reads. Docker SESSION conversation 11 already scheduled the same three requests concurrently.
+  observed_behavior: The adapter admitted only Docker Skill tools. A Kubernetes script retained an exclusive Jiuwen ToolCard even when the other calls used no workspace resources.
+  expected_behavior: Admit an authorized Kubernetes script with independent Runtime reads. Keep other workspace operations and scripts ordered. Preserve Docker sharing, cancellation, result ordering and zero-kernel script execution.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing script tests covered Docker staging and unsupported bindings but did not distinguish a Kubernetes workspace conflict from independent Runtime metadata reads.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-CORE-D3-001, SBL-JIUWEN-K8S-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Exercise a three-way rendezvous through Jiuwen's native scheduler on both backends.
+    - Serialize same-workspace file access and Kubernetes scripts while preserving independent Docker scripts.
+    - Preserve serial dispatch without an authorized workspace and validate owned provider call identifiers.
+    reason: Eligibility and batch boundaries are deterministic adapter decisions. Use real Runtime, script and process evidence to distinguish scheduling from cold start.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_parallel_skills.py
+    - test/sdk/core/agents/test_jiuwen_parallel_resources.py
+    - test/sdk/core/agents/test_jiuwen_parallel_sandbox.py
+  notes: Reuse SBL-001 and both D3 cases for resource lifecycle regression under AT05 of runtime-sandbox-on-demand-loading. The three-tool overlap is verified separately with original application prompts and controlled workloads. No new Kubernetes parallel script mode or timing guarantee is introduced.

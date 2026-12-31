@@ -46,10 +46,16 @@ function assertOrdered(src: string, markers: string[], label: string): void {
 
 test('UT-FE-AUTO-4DE990B773C33378 landing selection initializes its new thread before binding the agent', async () => {
   const src = readSource(REL_SOURCES.page);
-  const start = src.indexOf('const handleAgentSelectedFromLanding');
+  const start = src.indexOf('const handleStartAgentConversation');
   const end = src.indexOf('const handleAgentSwitched', start);
   assert.ok(start >= 0 && end > start);
-  assertOrdered(src.slice(start, end), ['shouldRestoreAgentRef.current = false', 'await onAgentSelected(agent)'], 'landing delegation');
+  assertOrdered(src.slice(start, end), [
+    'publishedAgentForChatOptions(identity, agentId)',
+    'if (revision !== selectionRevisionRef.current) return',
+    'shouldRestoreAgentRef.current = false',
+    'await onAgentSelected(agent)',
+  ], 'landing delegation');
+  assert.match(src, /onAgentSelected=\{\(agent\)\s*=>\s*handleStartAgentConversation\(Number\(agent.id\)\)/);
   const calls: string[] = [];
   let selected = 'previous';
   const thread = {
@@ -73,8 +79,8 @@ test('handleThreadBack clears restore flag then switches thread and returns to l
   const src = readSource(REL_SOURCES.page);
   const start = src.indexOf('const handleThreadBack = useCallback');
   assert.ok(start !== -1, 'handleThreadBack should exist in page.tsx');
-  const end = src.indexOf('[onBack, runtime]', start);
-  assert.ok(end !== -1, 'handleThreadBack dependencies should exist');
+  const end = src.indexOf('const handlePrepareNewConversation', start);
+  assert.ok(end > start, 'handleThreadBack should precede the separate draft callback');
   const block = src.slice(start, end);
   assertOrdered(
     block,

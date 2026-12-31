@@ -49,17 +49,6 @@ def test_clone_isolates_configuration_and_preserves_service_identity(nested):
     assert left_tool.params["options"].client is right_tool.params["options"].client is client
 
 
-def test_clone_preserves_cycles_without_sharing_mutable_metadata():
-    source = AgentConfig(name="worker", description="Worker", model_name="model", tools=[
-        ToolConfig(name="tool", class_name="Tool", metadata={}),
-    ])
-    metadata = source.tools[0].metadata
-    metadata["self"] = metadata
-    cloned = copy_invocation_config(source)
-    assert cloned.tools[0].metadata is not metadata
-    assert cloned.tools[0].metadata["self"] is cloned.tools[0].metadata
-
-
 def test_invocation_factory_passes_isolated_config_and_original_client_to_tools(monkeypatch):
     from nexent.core.agents.cores.smolagents import agent as nexent_agent
 

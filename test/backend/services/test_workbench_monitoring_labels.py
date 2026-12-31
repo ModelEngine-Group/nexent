@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import pytest
 
-from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.agent.requests import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
 

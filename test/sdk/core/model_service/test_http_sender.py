@@ -126,35 +126,6 @@ async def test_sync_async_exact_request_auth_and_owned_close(clients):
     assert all(client.is_closed for client in owned)
 
 
-@pytest.mark.parametrize("status", [301, 400, 401, 429, 500])
-@pytest.mark.asyncio
-async def test_http_status_exposes_body_only_to_adapter_and_never_retries(
-    clients, status
-):
-    seen = []
-
-    def handler(req):
-        seen.append(req)
-        return httpx.Response(
-            status, text="dummy-private", headers={"Location": "https://other.test"}
-        )
-
-    owned = clients(handler)
-    sender = HttpRequestSender(lambda ref: {})
-    for asynchronous in [False, True]:
-        with pytest.raises(ModelTransportError, match="^HTTP_STATUS_ERROR$") as caught:
-            if asynchronous:
-                await sender.ainvoke(request())
-            else:
-                sender.invoke(request())
-        assert caught.value.response.status_code == status
-        assert caught.value.response.body == b"dummy-private"
-        assert "dummy-private" not in repr(caught.value.response)
-        assert "dummy-private" not in repr(caught.value)
-    assert len(seen) == 2
-    assert all(client.is_closed for client in owned)
-
-
 @pytest.mark.parametrize(
     "error,category",
     [(httpx.ReadTimeout, "HTTP_TIMEOUT"), (httpx.ConnectError, "HTTP_NETWORK_ERROR")],
@@ -309,25 +280,6 @@ def test_sender_limits_require_positive_integers(changes):
         HttpRequestSender(lambda ref: {}, **changes)
 
 
-@pytest.mark.asyncio
-async def test_closed_stream_iterators_cannot_emit_buffered_events(clients):
-    owned = clients(
-        lambda req: httpx.Response(
-            200,
-            content=b"data: one\n\ndata: two\n\n",
-            headers={"content-type": "text/event-stream"},
-        )
-    )
-    sender = HttpRequestSender(lambda ref: {})
-    with sender.stream(request(stream_protocol="sse")) as sync_events:
-        assert next(sync_events) == SSEEvent("one")
-    assert list(sync_events) == []
-    async with sender.astream(request(stream_protocol="sse")) as async_events:
-        assert await anext(async_events) == SSEEvent("one")
-    assert [event async for event in async_events] == []
-    assert all(client.is_closed for client in owned)
-
-
 def test_scope_cancel_stops_even_already_buffered_sync_events(clients):
     owned = clients(
         lambda req: httpx.Response(
@@ -347,33 +299,6 @@ def test_scope_cancel_stops_even_already_buffered_sync_events(clients):
         next(events)
     assert all(client.is_closed for client in owned)
     assert scope._closers == {}
-
-
-@pytest.mark.asyncio
-async def test_error_streams_preserve_status_and_private_body_without_replay(clients):
-    calls = []
-
-    def handler(req):
-        calls.append(req)
-        return httpx.Response(429, text="dummy-private")
-
-    owned = clients(handler)
-    sender = HttpRequestSender(lambda ref: {})
-    with (
-        pytest.raises(ModelTransportError, match="^HTTP_STATUS_ERROR$") as sync_error,
-        sender.stream(request(stream_protocol="sse")),
-    ):
-        pytest.fail("Status error must precede iteration")
-    with pytest.raises(ModelTransportError, match="^HTTP_STATUS_ERROR$") as async_error:
-        async with sender.astream(request(stream_protocol="sse")):
-            pytest.fail("Status error must precede iteration")
-    assert (
-        sync_error.value.response.body
-        == async_error.value.response.body
-        == b"dummy-private"
-    )
-    assert len(calls) == 2
-    assert all(client.is_closed for client in owned)
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: MEM-RECORD-D3-002
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_top_k_uses_postgres_eligibility
+acceptance_bindings:
+  AC-01: [test_top_k_uses_postgres_eligibility]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The case owns and removes a disposable PostgreSQL schema and Elasticsearch index.

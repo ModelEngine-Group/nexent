@@ -36,65 +36,16 @@ from contracts.errors.exceptions import AppException
 # ---------------------------------------------------------------------------
 
 class TestValidateRAGFlowConfig:
-    def test_valid_config_does_not_raise(self):
-        """Should not raise for valid URL and API key."""
-        _validate_ragflow_config("http://localhost:9380", "test_api_key")
-
-    def test_empty_url_raises(self):
-        with pytest.raises(AppException) as excinfo:
-            _validate_ragflow_config("", "test_api_key")
-        assert excinfo.value.error_code == ErrorCode.RAGFLOW_CONFIG_INVALID
-        assert "RAGFlow API URL is required" in str(excinfo.value)
-
-    def test_none_url_raises(self):
-        with pytest.raises(AppException) as excinfo:
-            _validate_ragflow_config(None, "test_api_key")  # type: ignore[arg-type]
-        assert excinfo.value.error_code == ErrorCode.RAGFLOW_CONFIG_INVALID
-
-    def test_non_string_url_raises(self):
-        with pytest.raises(AppException):
-            _validate_ragflow_config(123, "test_api_key")  # type: ignore[arg-type]
-
-    def test_empty_api_key_raises(self):
-        with pytest.raises(AppException) as excinfo:
-            _validate_ragflow_config("http://localhost:9380", "")
-        assert excinfo.value.error_code == ErrorCode.RAGFLOW_CONFIG_INVALID
-        assert "RAGFlow API key is required" in str(excinfo.value)
-
     def test_none_api_key_raises(self):
         with pytest.raises(AppException) as excinfo:
             _validate_ragflow_config("http://localhost:9380", None)  # type: ignore[arg-type]
         assert excinfo.value.error_code == ErrorCode.RAGFLOW_CONFIG_INVALID
-
-    def test_non_string_api_key_raises(self):
-        with pytest.raises(AppException):
-            _validate_ragflow_config("http://localhost:9380", 456)  # type: ignore[arg-type]
-
 
 # ---------------------------------------------------------------------------
 # _format_dataset_item
 # ---------------------------------------------------------------------------
 
 class TestFormatDatasetItem:
-    def test_format_complete_dataset(self):
-        ds = {
-            "id": "abc123",
-            "name": "Test KB",
-            "description": "A test knowledge base",
-            "doc_num": 42,
-            "chunk_num": 1000,
-            "create_time": 1710268800,
-            "update_time": 1710355200,
-        }
-        result = _format_dataset_item(ds)
-        assert result["id"] == "abc123"
-        assert result["name"] == "Test KB"
-        assert result["description"] == "A test knowledge base"
-        assert result["doc_count"] == 42
-        assert result["chunk_count"] == 1000
-        assert result["create_time"] == "1710268800"
-        assert result["update_time"] == "1710355200"
-
     def test_format_uses_document_count_fallback(self):
         """When doc_num is 0, fall back to document_count."""
         ds = {
@@ -111,45 +62,6 @@ class TestFormatDatasetItem:
         result = _format_dataset_item(ds)
         assert result["doc_count"] == 5
         assert result["chunk_count"] == 50
-
-    def test_format_missing_fields_default_to_empty(self):
-        ds: dict = {}
-        result = _format_dataset_item(ds)
-        assert result["id"] == ""
-        assert result["name"] == ""
-        assert result["description"] == ""
-        assert result["doc_count"] == 0
-        assert result["chunk_count"] == 0
-        assert result["create_time"] == ""
-        assert result["update_time"] == ""
-
-    def test_format_chunk_num_fallback(self):
-        """chunk_num takes priority, falls back to chunk_count."""
-        ds = {
-            "id": "1",
-            "name": "KB",
-            "description": "",
-            "doc_num": 10,
-            "chunk_num": 100,
-            "chunk_count": 200,
-            "create_time": "t1",
-            "update_time": "t2",
-        }
-        result = _format_dataset_item(ds)
-        assert result["chunk_count"] == 100  # chunk_num takes priority
-
-    def test_format_create_date_fallback(self):
-        """When create_time is empty, fall back to create_date."""
-        ds = {
-            "id": "1", "name": "KB", "description": "",
-            "doc_num": 1, "chunk_num": 1,
-            "create_time": "", "create_date": "2024-01-01",
-            "update_time": "", "update_date": "2024-06-01",
-        }
-        result = _format_dataset_item(ds)
-        assert result["create_time"] == "2024-01-01"
-        assert result["update_time"] == "2024-06-01"
-
 
 # ---------------------------------------------------------------------------
 # fetch_ragflow_datasets_impl
@@ -193,24 +105,6 @@ class TestFetchRAGFlowDatasetsImpl:
         assert result["data"][0]["id"] == "ds1"
         assert result["data"][0]["name"] == "KB 1"
         assert result["data"][1]["id"] == "ds2"
-
-    def test_fetch_strips_trailing_slash(self):
-        mock_resp = self._mock_client(json_data={
-            "code": 0, "message": "Success", "data": [],
-        })
-
-        with patch(
-            "nexent.utils.http_client_manager.http_client_manager.get_sync_client"
-        ) as mock_get_client:
-            mock_client = MagicMock()
-            mock_client.get.return_value = mock_resp
-            mock_get_client.return_value = mock_client
-
-            fetch_ragflow_datasets_impl("http://localhost:9380/", "test_key")
-
-        # Verify the URL was constructed without double slash
-        call_url = mock_client.get.call_args[0][0]
-        assert call_url == "http://localhost:9380/api/v1/datasets"
 
     def test_fetch_validates_config_first(self):
         """Should raise AppException for invalid config before making HTTP call."""

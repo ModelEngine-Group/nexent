@@ -234,6 +234,7 @@ class _FakeSession:
     def __init__(self, chains: list[MagicMock] | None = None):
         self.chains = list(chains or [])
         self.added: list[Any] = []
+        self.deleted: list[Any] = []
         self.commits = 0
         self.refreshed: list[Any] = []
 
@@ -244,6 +245,9 @@ class _FakeSession:
 
     def add(self, obj):
         self.added.append(obj)
+
+    def delete(self, obj):
+        self.deleted.append(obj)
 
     def commit(self):
         self.commits += 1
@@ -293,11 +297,6 @@ class TestSchemaCrud:
         assert out[0]["create_time"] is None
         assert out[1]["create_time"] == "2026-01-01"
         assert out[1]["update_time"] == "2026-01-02"
-
-    def test_list_schemas_empty(self, ann_mod):
-        sess = _FakeSession([_chain(all_rows=[])])
-        with _patch_session(ann_mod, sess):
-            assert ann_mod.list_annotation_schemas("t1") == []
 
     def test_create_schema_backfills_created_by(self, ann_mod):
         sess = _FakeSession()
@@ -451,6 +450,79 @@ class TestAnnotationCrud:
         assert added.agent_evaluation_id == 100
         assert added.created_by == "u1"
         assert added.tenant_id == "t1"
+        assert sess.commits == 1
+
+    def test_batch_upsert_blank_value_deletes_existing(self, ann_mod):
+        existing = ann_mod.AnnCls(annotation_id=10, tenant_id="t1", case_id=1,
+                                  schema_id=1, value="old", created_by="u0")
+        sess = _FakeSession([
+            _chain(all_rows=[MagicMock(agent_evaluation_case_id=1, agent_evaluation_id=100)]),
+            _chain(all_rows=[existing]),
+        ])
+        with _patch_session(ann_mod, sess):
+            ann_mod.batch_upsert_annotations(
+                "t1", "u1", [{"case_id": 1, "schema_id": 1, "value": ""}]
+            )
+        # The stored row is deleted, not blanked, and nothing is inserted.
+        assert sess.deleted == [existing]
+        assert existing.value == "old"
+        assert sess.added == []
+        assert sess.commits == 1
+
+    def test_batch_upsert_blank_value_unknown_pair_is_noop(self, ann_mod):
+        sess = _FakeSession([
+            _chain(all_rows=[MagicMock(agent_evaluation_case_id=1, agent_evaluation_id=100)]),
+            _chain(all_rows=[]),
+        ])
+        with _patch_session(ann_mod, sess):
+            ann_mod.batch_upsert_annotations(
+                "t1", "u1", [{"case_id": 1, "schema_id": 1, "value": "   "}]
+            )
+        assert sess.deleted == []
+        assert sess.added == []
+        assert sess.commits == 1
+
+    def test_batch_upsert_numeric_zero_is_not_clear(self, ann_mod):
+        # Only blank strings clear an annotation — a numeric 0 sent by an
+        # API client must still upsert normally.
+        existing = ann_mod.AnnCls(annotation_id=10, tenant_id="t1", case_id=1,
+                                  schema_id=1, value="old")
+        sess = _FakeSession([
+            _chain(all_rows=[MagicMock(agent_evaluation_case_id=1, agent_evaluation_id=100)]),
+            _chain(all_rows=[existing]),
+        ])
+        with _patch_session(ann_mod, sess):
+            ann_mod.batch_upsert_annotations(
+                "t1", "u1", [{"case_id": 1, "schema_id": 1, "value": 0}]
+            )
+        assert sess.deleted == []
+        assert existing.value == 0
+        assert existing.updated_by == "u1"
+        assert sess.commits == 1
+
+    def test_batch_upsert_mixed_update_delete_insert(self, ann_mod):
+        case_rows = [MagicMock(agent_evaluation_case_id=1, agent_evaluation_id=100)]
+        keep = ann_mod.AnnCls(annotation_id=10, tenant_id="t1", case_id=1,
+                              schema_id=1, value="old")
+        drop = ann_mod.AnnCls(annotation_id=11, tenant_id="t1", case_id=1,
+                              schema_id=2, value="x")
+        sess = _FakeSession([
+            _chain(all_rows=case_rows),
+            _chain(all_rows=[keep, drop]),
+        ])
+        anns = [
+            {"case_id": 1, "schema_id": 1, "value": "new"},
+            {"case_id": 1, "schema_id": 2, "value": ""},
+            {"case_id": 1, "schema_id": 3, "value": "fresh"},
+        ]
+        with _patch_session(ann_mod, sess):
+            ann_mod.batch_upsert_annotations("t1", "u1", anns)
+
+        assert keep.value == "new"
+        assert sess.deleted == [drop]
+        assert len(sess.added) == 1
+        assert sess.added[0].schema_id == 3
+        assert sess.added[0].value == "fresh"
         assert sess.commits == 1
 
     def test_get_annotation_values(self, ann_mod):

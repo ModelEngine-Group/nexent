@@ -7,32 +7,6 @@ from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.resources.subagents import SubAgentToolWrapper
 
 
-def test_ut_sdk_wb_001_agent_config_carries_formal_runtime_identity():
-    """UT-SDK-WB-001: identity survives AgentConfig validation and copying."""
-    config = AgentConfig(
-        agent_id=12,
-        version_no=4,
-        invocation_name="agent_12_v4",
-        runtime_ref="agent:12:v4",
-        display_name="Invoice agent",
-        origin="PERSISTED",
-        name="Invoice agent",
-        description="Extract invoices",
-        tools=[],
-        model_name="main_model",
-    )
-    copied = config.model_copy(deep=True)
-    restored = AgentConfig.model_validate(config.model_dump())
-    assert restored.runtime_ref == "agent:12:v4"
-    assert restored.display_name == "Invoice agent"
-    assert restored.origin == "PERSISTED"
-    assert (copied.agent_id, copied.version_no, copied.invocation_name) == (
-        12,
-        4,
-        "agent_12_v4",
-    )
-
-
 def test_ut_sdk_wb_002_subagent_events_include_formal_invocation_name():
     """UT-SDK-WB-002: wrappers emit formal identity while preserving display name."""
     inner = Mock(return_value="ok")

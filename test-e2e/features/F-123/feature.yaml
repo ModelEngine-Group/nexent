@@ -12,7 +12,7 @@ feature:
   business_rules:
   - rule_id: F-123-RULE-01
     description: 记忆检索/embedding/policy 注入 Agent context 与 token budget；外部 memory provider 透明代理搜索与写入 fanout；FA 最终回答记忆抽取（LLM
-      抽取写入 agent 短时记忆）；检索管线 MMR 候选上限与内容去重
+      抽取写入 agent 短时记忆）；检索管线 MMR 候选上限与内容去重。Agent 短期记忆默认生成目标为每条 1,000 字符，写入上限为 1,050 字符。
   required_test_stages:
   - D1
   - D3

@@ -42,6 +42,11 @@ REQUIRED_SYSTEM_SECTIONS = frozenset({
     "skill_usage",
 })
 
+PORTABLE_SYSTEM_SECTIONS = frozenset({
+    "outline_identity", "header", "duty", "available_resources_header",
+    "knowledge_guidance_scoped", "knowledge_guidance_unscoped", "skill_usage",
+})
+
 FINAL_ANSWER_FIELDS = frozenset({"pre_messages", "post_messages"})
 SUPPORTED_LANGUAGES = frozenset({"zh", "en"})
 SUPPORTED_ROLES = frozenset({"manager", "managed"})

@@ -291,10 +291,18 @@
   min-height: 0;
   overflow: hidden;
 }
+.trajectory-timeline-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--color-border-separator);
+}
 .trajectory-timeline {
+  flex: 1;
   min-width: 0;
   overflow: auto;
-  border-right: 1px solid #f0f0f0;
+  overflow-anchor: none;
   scrollbar-gutter: stable;
   padding-right: 12px;
 }
@@ -763,6 +771,10 @@
 .trajectory-code-scroll {
   overflow: auto;
 }
+.trajectory-table-scroll {
+  max-height: 60vh;
+  overflow: auto;
+}
 .trajectory-code-scroll > pre {
   display: flex;
   margin: 0;
@@ -815,24 +827,20 @@
 .trajectory-model-content pre {
   white-space: pre-wrap;
 }
+.markdown-body.trajectory-model-content pre > code {
+  white-space: inherit;
+  overflow-wrap: anywhere;
+}
 .trajectory-model-content > :last-child {
   margin-bottom: 0;
 }
 .trajectory-segment-navigation {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
-  min-height: 28px;
-  padding: 0 12px;
-  border-top: 1px solid #f0f0f0;
-  background: #fcfdff;
-}
-.trajectory-segment-navigation small {
-  margin-right: auto;
-  color: #999;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-border-separator);
 }
 @media (max-width: 1350px) {
   .trajectory-node-metrics[data-kind="model"] {
@@ -868,9 +876,9 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(320px, 50%) minmax(0, 1fr);
   }
-  .trajectory-timeline {
+  .trajectory-timeline-panel {
     border-right: 0;
-    border-bottom: 1px solid #f0f0f0;
+    border-bottom: 1px solid var(--color-border-separator);
   }
   .trajectory-timeline .trajectory-tree-footer {
     position: static;

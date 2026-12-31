@@ -22,6 +22,7 @@ from infrastructure.rdb.account_record import UserTenant
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
 
 apply_product_postgres_env()
+from infrastructure.rdb import conversation_projection
 
 # Object storage is outside this database-locking boundary.
 with patch(
@@ -108,7 +109,7 @@ class Contention:
             self.after_lock = None
 
     def finalize(self, conversation_id=1, terminal="completed"):
-        return db.persist_assistant_run_batch(
+        return conversation_projection.persist_assistant_run_batch(
             message_id=conversation_id, conversation_id=conversation_id,
             message_content="Final answer", terminal_status=terminal,
             message_units=[{"unit_index": 0, "unit_type": "final_answer", "unit_content": "Final answer"}],
@@ -172,6 +173,7 @@ def contention(monkeypatch):
                     image_url="https://example.com/existing.png", **audit,
                 ))
         monkeypatch.setattr(db, "get_db_session", state.session)
+        monkeypatch.setattr(conversation_projection, "get_db_session", state.session)
         event.listen(engine, "after_cursor_execute", state.after_execute)
         yield state
     finally:

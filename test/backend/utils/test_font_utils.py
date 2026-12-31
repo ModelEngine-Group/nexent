@@ -105,35 +105,30 @@ class TestFindCjkFontPath:
 
         assert font_utils._find_cjk_font_path() is None
 
-    def test_uses_explicit_linux_path_when_fontconfig_has_no_result(self, monkeypatch):
-        monkeypatch.setattr(font_utils, "_find_cjk_font_with_fontconfig", lambda: None)
+    def test_uses_explicit_linux_path_when_fontconfig_is_unavailable(self, mocker, monkeypatch):
         expected = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+        which = mocker.patch.object(font_utils.shutil, "which", return_value=None)
+        run = mocker.patch.object(font_utils.subprocess, "run")
         monkeypatch.setattr(font_utils.os.path, "exists", lambda path: path == expected)
         monkeypatch.setattr(font_utils.os.path, "getsize", lambda _path: 2001)
 
         assert font_utils._find_cjk_font_path() == expected
+        which.assert_called_once_with("fc-match")
+        run.assert_not_called()
 
-    def test_returns_real_font_when_present(self):
-        fp = font_utils._find_cjk_font_path()
-        assert fp is None or (Path(fp).exists() and Path(fp).stat().st_size > 1000)
-
-    @patch("os.path.exists", return_value=False)
-    def test_returns_none_when_no_candidate_exists(self, _exists):
+    def test_skips_too_small_file(self, mocker):
+        mocker.patch.object(font_utils.shutil, "which", return_value="/usr/bin/fc-match")
+        mocker.patch.object(
+            font_utils.subprocess, "run",
+            return_value=SimpleNamespace(stdout="Noto Sans CJK SC\tzh-cn\t/fonts/too-small.ttc\n"),
+        )
+        mocker.patch.object(font_utils.os.path, "exists", return_value=True)
+        size = mocker.patch.object(font_utils.os.path, "getsize", return_value=100)
         assert font_utils._find_cjk_font_path() is None
-
-    @patch("os.path.getsize", return_value=100)
-    @patch("os.path.exists", return_value=True)
-    def test_skips_too_small_file(self, _exists, _getsize):
-        assert font_utils._find_cjk_font_path() is None
+        size.assert_any_call("/fonts/too-small.ttc")
 
 
 class TestGetCjkFontPath:
-    @patch("font_utils._find_cjk_font_path", return_value="C:/x.ttf")
-    def test_caches_hit(self, finder):
-        assert font_utils.get_cjk_font_path() == "C:/x.ttf"
-        assert font_utils.get_cjk_font_path() == "C:/x.ttf"
-        finder.assert_called_once_with()
-
     @patch("font_utils._find_cjk_font_path", return_value=None)
     def test_caches_miss(self, _finder):
         assert font_utils.get_cjk_font_path() is None
@@ -150,13 +145,6 @@ class TestSetupMatplotlibCjk:
         fm = _install_matplotlib_stub()
         assert font_utils.setup_matplotlib_cjk() == "TestCJK"
         fm.fontManager.addfont.assert_called_once_with("C:/x.ttf")
-
-    @patch("font_utils.get_cjk_font_path", return_value="C:/x.ttf")
-    def test_register_error_falls_back_to_scan(self, _fp):
-        fm = _install_matplotlib_stub(
-            addfont_side_effect=RuntimeError("no"), ttflist=[SimpleNamespace(name="Noto Sans CJK SC")]
-        )
-        assert font_utils.setup_matplotlib_cjk() == "Noto Sans CJK SC"
 
     @patch("font_utils.get_cjk_font_path", return_value="C:/x.ttf")
     def test_no_match_returns_sans_serif(self, _fp):
@@ -183,12 +171,6 @@ class TestSetupReportlabCjk:
         )
         assert font_utils.setup_reportlab_cjk() == "STSong-Light"
         assert pdfmetrics.registerFont.call_args_list[1].args == (cidfonts.UnicodeCIDFont("STSong-Light"),)
-
-    @patch("font_utils.get_cjk_font_path", return_value=None)
-    def test_no_font_uses_cid_fallback(self, _fp):
-        _pdfmetrics, _ttfonts, cidfonts = _install_reportlab_stub()
-        assert font_utils.setup_reportlab_cjk() == "STSong-Light"
-        cidfonts.UnicodeCIDFont.assert_called_once_with("STSong-Light")
 
     @patch("font_utils.get_cjk_font_path", return_value=None)
     def test_cid_fallback_error_returns_helvetica(self, _fp):

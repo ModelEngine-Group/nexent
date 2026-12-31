@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D3
+module: NL2A-SKILL-IMPORT
+case:
+  case_id: NL2A-SKILL-IMPORT-D3-001
+  feature_id: F-045
+  requirement_ids: [NL2AGENT-USER-CONFIRMED-COVERAGE-20261209]
+  business_rule_ids: [F-045-RULE-07, F-045-RULE-09, F-045-RULE-11, F-045-RULE-13]
+  title: Import a Skill in the coverage card and resume NL2Agent generation
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify that the saved resource enters the authorized catalog and can close the exact requirement before generation continues.
+  preconditions:
+  - An authorized owner has an empty resource catalog and an editable Agent draft in a disposable PostgreSQL schema.
+  - A dedicated Redis connection is available for resource card state.
+  test_data:
+    requirement: Synthetic document normalization capability
+    verification: Controlled capability decisions
+  steps:
+  - order: 1
+    action: Discover the requirement and attempt to continue from its uncovered card.
+    expected: The requirement is uncovered and continuation is blocked.
+  - order: 2
+    action: "POST /api/skills/upload with a valid SKILL.md or ZIP. Confirm the returned ID as coverage for the existing requirement."
+    expected: The exact saved resource is present in the authorized catalog and is displayed as user-confirmed coverage for that requirement.
+  - order: 3
+    action: After automatic card refresh, confirm that continuation is blocked until binding, then persist an enabled binding and continue.
+    expected: Accepted coverage points to the saved resource. Continuation hands off the user-confirmed and bound original requirement to generation.
+  expected_results:
+  - The saved resource covers the original requirement by ID without additional retrieval or capability verification.
+  - Persisted enabled binding permits the generation handoff.
+  forbidden_side_effects:
+  - Saving a resource alone leaves the requirement uncovered. Confirming coverage never binds the resource.
+  integration_boundary:
+  - Real creation and binding HTTP handlers, authorized catalog, versioned resource flow, PostgreSQL and Redis. Identity and model decisions are controlled.
+  observations:
+  - Receipt ID, catalog and displayed resource references, card coverage, binding gate and continuation result.
+  cleanup:
+  - Release only the case-owned schema, Redis keys, Skill files and any MCP listener.
+  acceptance:
+  - id: AC-RESOURCE-RESUME
+    description: A resource added for a single uncovered requirement is confirmed by the user and explicitly bound before continuation.
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

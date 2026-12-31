@@ -7,7 +7,7 @@ import os
 from dataclasses import asdict, replace
 
 import pytest
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal, SandboxRunRecord
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal, SandboxRunRecord
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 

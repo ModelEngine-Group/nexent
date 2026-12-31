@@ -2,11 +2,13 @@
 
 import { defineConfig } from "vitest/config";
 import { fileURLToPath, URL } from "node:url";
+import { spaTestAliases } from "./spa/aliases.mjs";
 
 export default defineConfig({
   oxc: { jsx: { runtime: "automatic" } },
   resolve: {
     alias: [
+      ...spaTestAliases,
       {
         find: /^@\/app\//,
         replacement: fileURLToPath(new URL("./app/[locale]/", import.meta.url)),

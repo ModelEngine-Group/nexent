@@ -26,8 +26,7 @@ def test_trajectory_mounts_use_fixed_container_root(tmp_path, app, override_sour
     source_deploy = Path(__file__).resolve().parents[3] / "deploy"
     compose = tmp_path / "deploy/docker/compose"
     compose.mkdir(parents=True)
-    for name in (app, "docker-compose-ops.yml"):
-        shutil.copyfile(source_deploy / "docker/compose" / name, compose / name)
+    shutil.copyfile(source_deploy / "docker/compose" / app, compose / app)
 
     env_dir = tmp_path / "deploy/env"
     env_dir.mkdir()
@@ -58,7 +57,7 @@ def test_trajectory_mounts_use_fixed_container_root(tmp_path, app, override_sour
     services = json.loads(result.stdout)["services"]
 
     source = tmp_path / "data/trajectory"
-    for service in ("nexent-config", "nexent-runtime", "nexent-ops"):
+    for service in ("nexent-management", "nexent-runtime", "nexent-ops"):
         config = services[service]
         configured_root = config["environment"].get("TRAJECTORY_ROOT_DIR")
         mounts = [mount["target"] for mount in config["volumes"]

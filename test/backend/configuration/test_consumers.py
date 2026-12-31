@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from contracts.errors.exceptions import AppException, TenantResourceLimitError
 
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
@@ -38,7 +38,7 @@ async def test_knowledge_upload_uses_one_snapshot_for_bytes_and_error(mocker):
 
 
 def test_evaluation_upload_uses_current_database_limit(mocker):
-    from management.api.evaluation import evaluation_set
+    from management.api.evaluation import set as evaluation_set
 
     mocker.patch.object(
         evaluation_set,
@@ -74,19 +74,19 @@ def test_conversation_creation_uses_refreshed_limit(mocker):
 
 def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
     from contracts.constants.constants import MESSAGE_ROLE
-    from contracts.conversation import MessageSource
-    from management.db.conversation import repository
+    from contracts.conversation.messages import MessageSource
+    from infrastructure.rdb import conversation_message_write
 
     session = Mock()
     session.scalar.return_value = 1
     getter = mocker.patch.object(
-        repository,
+        conversation_message_write,
         "get_config_snapshot",
         return_value=_snapshot(MAX_CONVERSATION_TURNS=1),
     )
 
     with pytest.raises(AppException) as error:
-        repository._enforce_conversation_turn_limit(
+        conversation_message_write.enforce_conversation_turn_limit(
             session, 42, MESSAGE_ROLE["USER"], "user-1"
         )
 
@@ -99,7 +99,7 @@ def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
     getter.assert_called_once_with()
 
     session.scalar.return_value = 0
-    repository._enforce_conversation_turn_limit(
+    conversation_message_write.enforce_conversation_turn_limit(
         session, 42, MESSAGE_ROLE["USER"], "user-1"
     )
 
@@ -110,7 +110,7 @@ def test_conversation_turn_limit_boundaries_and_bypasses(mocker):
         (MESSAGE_ROLE["USER"], None, MessageSource.CHAT),
     ):
         session.scalar.return_value = 1
-        repository._enforce_conversation_turn_limit(
+        conversation_message_write.enforce_conversation_turn_limit(
             session, 42, role, user_id, source
         )
     getter.assert_not_called()
@@ -137,7 +137,7 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
 
 
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
-    from management.services.model import run_bindings
+    from tools.snapshot import model_bindings as agent_model_catalog
 
     main_record = {
         "model_id": None,
@@ -145,16 +145,16 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
         "model_factory": "openai",
         "model_name": "model",
     }
-    mocker.patch.object(run_bindings, "get_model_records", return_value=[])
+    mocker.patch.object(agent_model_catalog, "get_model_records", return_value=[])
     mocker.patch.object(
-        run_bindings.tenant_config_manager,
-        "get_model_config",
+        agent_model_catalog,
+        "get_bound_model",
         return_value=main_record,
     )
-    mocker.patch.object(run_bindings, "restore_model_snapshot", return_value=None)
-    mocker.patch.object(run_bindings, "resolve_prompt_cache_profile", return_value=None)
+    mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=None)
+    mocker.patch.object(agent_model_catalog, "resolve_prompt_cache_profile", return_value=None)
     getter = mocker.patch.object(
-        run_bindings,
+        agent_model_catalog,
         "get_config_snapshot",
         side_effect=[
             _snapshot(LLM_INCLUDE_LOGPROBS=True),
@@ -162,8 +162,8 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
         ],
     )
 
-    enabled = await run_bindings.create_model_config_list("tenant-1")
-    disabled = await run_bindings.create_model_config_list("tenant-1")
+    enabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
+    disabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
 
     assert [item.extra_body for item in enabled] == [{"logprobs": True}] * 2
     assert [item.extra_body for item in disabled] == [None, None]
@@ -171,7 +171,7 @@ async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
 
 
 async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
-    from management.services.model import run_bindings
+    from tools.snapshot import model_bindings as agent_model_catalog
     from test.sdk.core.model_service.conftest import (
         openai_profile as resolved_profile_fixture,
     )
@@ -184,20 +184,20 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         "api_key": "",
         "http_headers": {},
     }
-    mocker.patch.object(run_bindings, "get_model_records", return_value=[main_record])
+    mocker.patch.object(agent_model_catalog, "get_model_records", return_value=[main_record])
     mocker.patch.object(
-        run_bindings.tenant_config_manager,
-        "get_model_config",
+        agent_model_catalog,
+        "get_bound_model",
         return_value=main_record,
     )
-    mocker.patch.object(run_bindings, "restore_model_snapshot", return_value=snapshot)
-    mocker.patch("infrastructure.agent_model_config.restore_model_snapshot", return_value=snapshot)
+    mocker.patch.object(agent_model_catalog, "restore_model_snapshot", return_value=snapshot)
+    mocker.patch("tools.snapshot.model_bindings.restore_model_snapshot", return_value=snapshot)
     mocker.patch(
-        "infrastructure.model_adapter.project_saved_outlet",
+        "nexent.core.model_service.adapters.factory.project_saved_outlet",
         return_value={"reasoning_capability": None},
     )
     mocker.patch.object(
-        run_bindings,
+        agent_model_catalog,
         "get_config_snapshot",
         side_effect=[
             _snapshot(LLM_INCLUDE_LOGPROBS=True),
@@ -205,8 +205,8 @@ async def test_resolved_model_bindings_capture_current_logprobs_flag(mocker):
         ],
     )
 
-    enabled = await run_bindings.create_model_config_list("tenant-1")
-    disabled = await run_bindings.create_model_config_list("tenant-1")
+    enabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
+    disabled = agent_model_catalog.load_agent_model_catalog("tenant-1")
 
     assert {item.cite_name: item.extra_body for item in enabled} == {
         "model": None,

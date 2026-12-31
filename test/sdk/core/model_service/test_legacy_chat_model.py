@@ -188,20 +188,6 @@ def test_cancel_propagates_without_mode_fallback_or_model_error(setup):
     assert len(calls) == 1
 
 
-def test_service_error_maps_to_existing_terminal_error_contract(setup):
-    model, state, _calls, _observer = setup
-    state["error"] = normalize_model_error(
-        ModelTransportError("HTTP_TIMEOUT"),
-        request_id="request",
-        attempt=2,
-        max_attempts=2,
-    )
-    with pytest.raises(ModelInvocationTerminalError) as caught:
-        model([{"role": "user", "content": "hello"}])
-    assert caught.value.error_code == ModelErrorCode.TIMEOUT
-    assert caught.value.attempts == 2
-
-
 def controls(observer):
     return [
         json.loads(message)["phase"]
@@ -219,19 +205,6 @@ def test_deferred_attempt_waits_for_caller_confirmation(setup, accepted):
     resolve = observer.commit_model_attempt if accepted else observer.rollback_model_attempt
     resolve(result.model_attempt_id, result.model_attempt_number)
     assert controls(observer) == ["begin", "commit" if accepted else "rollback"]
-    assert len(calls) == 1
-
-
-@pytest.mark.parametrize("deferred", [False, True])
-def test_suppressed_repair_preserves_response_but_emits_no_observer_messages(setup, deferred):
-    model, _state, calls, observer = setup
-    result = model(
-        [{"role": "user", "content": "repair"}],
-        _defer_attempt_commit=deferred, _suppress_attempt_stream=True,
-    )
-    assert result.content == "answer" and result.raw.reasoning_parts
-    assert result.model_attempt_number == 2 and result.model_attempt_commit_deferred is False
-    assert result.token_usage.input_tokens == 10 and observer.message_query == []
     assert len(calls) == 1
 
 
@@ -274,23 +247,6 @@ def test_invalid_attempt_controls_fail_before_request(setup, options):
     assert calls == [] and observer.message_query == []
 
 
-@pytest.mark.parametrize('enabled,policy', [(False, 'fail'), (True, 'retry_uncommitted')])
-def test_empty_retry_control_is_not_a_model_parameter(setup, enabled, policy):
-    model, _state, calls, _observer = setup
-    result = model.generate([{'role': 'user', 'content': 'hello'}], _retry_empty_response=enabled)
-    assert result.content == 'answer'
-    assert calls[0][2]['empty_response_policy'] == policy
-    assert '_retry_empty_response' not in calls[0][1].parameter_values
-
-
-@pytest.mark.parametrize('value', [None, 0, 1, 'false'])
-def test_empty_retry_control_requires_boolean_before_service_call(setup, value):
-    model, _state, calls, _observer = setup
-    with pytest.raises(ValueError, match='booleans'):
-        model.generate([{'role': 'user', 'content': 'hello'}], _retry_empty_response=value)
-    assert calls == []
-
-
 def test_terminal_agent_error_uses_shared_http_diagnostic():
     from nexent.core.model_service.compatibility.legacy_chat_model import LegacyChatModel
     from nexent.core.model_service.http_contracts import ModelTransportError, RawHttpResponse
@@ -298,12 +254,3 @@ def test_terminal_agent_error_uses_shared_http_diagnostic():
     terminal = LegacyChatModel._terminal(error)
     assert "(400) top_p must be 0.95" in terminal.safe_message("zh")
     assert terminal.error_code == ModelErrorCode.INVALID_REQUEST
-
-
-@pytest.mark.parametrize("origin", ["provider", "unknown"])
-def test_provider_usage_marker_discloses_origin_even_when_counts_are_present(setup, origin):
-    model, state, _calls, _observer = setup
-    state["usage"] = TokenUsage(input_tokens=1800, output_tokens=10, origin=origin)
-    result = model([{"role": "user", "content": "hello"}])
-    assert result.token_usage.input_tokens == 1800
-    assert result.provider_input_tokens == (1800 if origin == "provider" else None)

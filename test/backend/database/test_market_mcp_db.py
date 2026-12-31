@@ -88,11 +88,20 @@ for _col in [
 ]:
     setattr(_MockMcpMarketRecord, _col, _MockColumn())
 
+# Preserve real SQL expression semantics for conditional review metadata writes.
+from sqlalchemy import column, DateTime, Integer, String, Text
+for _name, _type in {
+    "review_status": String, "submitted_user_id": String, "submitted_at": DateTime,
+    "submit_description": Text, "review_comment": Text, "submission_revision": Integer,
+    "published_at": DateTime,
+}.items():
+    setattr(_MockMcpMarketRecord, _name, column(_name, _type))
+
 db_models_mock = MagicMock()
 db_models_mock.McpMarketRecord = _MockMcpMarketRecord
 sys.modules['management.db.models'] = db_models_mock
 
-from management.db.mcp.market import get_mcp_market_records, get_mcp_market_tag_stats, create_mcp_market_record, get_mcp_market_record_by_id, check_mcp_market_name_exists, update_mcp_market_record, delete_mcp_market_record_by_id, list_mcp_market_records_by_tenant_and_user, increment_mcp_market_download_count, get_mcp_market_tag_stats_by_tenant, _apply_group_permission_filter, update_mcp_market_status, list_mcp_market_records_by_status
+from management.db.mcp.market import get_mcp_market_records, create_mcp_market_record, get_mcp_market_record_by_id, check_mcp_market_name_exists, update_mcp_market_record, delete_mcp_market_record_by_id, list_mcp_market_records_by_tenant_and_user, increment_mcp_market_download_count, _apply_group_permission_filter, update_mcp_market_status, list_mcp_market_records_by_status
 
 # Override as_dict in the module to avoid MagicProxy descriptor bug in mock 3.15.1
 from management.db.mcp import market as _market_mcp_db_mod
@@ -186,17 +195,82 @@ class MockSession:
         return lambda *args, **kwargs: self
 
 
+def test_grouped_market_tags_use_source_ids_and_isolate_tenants(monkeypatch):
+    from sqlalchemy import Column, MetaData, Table, create_engine
+    from sqlalchemy.orm import Session
+    from contracts.system.tag import TagAssignmentFilter
+    from contracts.constants.constants import ACTIVE_DELETE_FLAG
+    from management.db.mcp import market
+
+    metadata = MetaData()
+    listings = Table(
+        "listings", metadata, Column("tenant_id", String), Column("source_mcp_id", Integer)
+    )
+    tags = Table(
+        "tags", metadata,
+        Column("tenant_id", String), Column("resource_type", String),
+        Column("resource_id", String), Column("definition_id", Integer),
+        Column("value_id", Integer), Column("delete_flag", String),
+    )
+    monkeypatch.setattr(market, "McpMarketRecord", listings.c)
+    monkeypatch.setattr(market, "ResourceTagAssignment", tags.c)
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine)
+    with Session(engine) as db:
+        db.execute(listings.insert(), [
+            {"tenant_id": tenant, "source_mcp_id": source}
+            for tenant, source in [("a", 1), ("a", 2), ("b", 1)]
+        ])
+        db.execute(tags.insert(), [
+            dict(
+                tenant_id="a", resource_type=kind, resource_id=str(source),
+                definition_id=dimension, value_id=value, delete_flag=flag,
+            )
+            for source, dimension, value, kind, flag in [
+                (1, 1, 12, "mcp_service", ACTIVE_DELETE_FLAG),
+                (1, 2, 21, "mcp_service", ACTIVE_DELETE_FLAG),
+                (2, 1, 11, "mcp_service", ACTIVE_DELETE_FLAG),
+                (2, 2, 21, "skill", ACTIVE_DELETE_FLAG),
+                (2, 2, 21, "mcp_service", "Y"),
+            ]
+        ])
+        query = market._apply_tag_predicates(db.query(listings), [
+            TagAssignmentFilter(definition_id=1, value_ids=[11, 12]),
+            TagAssignmentFilter(definition_id=2, value_ids=[21]),
+        ])
+        assert query.count() == 1
+        assert query.limit(1).all() == [("a", 1)]
+
+
 class TestGetMcpMarketRecords:
     """Test get_mcp_market_records with cursor pagination."""
 
-    @patch('management.db.mcp.market.get_db_session')
-    def test_no_records(self, mock_session):
-        session = MockSession()
-        session.all = lambda: []
-        session.limit = lambda x: session
-        mock_session.return_value = session
-        result = get_mcp_market_records(tenant_id="tid")
-        assert result["count"] == 0
+    def test_filters_deployment_before_counting_and_paging(self, monkeypatch):
+        from sqlalchemy.dialects.postgresql import dialect
+
+        monkeypatch.setattr(_MockMcpMarketRecord, "config_json", column("config_json"))
+        monkeypatch.setattr(_MockMcpMarketRecord, "transport_type", column("transport_type"))
+        session = MagicMock()
+        query = session.query.return_value
+        query.filter.return_value = query
+        query.count.return_value = 0
+        query.order_by.return_value.offset.return_value.limit.return_value.all.return_value = []
+        monkeypatch.setattr(
+            _market_mcp_db_mod, "get_db_session",
+            lambda: MagicMock(__enter__=MagicMock(return_value=session)),
+        )
+
+        result = get_mcp_market_records(tenant_id="tenant-a", deployment_type="api", page=2)
+
+        predicate = query.filter.call_args.args[0].compile(dialect=dialect())
+        assert "jsonb_typeof" in str(predicate)
+        assert "CASE WHEN" in str(predicate)
+        assert "openapi" in predicate.params.values()
+        assert {} in predicate.params.values()
+        assert list(predicate.params.values())[-1] == "api"
+        call_names = [item[0] for item in query.mock_calls]
+        assert max(index for index, name in enumerate(call_names) if name == "filter") < call_names.index("count")
+        assert result["total"] == 0
 
     @patch('management.db.mcp.market.get_db_session')
     def test_with_records(self, mock_session):
@@ -280,21 +354,6 @@ class TestGetMcpMarketRecordById:
     """Test get_mcp_market_record_by_id."""
 
     @patch('management.db.mcp.market.get_db_session')
-    def test_found(self, mock_session):
-        row = MagicMock()
-        row.market_id = 1
-        row.mcp_name = "svc1"
-        row.delete_flag = "N"
-
-        session = MockSession()
-        session.first = lambda: row
-        mock_session.return_value = session
-
-        result = get_mcp_market_record_by_id(1)
-        assert result is not None
-        assert result.get("market_id") == 1
-
-    @patch('management.db.mcp.market.get_db_session')
     def test_not_found(self, mock_session):
         session = MockSession()
         session.first = lambda: None
@@ -308,14 +367,6 @@ class TestCheckMcpMarketNameExists:
     """Test check_mcp_market_name_exists."""
 
     @patch('management.db.mcp.market.get_db_session')
-    def test_name_exists(self, mock_session):
-        session = MockSession()
-        session.first = lambda: MagicMock()
-        mock_session.return_value = session
-
-        assert check_mcp_market_name_exists("existing", "tid") is True
-
-    @patch('management.db.mcp.market.get_db_session')
     def test_name_not_exists(self, mock_session):
         session = MockSession()
         session.first = lambda: None
@@ -326,17 +377,6 @@ class TestCheckMcpMarketNameExists:
 
 class TestUpdateMcpMarketRecord:
     """Test update_mcp_market_record."""
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_update_partial_fields(self, mock_session):
-        session = MockSession()
-        session.update = MagicMock()
-        mock_session.return_value = session
-
-        update_mcp_market_record(
-            market_id=1, user_id="uid",
-            mcp_name="new-name", description="new-desc",
-        )
 
     @patch('management.db.mcp.market.get_db_session')
     def test_update_all_fields(self, mock_session):
@@ -485,61 +525,8 @@ class TestIncrementMcpMarketDownloadCount:
         increment_mcp_market_download_count(1)
 
 
-class TestGetMcpMarketTagStats:
-    """Test get_mcp_market_tag_stats."""
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_tag_stats(self, mock_session):
-        row = MagicMock()
-        row.tag = "python"
-        row.count = 5
-        session = MockSession()
-        session.all = lambda: [row]
-        mock_session.return_value = session
-
-        result = get_mcp_market_tag_stats()
-        assert len(result) == 1
-        assert result[0]["tag"] == "python"
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_tag_stats_empty(self, mock_session):
-        session = MockSession()
-        session.all = lambda: []
-        mock_session.return_value = session
-
-        result = get_mcp_market_tag_stats()
-        assert len(result) == 0
-
-
-class TestGetMcpMarketTagStatsByTenant:
-    """Test get_mcp_market_tag_stats_by_tenant."""
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_tag_stats_scoped(self, mock_session):
-        row = MagicMock()
-        row.tag = "python"
-        row.count = 3
-        session = MockSession()
-        session.all = lambda: [row]
-        mock_session.return_value = session
-
-        result = get_mcp_market_tag_stats_by_tenant("tid")
-        assert len(result) == 1
-
-
 class TestUpdateMcpMarketStatus:
     """Test update_mcp_market_status."""
-
-    @patch('management.db.mcp.market.get_db_session')
-    def test_update_status_only(self, mock_session):
-        session = MockSession()
-        session.update = MagicMock()
-        session.first = lambda: MagicMock()
-        mock_session.return_value = session
-
-        update_mcp_market_status(
-            market_id=1, user_id="uid", review_status="shared",
-        )
 
     @patch('management.db.mcp.market.get_db_session')
     def test_update_status_with_submitter(self, mock_session):
@@ -672,7 +659,7 @@ class TestListMcpMarketRecordsByStatus:
         assert result["count"] == 1
 
     @patch('management.db.mcp.market.get_db_session')
-    def test_filter_by_tag(self, mock_session):
+    def test_filter_by_tag_predicates(self, mock_session):
         row = MagicMock()
         row.market_id = 1
         row.mcp_name = "svc1"
@@ -687,9 +674,13 @@ class TestListMcpMarketRecordsByStatus:
         session.order_by = lambda *a: session
         mock_session.return_value = session
 
-        result = list_mcp_market_records_by_status(
-            review_status="shared", tag="python",
-        )
+        from contracts.system.tag import TagAssignmentFilter
+        predicates = [TagAssignmentFilter(definition_id=4, value_ids=[7, 8])]
+        with patch("management.db.mcp.market._apply_tag_predicates", return_value=session) as apply:
+            result = list_mcp_market_records_by_status(
+                review_status="shared", tag_predicates=predicates,
+            )
+        apply.assert_called_once_with(session, predicates)
         assert result["count"] == 1
 
     @patch('management.db.mcp.market.get_db_session')

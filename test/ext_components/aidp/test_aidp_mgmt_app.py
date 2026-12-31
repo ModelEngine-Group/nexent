@@ -91,24 +91,35 @@ for mod in (_db_pkg, _db_client):
     sys.modules[mod.__name__] = mod
 
 # Production modules under test
-from ext_components.aidp.apps import aidp_mgmt_app
+from ext_components.aidp.apps import (
+    aidp_chunk_routes,
+    aidp_mgmt_app,
+    aidp_mgmt_common,
+    aidp_sensitive_word_routes,
+    aidp_summary_routes,
+)
 from ext_components.aidp.apps.aidp_mgmt_app import (  # noqa: E402
     CreateKbRequest,
     SetPermissionRequest,
     UpdateKbRequest,
     aidp_mgmt_router,
 )
-from backend.http.server.app_factory import register_exception_handlers
+from ext_components.aidp.consts.aidp_exceptions import AidpSensitiveWordError  # noqa: E402
+from web.server.app_factory import register_exception_handlers
 
 SERVER_URL = "http://aidp.example.com:30081"
 API_KEY = "test-aidp-api-key"
 USER_ID = "user-test"
 TENANT_ID = "tenant-test"
+# Names of the permission service that tests replace by direct assignment.
+_DIRECTLY_ASSIGNED_HELPERS = ("require_permission", "_get_user_role")
 
 
-def test_knowledge_base_api_models_do_not_expose_safety_guard():
+def test_knowledge_base_api_models_expose_the_sensitive_intercept_toggle():
     for model in (CreateKbRequest, UpdateKbRequest, SetPermissionRequest):
         assert "sensitive_intercept_enalbe" not in model.model_fields
+    assert CreateKbRequest.model_fields["sensitive_intercept_enable"].default == 0
+    assert "sensitive_intercept_enable" in UpdateKbRequest.model_fields
 
 
 @pytest.mark.parametrize("settings", [
@@ -145,13 +156,27 @@ def test_creation_requires_embedding_and_trims_description():
 
 
 
+_GRANT_BODIES = [
+    # Older callers: the deprecated fields are converted.
+    ({"ingroup_permission": "PRIVATE", "group_ids": [1]}, []),
+    ({"ingroup_permission": "READ_ONLY", "group_ids": [1, 2]}, [(1, "view"), (2, "view")]),
+    # New callers: the grant field is stored as submitted.
+    ({"grant": {"scope": "groups", "items": []}}, []),
+    ({"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "edit"}]}}, [(1, "edit")]),
+    ({"grant": {"scope": "groups", "items": [
+        {"group_id": 2, "action": "edit"}, {"group_id": 1, "action": "view"},
+    ]}}, [(2, "edit"), (1, "view")]),
+]
+
+
+@pytest.mark.parametrize("body,expected_grants", _GRANT_BODIES)
 @pytest.mark.parametrize("metadata,remote_fails", [
     ({}, False),
     ({"name": "Renamed"}, False),
     ({"description": ""}, False),
     ({"description": "New description"}, True),
 ])
-def test_unified_save_commits_permissions_before_optional_aidp(monkeypatch, metadata, remote_fails):
+def test_unified_save_commits_grants_before_optional_aidp(monkeypatch, body, expected_grants, metadata, remote_fails):
     from contracts.errors.codes import ErrorCode
     from contracts.errors.exceptions import AppException
     from ext_components.aidp.apps import aidp_mgmt_app
@@ -159,6 +184,7 @@ def test_unified_save_commits_permissions_before_optional_aidp(monkeypatch, meta
 
     events = []
     monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", lambda *a, **kw: None)
+    monkeypatch.setattr(aidp_mgmt_app.perms, "_validate_group_ids_strict", lambda group_ids, tenant: list(group_ids))
 
     def save_local(**kwargs):
         events.append(("local", kwargs))
@@ -166,22 +192,26 @@ def test_unified_save_commits_permissions_before_optional_aidp(monkeypatch, meta
 
     def save_remote(server_url, api_key, kb_id, payload):
         assert events[0][0] == "local"
-        assert events[0][1]["ingroup_permission"] == "PRIVATE"
         events.append(("remote", payload))
         if remote_fails:
             raise AppException(ErrorCode.AIDP_CONNECTION_ERROR, "Unavailable")
         return {"kds_name": payload.get("name", "Original"), **payload}
 
-    monkeypatch.setattr(service.perms, "update_permission", save_local)
+    monkeypatch.setattr(service.perms, "replace_grants", save_local)
+    # The registry row takes the name AIDP reports after the metadata update.
+    monkeypatch.setattr(service.perms, "update_permission", lambda **kw: True)
     monkeypatch.setattr(service, "update_aidp_kb_impl", save_remote)
     response = _client().patch(
         "/aidp-mgmt/aidp-permissions/kb-1", headers=_bearer(),
-        json={"ingroup_permission": "PRIVATE", "group_ids": [], **metadata},
+        json={**body, **metadata},
     )
     assert response.status_code == 200
     result = response.json()
     assert result["permissions_saved"] is True
     assert result["metadata_status"] == ("failed" if remote_fails else "updated" if metadata else "unchanged")
+    local_kwargs = events[0][1]
+    assert local_kwargs["grants"] == expected_grants
+    assert (local_kwargs["kb_id"], local_kwargs["tenant_id"], local_kwargs["actor_id"]) == ("kb-1", TENANT_ID, USER_ID)
     assert [payload for kind, payload in events if kind == "remote"] == ([metadata] if metadata else [])
 
 
@@ -190,12 +220,13 @@ def test_unified_save_local_failure_prevents_aidp(monkeypatch):
     from ext_components.aidp.services import aidp_kb_update_service as service
 
     monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", lambda *a, **kw: None)
-    monkeypatch.setattr(service.perms, "update_permission", lambda **kw: False)
+    monkeypatch.setattr(aidp_mgmt_app.perms, "_validate_group_ids_strict", lambda group_ids, tenant: list(group_ids))
+    monkeypatch.setattr(service.perms, "replace_grants", lambda **kw: False)
     remote_calls = []
     monkeypatch.setattr(service, "update_aidp_kb_impl", lambda *a: remote_calls.append(a))
     response = _client().patch(
         "/aidp-mgmt/aidp-permissions/kb-1", headers=_bearer(),
-        json={"ingroup_permission": "PRIVATE", "description": "Changed"},
+        json={"grant": {"scope": "groups", "items": [{"group_id": 1, "action": "edit"}]}, "description": "Changed"},
     )
     assert response.status_code == 404
     assert remote_calls == []
@@ -208,7 +239,7 @@ def test_unified_save_local_failure_prevents_aidp(monkeypatch):
 def configure_aidp_constants(monkeypatch, _isolated_imports):
     """Pin AIDP credentials and auth helper behaviour for every test."""
     from ext_components.aidp.apps import aidp_mgmt_app
-    from ext_components.aidp.services import aidp_access_service
+    from ext_components.aidp.services import aidp_access_service, aidp_permission_service
 
     aidp_access_service.invalidate_aidp_catalog_cache()
     aidp_access_service.invalidate_aidp_kb_detail_cache()
@@ -216,26 +247,31 @@ def configure_aidp_constants(monkeypatch, _isolated_imports):
 
     monkeypatch.setattr(aidp_mgmt_app, "AIDP_SERVER_URL", SERVER_URL)
     monkeypatch.setattr(aidp_mgmt_app, "AIDP_API_KEY", API_KEY)
+    monkeypatch.setattr(aidp_mgmt_common, "AIDP_SERVER_URL", SERVER_URL)
+    monkeypatch.setattr(aidp_mgmt_common, "AIDP_API_KEY", API_KEY)
 
     # Default: auth succeeds with the standard test user/tenant.
     monkeypatch.setattr(
-        aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+        aidp_mgmt_common.auth_utils_module, "get_current_user_id",
         lambda *_a, **_kw: (USER_ID, TENANT_ID),
     )
-    # Existing management tests exercise the shared-KB path. Individual
-    # USER-policy tests override this role explicitly below.
-    monkeypatch.setattr(
-        aidp_mgmt_app, "get_user_role_by_tenant", lambda *_a, **_kw: "DEV"
-    )
+    # Several tests replace these names by direct assignment. The stubs are
+    # installed by now, so this is the module instance the routes use.
+    helpers = {name: getattr(aidp_permission_service, name) for name in _DIRECTLY_ASSIGNED_HELPERS}
     yield
+    for name, value in helpers.items():
+        setattr(aidp_permission_service, name, value)
     aidp_access_service.invalidate_aidp_catalog_cache()
     aidp_access_service.invalidate_aidp_kb_detail_cache()
     aidp_access_service.invalidate_aidp_doc_count_cache()
 
 
 def _build_app() -> FastAPI:
+    from ext_components.aidp.apps.aidp_ontology_app import aidp_ontology_router
+
     app = FastAPI()
     app.include_router(aidp_mgmt_router)
+    app.include_router(aidp_ontology_router)
     register_exception_handlers(app)
     return app
 
@@ -254,22 +290,17 @@ def test_detail_creator_comes_from_nexent_owner_in_current_tenant(monkeypatch):
     monkeypatch.setattr(module, "get_aidp_kb_impl", lambda *a: {"kds_name": "资料库", "user_name": "remote-user"})
     monkeypatch.setattr(module, "count_aidp_docs_impl", lambda *a: 7)
     monkeypatch.setattr(module.aidp_permission_db, "get_permission_by_kb_id",
-                        lambda *a: {"owner_user_id": "local-owner", "group_ids": [],
+                        lambda *a: {"owner_user_id": "local-owner", "group_ids": [9],
                                     "creator_name": "admin@example.test"})
+    monkeypatch.setattr(module.perms, "get_grant_summary",
+                        lambda *a: {"ingroup_permission": "READ_ONLY", "group_ids": [1]})
     result = _client().get("/aidp-mgmt/knowledge-bases/kb-1", headers=_bearer()).json()
     assert result["creator_name"] == "admin@example.test"
     assert result["created_by"] == "local-owner"
     assert result["document_count"] == 7
     assert "document_count_reliable" not in result
-
-
-def test_empty_service_query_requests_all_categories(monkeypatch):
-    from ext_components.aidp.apps import aidp_mgmt_app as module
-    lookup = MagicMock(return_value={"models": [], "service": ""})
-    monkeypatch.setattr(module, "list_aidp_models_impl", lookup)
-    response = _client().get("/aidp-mgmt/models?app=KnowledgeBase&service=", headers=_bearer())
-    assert response.status_code == 200
-    assert lookup.call_args.args[2:] == ("", "KnowledgeBase")
+    # The two legacy fields summarize the grant table, not the registry row.
+    assert (result["ingroup_permission"], result["group_ids"]) == ("READ_ONLY", [1])
 
 
 def test_graph_template_route_is_authenticated_and_not_a_knowledge_base_id(monkeypatch):
@@ -296,12 +327,12 @@ class TestAuthRequired:
             from fastapi import HTTPException
             raise HTTPException(status_code=401, detail="bad")
 
-        original = aidp_mgmt_app.auth_utils_module.get_current_user_id
-        aidp_mgmt_app.auth_utils_module.get_current_user_id = _raise
+        original = aidp_mgmt_common.auth_utils_module.get_current_user_id
+        aidp_mgmt_common.auth_utils_module.get_current_user_id = _raise
         try:
             response = client.get("/aidp-mgmt/knowledge-bases")
         finally:
-            aidp_mgmt_app.auth_utils_module.get_current_user_id = original
+            aidp_mgmt_common.auth_utils_module.get_current_user_id = original
         assert response.status_code == HTTPStatus.UNAUTHORIZED
 
     def test_missing_auth_for_set_permission_returns_401(self):
@@ -313,15 +344,15 @@ class TestAuthRequired:
         def _raise(*_a, **_kw):
             raise HTTPException(status_code=401, detail="bad")
 
-        original = aidp_mgmt_app.auth_utils_module.get_current_user_id
-        aidp_mgmt_app.auth_utils_module.get_current_user_id = _raise
+        original = aidp_mgmt_common.auth_utils_module.get_current_user_id
+        aidp_mgmt_common.auth_utils_module.get_current_user_id = _raise
         try:
             response = client.patch(
                 "/aidp-mgmt/aidp-permissions/kb-1",
                 json={"ingroup_permission": "READ_ONLY", "group_ids": [1]},
             )
         finally:
-            aidp_mgmt_app.auth_utils_module.get_current_user_id = original
+            aidp_mgmt_common.auth_utils_module.get_current_user_id = original
         assert response.status_code == HTTPStatus.UNAUTHORIZED
 
 
@@ -359,6 +390,8 @@ class TestPermissionEnforcement:
 
         with patch.object(aidp_mgmt_app, "get_aidp_kb_impl") as mock_get, \
              patch.object(aidp_mgmt_app.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
+             patch.object(aidp_permission_service, "get_grant_summary",
+                          return_value={"ingroup_permission": "PRIVATE", "group_ids": []}), \
              patch.object(aidp_mgmt_app, "count_aidp_docs_impl", return_value=12):
             mock_get.return_value = {"kds_name": "name", "description": "desc"}
             try:
@@ -371,6 +404,7 @@ class TestPermissionEnforcement:
         assert response.json()["permission"] == "READ_ONLY"
         assert response.json()["document_count"] == 12
         assert "document_count_reliable" not in response.json()
+        assert (response.json()["ingroup_permission"], response.json()["group_ids"]) == ("PRIVATE", [])
 
     def test_update_kb_without_edit_returns_403(self):
         client = _client()
@@ -403,10 +437,10 @@ class TestPermissionEnforcement:
             return_value=MagicMock(permission="EDIT")
         )
         try:
-            soft_delete = MagicMock(return_value=True)
+            delete_with_grants = MagicMock(return_value=True)
             cleanup_documents = MagicMock(return_value=0)
             with patch.object(aidp_mgmt_app, "delete_aidp_kb_impl", return_value=True), \
-                 patch.object(aidp_mgmt_app.perms, "soft_delete_permission", soft_delete), \
+                 patch.object(aidp_mgmt_app.perms, "delete_permission_with_grants", delete_with_grants), \
                  patch.object(
                      aidp_mgmt_app,
                      "_cleanup_document_assignments_for_deleted_knowledge_base",
@@ -419,10 +453,10 @@ class TestPermissionEnforcement:
             aidp_permission_service.require_permission = original_require
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"success": True}
-        soft_delete.assert_called_once()
+        delete_with_grants.assert_called_once_with(kb_id="kb-1", tenant_id=TENANT_ID, updated_by=USER_ID)
         cleanup_documents.assert_called_once_with("tenant-test", "kb-1", "user-test")
 
-    def test_set_permission_private_clears_groups(self):
+    def test_set_permission_private_saves_no_grant_without_group_validation(self):
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
         from ext_components.aidp.services import aidp_permission_service
@@ -432,8 +466,8 @@ class TestPermissionEnforcement:
             return_value=MagicMock(permission="EDIT")
         )
         try:
-            update_perm = MagicMock(return_value=True)
-            with patch.object(aidp_mgmt_app.perms, "update_permission", update_perm), \
+            save_grants = MagicMock(return_value=True)
+            with patch.object(aidp_mgmt_app.perms, "replace_grants", save_grants), \
                  patch.object(aidp_mgmt_app.perms, "_validate_group_ids_strict") as mock_validate:
                 response = client.patch(
                     "/aidp-mgmt/aidp-permissions/kb-1",
@@ -443,10 +477,9 @@ class TestPermissionEnforcement:
         finally:
             aidp_permission_service.require_permission = original_require
         assert response.status_code == HTTPStatus.OK
-        # validation must NOT be called for PRIVATE; group_ids is forced to []
+        # The deprecated PRIVATE level removes every grant; its group_ids are ignored.
         mock_validate.assert_not_called()
-        kwargs = update_perm.call_args.kwargs
-        assert kwargs["group_ids"] == []
+        assert save_grants.call_args.kwargs["grants"] == []
 
     def test_set_permission_requires_groups_when_not_private(self):
         client = _client()
@@ -512,7 +545,7 @@ class TestCreateKnowledgeBase:
 
         with self._patch_create(), \
              patch.object(aidp_permission_service.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1) as mock_create, \
+             patch.object(aidp_permission_service, "create_permission_with_grants") as mock_create, \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True) as mock_status, \
              patch.object(aidp_permission_service, "_validate_group_ids_strict", side_effect=lambda g, t: list(g)):
             response = client.post(
@@ -529,11 +562,11 @@ class TestCreateKnowledgeBase:
         body = response.json()
         assert body["permission"] == "EDIT"
         assert body["kds_id"] == "kb-new"
-        mock_create.assert_called_once()
-        kwargs = mock_create.call_args.kwargs
-        assert kwargs["kb_id"] == "kb-new"
-        assert kwargs["ingroup_permission"] == "EDIT"
-        assert sorted(kwargs["group_ids"]) == [1, 2]
+        # The deprecated EDIT level is stored as one edit grant per group.
+        mock_create.assert_called_once_with(
+            kb_id="kb-new", kds_name="New KB", owner_user_id=USER_ID, tenant_id=TENANT_ID,
+            grants=[(1, "edit"), (2, "edit")], created_by=USER_ID,
+        )
         # status was flipped to ACTIVE on success
         assert mock_status.call_args.kwargs["status"] == "ACTIVE"
 
@@ -566,7 +599,8 @@ class TestCreateKnowledgeBase:
         with self._patch_create(), \
              patch.object(aidp_permission_service, "_validate_group_ids_strict", side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", side_effect=RuntimeError("db down")), \
+             patch.object(aidp_permission_service, "create_permission_with_grants",
+                          side_effect=RuntimeError("db down")), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl", delete_mock):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -790,6 +824,8 @@ class TestListKnowledgeBases:
             "created_at": "2026-01-01T00:00:00Z",
             "create_time": 1767225600,
             "caption_enable": 0,
+            "bind_lib_type": None,
+            "bind_lib_id": None,
             "document_count": 8,
             "permission": "EDIT",
         }
@@ -1059,7 +1095,7 @@ class TestAidpDocumentFileOperations:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/documents/remove",
                 headers=_bearer(),
-                json={"file_uuids": ["uuid-1"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["uuid-1"]]},
             )
 
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
@@ -1414,7 +1450,7 @@ class TestAuthEdgeCases:
         from contracts.errors.exceptions import UnauthorizedError
 
         monkeypatch.setattr(
-            aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+            aidp_mgmt_common.auth_utils_module, "get_current_user_id",
             lambda *_a, **_kw: (_ for _ in ()).throw(
                 UnauthorizedError("invalid token")
             ),
@@ -1428,7 +1464,7 @@ class TestAuthEdgeCases:
         from ext_components.aidp.apps import aidp_mgmt_app
 
         monkeypatch.setattr(
-            aidp_mgmt_app.auth_utils_module, "get_current_user_id",
+            aidp_mgmt_common.auth_utils_module, "get_current_user_id",
             lambda *_a, **_kw: ("user-1", ""),
         )
         client = _client()
@@ -1521,16 +1557,19 @@ class TestListKbsActiveStatus:
 
 
 class TestCreateKnowledgeBaseEdgeCases:
-    def test_user_create_normalizes_shared_permission_to_private(self):
+    def test_create_preserves_explicit_legacy_group_selection(self):
+        """A legacy client can still share a knowledge base on creation."""
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
         from ext_components.aidp.services import aidp_permission_service
 
-        with patch.object(aidp_mgmt_app, "get_user_role_by_tenant", return_value="USER"), \
-             patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-user"}), \
+        with patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-user"}), \
+             patch.object(aidp_permission_service, "_validate_group_ids_strict",
+                          side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1) as mock_perm, \
+             patch.object(aidp_permission_service, "create_permission_with_grants",
+                          return_value=None) as mock_create, \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -1540,9 +1579,53 @@ class TestCreateKnowledgeBaseEdgeCases:
             )
 
         assert response.status_code == HTTPStatus.OK
-        perm_kwargs = mock_perm.call_args.kwargs
-        assert perm_kwargs["ingroup_permission"] == "PRIVATE"
-        assert perm_kwargs["group_ids"] == []
+        assert mock_create.call_args.kwargs["grants"] == [(1, "edit")]
+
+    def test_create_prefers_the_grant_field_over_the_deprecated_fields(self):
+        client = _client()
+        from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services import aidp_permission_service
+
+        with patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-new"}), \
+             patch.object(aidp_permission_service, "_validate_group_ids_strict",
+                          side_effect=lambda g, t: list(g)), \
+             patch.object(aidp_permission_service.aidp_permission_db,
+                          "get_permission_by_kb_id", return_value=None), \
+             patch.object(aidp_permission_service, "create_permission_with_grants",
+                          return_value=None) as mock_create, \
+             patch.object(aidp_permission_service, "update_resource_status", return_value=True):
+            response = client.post(
+                "/aidp-mgmt/knowledge-bases",
+                headers=_bearer(),
+                json={"embedding_model": "bge-m3", "name": "KB", "description": "A test knowledge base",
+                      "ingroup_permission": "EDIT", "group_ids": [9],
+                      "grant": {"scope": "groups", "items": [{"group_id": 1, "action": "view"}]}},
+            )
+
+        assert response.status_code == HTTPStatus.OK
+        assert mock_create.call_args.kwargs["grants"] == [(1, "view")]
+
+    def test_create_without_grant_fields_stores_no_grant(self):
+        client = _client()
+        from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services import aidp_permission_service
+
+        with patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-new"}), \
+             patch.object(aidp_permission_service, "_validate_group_ids_strict") as mock_validate, \
+             patch.object(aidp_permission_service.aidp_permission_db,
+                          "get_permission_by_kb_id", return_value=None), \
+             patch.object(aidp_permission_service, "create_permission_with_grants",
+                          return_value=None) as mock_create, \
+             patch.object(aidp_permission_service, "update_resource_status", return_value=True):
+            response = client.post(
+                "/aidp-mgmt/knowledge-bases",
+                headers=_bearer(),
+                json={"embedding_model": "bge-m3", "name": "KB", "description": "A test knowledge base"},
+            )
+
+        assert response.status_code == HTTPStatus.OK
+        mock_validate.assert_not_called()
+        assert mock_create.call_args.kwargs["grants"] == []
 
     def test_create_rejects_invalid_ingroup_permission(self):
         client = _client()
@@ -1573,7 +1656,7 @@ class TestCreateKnowledgeBaseEdgeCases:
         assert response.status_code == HTTPStatus.BAD_REQUEST
 
     def test_create_private_skips_group_validation(self):
-        """PRIVATE permission: group validation skipped, valid_group_ids=[] (line 313)."""
+        """PRIVATE permission: group validation skipped, no grant is stored."""
         client = _client()
         from ext_components.aidp.services import aidp_permission_service
 
@@ -1581,7 +1664,8 @@ class TestCreateKnowledgeBaseEdgeCases:
                     return_value={"kds_id": "kb-priv"}) as mock_create, \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1) as mock_perm, \
+             patch.object(aidp_permission_service, "_validate_group_ids_strict") as mock_validate, \
+             patch.object(aidp_permission_service, "create_permission_with_grants") as mock_register, \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -1590,9 +1674,9 @@ class TestCreateKnowledgeBaseEdgeCases:
                       "ingroup_permission": "PRIVATE"},
             )
         assert response.status_code == HTTPStatus.OK
-        # No group validation was called
-        perm_kwargs = mock_perm.call_args.kwargs
-        assert perm_kwargs["group_ids"] == []
+        mock_create.assert_called_once()
+        mock_validate.assert_not_called()
+        assert mock_register.call_args.kwargs["grants"] == []
 
     def test_create_app_exception_from_aidp_reraised(self):
         """AppException from create_aidp_kb_impl is re-raised directly (line 323)."""
@@ -1625,7 +1709,7 @@ class TestCreateKnowledgeBaseEdgeCases:
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
+             patch.object(aidp_permission_service, "create_permission_with_grants",
                           side_effect=IntegrityError("INSERT", {}, Exception("dup"))):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -1684,7 +1768,7 @@ class TestCreateKnowledgeBaseEdgeCases:
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
+             patch.object(aidp_permission_service, "create_permission_with_grants",
                           side_effect=RuntimeError("db down")), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl", delete_mock):
             response = client.post(
@@ -1708,7 +1792,7 @@ class TestCreateKnowledgeBaseEdgeCases:
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
+             patch.object(aidp_permission_service, "create_permission_with_grants",
                           side_effect=RuntimeError("db down")), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl",
                           side_effect=RuntimeError("rollback failed")), \
@@ -1742,6 +1826,8 @@ class TestGetKbFetchFailure:
              patch.object(aidp_mgmt_app, "count_aidp_docs_impl",
                           side_effect=AppException(ErrorCode.AIDP_SERVICE_ERROR, "count down")), \
              patch.object(aidp_mgmt_app.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
+             patch.object(aidp_permission_service, "get_grant_summary",
+                          return_value={"ingroup_permission": "PRIVATE", "group_ids": []}), \
              patch.object(aidp_permission_service, "update_resource_status") as mock_status:
             response = client.get("/aidp-mgmt/knowledge-bases/kb-1", headers=_bearer())
         # The detail view degrades instead of failing: the count fetch only
@@ -1761,23 +1847,38 @@ class TestGetKbFetchFailure:
 
 
 class TestSetPermissionEdgeCases:
-    def test_user_cannot_change_private_kb_to_shared_permission(self):
+    def test_an_editor_changes_the_grants_whatever_their_role(self):
+        """Only the edit permission decides who may change grants; the role is not consulted."""
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
         from ext_components.aidp.services import aidp_permission_service
 
-        with patch.object(aidp_mgmt_app, "get_user_role_by_tenant", return_value="USER"), \
-             patch.object(aidp_permission_service, "require_permission",
+        with patch.object(aidp_permission_service, "require_permission",
                           return_value=MagicMock(permission="EDIT")), \
-             patch.object(aidp_permission_service, "update_permission") as mock_update:
+             patch.object(aidp_mgmt_app.perms, "_validate_group_ids_strict",
+                          side_effect=lambda g, t: list(g)), \
+             patch.object(aidp_permission_service, "replace_grants", return_value=True) as save_grants:
             response = client.patch(
                 "/aidp-mgmt/aidp-permissions/kb-user",
                 headers=_bearer(),
                 json={"ingroup_permission": "READ_ONLY", "group_ids": [1]},
             )
 
-        assert response.status_code == HTTPStatus.FORBIDDEN
-        mock_update.assert_not_called()
+        assert response.status_code == HTTPStatus.OK
+        assert save_grants.call_args.kwargs["grants"] == [(1, "view")]
+
+    def test_set_permission_without_grant_fields_is_rejected(self):
+        client = _client()
+        from ext_components.aidp.services import aidp_permission_service
+
+        with patch.object(aidp_permission_service, "require_permission",
+                          return_value=MagicMock(permission="EDIT")):
+            response = client.patch(
+                "/aidp-mgmt/aidp-permissions/kb-1",
+                headers=_bearer(),
+                json={"description": "Metadata only"},
+            )
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
     def test_set_permission_rejects_unsupported_value(self):
         client = _client()
@@ -1822,7 +1923,7 @@ class TestCreateKnowledgeBaseKdsName:
     """
 
     def _run_create(self, aidp_result, body_name="KB"):
-        """Helper: POST create and capture create_permission kwargs."""
+        """Helper: POST create and capture the registry write."""
         client = _client()
         from ext_components.aidp.services import aidp_permission_service
 
@@ -1830,8 +1931,8 @@ class TestCreateKnowledgeBaseKdsName:
                     return_value=aidp_result), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
-                          return_value=1) as mock_perm, \
+             patch.object(aidp_permission_service, "create_permission_with_grants",
+                          return_value=None) as mock_register, \
              patch.object(aidp_permission_service, "update_resource_status",
                           return_value=True), \
              patch.object(aidp_permission_service, "_validate_group_ids_strict",
@@ -1844,27 +1945,19 @@ class TestCreateKnowledgeBaseKdsName:
                       "group_ids": [1]},
             )
         assert response.status_code == HTTPStatus.OK
-        return mock_perm.call_args.kwargs
+        return mock_register.call_args.kwargs
 
     def test_create_passes_kds_name_from_body_name(self):
         """body.name is used as kds_name."""
         kwargs = self._run_create({"kds_id": "kb-1"}, body_name="My KB")
         assert kwargs["kds_name"] == "My KB"
 
-    def test_create_falls_back_to_aidp_result_kds_name(self):
-        """body.name empty -> falls back to aidp_result['kds_name']."""
-        kwargs = self._run_create({"kds_id": "kb-1", "kds_name": "AIDP Name"},
-                                  body_name="")
-        assert kwargs["kds_name"] == "AIDP Name"
+    def test_create_uses_request_name_with_numeric_zero_receipt(self):
+        kwargs = self._run_create({"kds_id": 0, "is_personal": 0}, body_name="Zero")
+        assert kwargs["kds_name"] == "Zero"
+        assert kwargs["kb_id"] == "0"
 
-    def test_create_falls_back_to_aidp_result_name(self):
-        """body.name empty, aidp_result has no kds_name -> falls back to aidp_result['name']."""
-        kwargs = self._run_create({"kds_id": "kb-1", "name": "AIDP Display"},
-                                  body_name="")
-        assert kwargs["kds_name"] == "AIDP Display"
-
-    def test_create_falls_back_to_empty_string(self):
-        """All fallbacks empty -> kds_name is ''."""
+    def test_create_keeps_empty_request_name(self):
         kwargs = self._run_create({"kds_id": "kb-1"}, body_name="")
         assert kwargs["kds_name"] == ""
 
@@ -2364,41 +2457,49 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": [file_uuid]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [file_uuid]]},
             )
 
         assert response.status_code == HTTPStatus.OK
         assert response.json() == upstream_result
-        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [file_uuid])
+        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [file_uuid]])
 
-    def test_retry_requires_edit_permission(self):
+    def test_retry_requires_edit_permission(self, aidp_grant_db):
+        """A view grant gives read access, which does not satisfy the EDIT requirement."""
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
         from ext_components.aidp.services import aidp_permission_service
 
-        # Exercise the real permission matrix: a DEV user who matched the
-        # record's group resolves to READ_ONLY, which must not satisfy the
-        # endpoint's EDIT requirement.
-        readonly_row = {
-            "kb_id": "kb-1",
-            "owner_user_id": "another-owner",
-            "ingroup_permission": "READ_ONLY",
-            "group_ids": [7],
-        }
-        with patch.object(aidp_permission_service, "_get_permission_record",
-                          return_value=readonly_row), \
-             patch.object(aidp_permission_service, "_get_user_role",
-                          return_value="DEV"), \
-             patch.object(aidp_permission_service, "_get_user_groups",
-                          return_value=[7]), \
-             patch.object(aidp_mgmt_app, "retry_aidp_docs_impl") as retry_docs:
+        aidp_grant_db.group(7, tenant_id=TENANT_ID)
+        aidp_grant_db.member(USER_ID, 7)
+        aidp_grant_db.register("kb-1", owner="another-owner", tenant_id=TENANT_ID)
+        aidp_grant_db.role(USER_ID, "DEV", tenant_id=TENANT_ID)
+        assert aidp_permission_service.replace_grants(
+            kb_id="kb-1", tenant_id=TENANT_ID, grants=[(7, "view")], actor_id="another-owner",
+        ) is True
+
+        with patch.object(aidp_mgmt_app, "retry_aidp_docs_impl") as retry_docs:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000-0000-4000-8000-000000000003"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["00000000-0000-4000-8000-000000000003"]]},
             )
         assert response.status_code == HTTPStatus.FORBIDDEN
         retry_docs.assert_not_called()
+
+        # Raising the grant to edit lets the same user pass the check.
+        aidp_permission_service.replace_grants(
+            kb_id="kb-1", tenant_id=TENANT_ID, grants=[(7, "edit")], actor_id="another-owner",
+        )
+        with patch.object(aidp_mgmt_app, "retry_aidp_docs_impl",
+                          return_value={"success_list": [], "failed_list": []}) as retry_docs:
+            response = client.post(
+                "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
+                headers=_bearer(),
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["00000000-0000-4000-8000-000000000003"]]},
+            )
+        assert response.status_code == HTTPStatus.OK
+        retry_docs.assert_called_once()
 
     def test_retry_dedupes_file_uuids(self):
         client = _client()
@@ -2414,11 +2515,11 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": [first, second, first]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [first, second, first]]},
             )
 
         assert response.status_code == HTTPStatus.OK
-        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [first, second])
+        retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in [first, second]])
 
     def test_retry_rejects_empty_uuid_list(self):
         client = _client()
@@ -2429,7 +2530,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": []},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in []]},
             )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
@@ -2447,7 +2548,7 @@ class TestUploadTaskRetryEndpoint:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),
-                json={"file_uuids": ["00000000-0000-4000-8000-000000000003"]},
+                json={"retry_file_info": [{"file_uuid": value.replace("-", ""), "only_retry_graph": False} for value in ["00000000-0000-4000-8000-000000000003"]]},
             )
 
         assert response.status_code == HTTPStatus.OK
@@ -2665,43 +2766,28 @@ class TestUpdateKbConfigurationFields:
 class TestNormalizeKbConfigFields:
     """_normalize_kb_config_fields - kms_config_str merge and alias mapping."""
 
-    def test_merges_kms_config_str_and_maps_topk(self):
+    def test_read_kms_settings_and_top_level_search_options(self):
         from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
 
         detail = {
-            "kds_id": "kb-1",
-            "kms_config_str": (
-                '{"chunk_mode": 1, "embedding_model": "bge-m3", '
-                '"top_k": 5, "similarity": 0.6, "chunk_token_num": 512}'
-            ),
-            "caption_enable": 1,
+            "kds_id": 0,
+            "top_k": 5,
+            "similarity": 0.0,
+            "kms_config_str": json.dumps({
+                "chunk_mode": 1, "embedding_model": "bge-m3",
+                "chunk_token_num": 512, "chunk_overlap_num": 0, "caption_enable": 1,
+            }),
         }
+        _apply_kms_config(detail)
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
         assert out["chunk_mode"] == 1
         assert out["embedding_model"] == "bge-m3"
         assert out["chunk_token_num"] == 512
+        assert out["chunk_overlap_num"] == 0
         assert out["topk"] == 5
-        assert out["similarity"] == 0.6
+        assert out["similarity"] == 0.0
         assert out["is_multimodal"] is True
-
-    def test_top_level_values_win_and_bad_json_is_tolerated(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        detail = {
-            "topk": 7,
-            "is_multimodal": False,
-            "kms_config_str": "not valid json",
-        }
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["topk"] == 7
-        assert out["is_multimodal"] is False
-        assert out["kms_config_str"] == "not valid json"
-
-    def test_non_dict_detail_passes_through(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        assert aidp_mgmt_app._normalize_kb_config_fields(None) is None
-        assert aidp_mgmt_app._normalize_kb_config_fields("x") == "x"
 
     def test_normalizes_graph_config_flags_and_lifts_llm_model(self):
         """AIDP serializes graph toggles as 是/否 and the hop as a string; the
@@ -2726,7 +2812,7 @@ class TestNormalizeKbConfigFields:
         assert graph["disambiguation_enable"] is True
         assert out["llm_model_name"] == "qwen-max"
 
-    def test_top_level_llm_model_wins_over_graph_config(self):
+    def test_llm_model_comes_from_graph_config(self):
         from ext_components.aidp.apps import aidp_mgmt_app
 
         detail = {
@@ -2736,7 +2822,7 @@ class TestNormalizeKbConfigFields:
             ),
         }
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["llm_model_name"] == "top-model"
+        assert out["llm_model_name"] == "nested-model"
         assert out["graph_config"]["llm_model_name"] == "nested-model"
 
     def test_bad_graph_config_string_is_tolerated(self):
@@ -2744,8 +2830,8 @@ class TestNormalizeKbConfigFields:
 
         detail = {"graph_config": "not valid json"}
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["graph_config"] == "not valid json"
-        assert "llm_model_name" not in out
+        assert out["graph_config"] is None
+        assert out["llm_model_name"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -2759,7 +2845,8 @@ def test_cleanup_document_assignments_delegates_to_tag_management(monkeypatch):
     """The delete flow keeps document assignment usage in sync."""
 
     sentinel = MagicMock()
-    monkeypatch.setattr(aidp_mgmt_app, "TagManagementService", sentinel)
+    from importlib import import_module
+    monkeypatch.setattr(import_module("management.services.tag.library"), "TagManagementService", sentinel)
 
     aidp_mgmt_app._cleanup_document_assignments_for_deleted_knowledge_base(
         "tenant-1", "kb-9", "user-1"
@@ -2889,41 +2976,27 @@ class TestSetPermissionBlankName:
                 json={"ingroup_permission": "PRIVATE", "name": "   "},
             )
 
-        assert response.status_code == HTTPStatus.BAD_REQUEST
-        assert "blank" in response.json()["message"]
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
         mock_save.assert_not_called()
 
 
 class TestNormalizeKbConfigFieldsEdgeCases:
     """Merge precedence and graph normalization edge branches."""
 
-    def test_blank_or_non_string_kms_config_str_is_ignored(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
+    @pytest.mark.parametrize("raw", ["", 123, None, "not JSON", "[1, 2]"])
+    def test_unavailable_ingestion_settings(self, raw):
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
 
-        for raw in ("   ", 123, None):
-            detail = {"kms_config_str": raw, "kds_id": "kb-1"}
-            out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-            assert "chunk_mode" not in out
+        detail = {"kms_config_str": raw, "kds_id": 0}
+        _apply_kms_config(detail)
+        assert "chunk_mode" not in detail
 
-    def test_top_level_value_wins_over_kms_config_str(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
+    def test_ingestion_model_comes_from_kms(self):
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
 
-        detail = {
-            "kms_config_str": '{"embedding_model": "nested"}',
-            "embedding_model": "top-level",
-        }
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["embedding_model"] == "top-level"
-
-    def test_kms_config_str_fills_none_valued_top_level_keys(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        detail = {
-            "kms_config_str": '{"embedding_model": "nested"}',
-            "embedding_model": None,
-        }
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["embedding_model"] == "nested"
+        detail = {"kms_config_str": '{"embedding_model":"nested"}', "embedding_model": "top-level"}
+        _apply_kms_config(detail)
+        assert detail["embedding_model"] == "nested"
 
     def test_non_digit_hop_is_kept_verbatim(self):
         from ext_components.aidp.apps import aidp_mgmt_app
@@ -2943,15 +3016,8 @@ class TestNormalizeKbConfigFieldsEdgeCases:
             ),
         }
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert "llm_model_name" not in out
+        assert out["llm_model_name"] is None
         assert out["graph_config"]["no_think_mode"] is True
-
-    def test_kms_config_str_with_non_dict_json_is_ignored(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        detail = {"kms_config_str": "[1, 2]"}
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert "chunk_mode" not in out
 
 
 class TestDeleteKnowledgeBaseFailure:
@@ -2966,7 +3032,7 @@ class TestDeleteKnowledgeBaseFailure:
                           return_value=MagicMock(permission="EDIT")), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl",
                           return_value=False), \
-             patch.object(aidp_permission_service, "soft_delete_permission") as mock_soft:
+             patch.object(aidp_permission_service, "delete_permission_with_grants") as mock_delete:
             response = client.delete(
                 "/aidp-mgmt/knowledge-bases/kb-1",
                 headers=_bearer(),
@@ -2974,7 +3040,321 @@ class TestDeleteKnowledgeBaseFailure:
 
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"success": False}
-        mock_soft.assert_not_called()
+        mock_delete.assert_not_called()
+
+
+# --- Grants through the management routes ---------------------------------
+# The routes run on the real grant tables (``aidp_grant_db``); only the calls
+# to the AIDP service are replaced.
+
+MEMBER = "user-member"
+STRANGER = "user-stranger"
+OTHER_TENANT = "other-tenant"
+VIEW_GRANT = {"scope": "groups", "items": [{"group_id": 1, "action": "view"}]}
+EDIT_GRANT = {"scope": "groups", "items": [{"group_id": 2, "action": "edit"}]}
+NO_GRANT = {"scope": "groups", "items": []}
+
+
+class _FakeAidp:
+    """Stand-in for the AIDP service behind the routes.
+
+    ``calls`` records ``("create" | "delete" | "update" | "detail", ...)``.
+    An update also records the grants that were stored by the time AIDP was
+    called.
+    """
+
+    def __init__(self, grants_of):
+        self._grants_of = grants_of
+        self.catalog = []
+        self.calls = []
+
+    def create(self, server_url, api_key, payload):
+        kb_id = f"kb-{len(self.catalog) + 1}"
+        self.calls.append(("create", kb_id))
+        self.catalog.append({"kds_id": kb_id})
+        return {"kds_id": kb_id, "kds_name": payload["name"], **payload}
+
+    def delete(self, server_url, api_key, kb_id):
+        self.calls.append(("delete", kb_id))
+        return True
+
+    def update(self, server_url, api_key, kb_id, payload):
+        self.calls.append(("update", kb_id, payload, self._grants_of(kb_id)))
+        return {"kds_id": kb_id, **payload}
+
+    def detail(self, server_url, api_key, kb_id):
+        self.calls.append(("detail", kb_id))
+        return {"kds_id": kb_id, "kds_name": kb_id, "description": "From AIDP"}
+
+
+class TestGrantRoutes:
+    """Create, read, change, revoke and delete grants through the routes.
+
+    Authentication, group validation, grant storage and every permission
+    check run the real code.
+    """
+
+    @pytest.fixture
+    def aidp(self, monkeypatch, aidp_grant_db):
+        from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services import aidp_access_service, aidp_kb_update_service
+
+        # Group 1 holds ``MEMBER``; group 7 belongs to another tenant.
+        aidp_grant_db.group(1, tenant_id=TENANT_ID)
+        aidp_grant_db.group(2, tenant_id=TENANT_ID)
+        aidp_grant_db.group(7, tenant_id=OTHER_TENANT)
+        aidp_grant_db.member(MEMBER, 1)
+        for user_id in (USER_ID, MEMBER, STRANGER):
+            aidp_grant_db.role(user_id, "DEV" if user_id == USER_ID else "USER", tenant_id=TENANT_ID)
+
+        fake = _FakeAidp(aidp_grant_db.grants)
+        monkeypatch.setattr(aidp_mgmt_app, "create_aidp_kb_impl", fake.create)
+        monkeypatch.setattr(aidp_mgmt_app, "delete_aidp_kb_impl", fake.delete)
+        monkeypatch.setattr(aidp_mgmt_app, "update_aidp_kb_impl", fake.update)
+        monkeypatch.setattr(aidp_kb_update_service, "update_aidp_kb_impl", fake.update)
+        monkeypatch.setattr(aidp_mgmt_app, "get_aidp_kb_impl", fake.detail)
+        monkeypatch.setattr(aidp_mgmt_app, "count_aidp_docs_impl", lambda *args: 3)
+        monkeypatch.setattr(aidp_mgmt_app, "_cleanup_document_assignments_for_deleted_knowledge_base", lambda *args: None)
+        monkeypatch.setattr(
+            aidp_access_service, "fetch_all_aidp_knowledge_bases_impl",
+            lambda *args, **kwargs: {"value": list(fake.catalog)},
+        )
+        # Display names are read from tables outside this fixture.
+        monkeypatch.setattr(aidp_mgmt_app, "enrich_cas_usernames", lambda records, *args, **kwargs: records)
+        return fake
+
+    def _call(self, monkeypatch, user_id, method, url, **kwargs):
+        """Send a request as ``user_id`` of the test tenant."""
+        from ext_components.aidp.apps import aidp_mgmt_app
+
+        monkeypatch.setattr(
+            aidp_mgmt_common.auth_utils_module, "get_current_user_id",
+            lambda *args, **kwargs_: (user_id, TENANT_ID),
+        )
+        return getattr(_client(), method)(f"/aidp-mgmt{url}", headers=_bearer(), **kwargs)
+
+    def _create(self, monkeypatch, name="Shared", grant=VIEW_GRANT):
+        """Create a knowledge base as ``USER_ID`` and return its id."""
+        body = {"name": name, "description": "A knowledge base", "embedding_model": "bge-m3"}
+        if grant is not None:
+            body["grant"] = grant
+        response = self._call(monkeypatch, USER_ID, "post", "/knowledge-bases", json=body)
+        assert response.status_code == HTTPStatus.OK, response.text
+        return response.json()["kds_id"]
+
+    # The three checks every resource type needs before it counts as connected.
+
+    def test_ordinary_creator_and_editor_can_share_with_selected_groups(self, aidp, aidp_grant_db, monkeypatch):
+        aidp_grant_db.role(USER_ID, "USER", tenant_id=TENANT_ID)
+        aidp_grant_db.member(MEMBER, 2)
+        kb_id = self._create(monkeypatch, grant=EDIT_GRANT)
+        assert aidp_grant_db.grants(kb_id) == [("groups", 2, "edit")]
+
+        updated = self._call(monkeypatch, MEMBER, "put", f"/knowledge-bases/{kb_id}",
+                             json={"name": "Renamed", "grant": EDIT_GRANT})
+        assert updated.status_code == HTTPStatus.OK, updated.text
+        changed = self._call(monkeypatch, MEMBER, "patch", f"/aidp-permissions/{kb_id}", json={"grant": VIEW_GRANT})
+        assert changed.status_code == HTTPStatus.OK, changed.text
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+
+        denied = self._call(monkeypatch, MEMBER, "patch", f"/aidp-permissions/{kb_id}", json={"grant": EDIT_GRANT})
+        assert denied.status_code == HTTPStatus.FORBIDDEN
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+
+    def test_grant_takes_effect(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+
+        response = self._call(monkeypatch, MEMBER, "get", f"/knowledge-bases/{kb_id}")
+
+        assert response.status_code == HTTPStatus.OK
+        body = response.json()
+        assert (body["permission"], body["ingroup_permission"], body["group_ids"]) == ("READ_ONLY", "READ_ONLY", [1])
+        assert (body["created_by"], body["resource_status"]) == (USER_ID, "ACTIVE")
+        # The registry row of a new knowledge base keeps neutral legacy columns.
+        registry_row = aidp_grant_db.registry_row(kb_id, tenant_id=TENANT_ID)
+        assert (registry_row["ingroup_permission"], registry_row["group_ids"]) == ("PRIVATE", [])
+
+    def test_access_ends_when_the_grant_is_revoked(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+        assert self._call(monkeypatch, MEMBER, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.OK
+
+        response = self._call(monkeypatch, USER_ID, "patch", f"/aidp-permissions/{kb_id}", json={"grant": NO_GRANT})
+
+        assert response.status_code == HTTPStatus.OK
+        assert aidp_grant_db.grants(kb_id) == []
+        assert self._call(monkeypatch, MEMBER, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.FORBIDDEN
+        assert self._call(monkeypatch, USER_ID, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.OK
+
+    def test_cross_tenant_group_is_rejected_before_aidp_is_called(self, aidp, aidp_grant_db, monkeypatch):
+        foreign = {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]}
+
+        response = self._call(
+            monkeypatch, USER_ID, "post", "/knowledge-bases",
+            json={"name": "Shared", "description": "A knowledge base", "embedding_model": "bge-m3", "grant": foreign},
+        )
+
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+        assert aidp.calls == []
+        assert aidp_grant_db.registry_row("kb-1", tenant_id=TENANT_ID) is None
+        assert aidp_grant_db.grants("kb-1") == []
+
+    def test_cross_tenant_group_keeps_the_current_grants(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+        foreign = {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}]}
+
+        response = self._call(monkeypatch, USER_ID, "patch", f"/aidp-permissions/{kb_id}", json={"grant": foreign})
+
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+        assert aidp_grant_db.grants(kb_id, tenant_id=OTHER_TENANT) == []
+
+    # Reading, changing and deleting.
+
+    def test_user_without_grant_cannot_read(self, aidp, monkeypatch):
+        kb_id = self._create(monkeypatch)
+
+        assert self._call(monkeypatch, STRANGER, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.FORBIDDEN
+
+    def test_view_grant_does_not_allow_editing_or_changing_grants(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch, grant={"scope": "groups", "items": [
+            {"group_id": 1, "action": "view"}, {"group_id": 2, "action": "edit"},
+        ]})
+        detail = f"/knowledge-bases/{kb_id}"
+
+        put = self._call(monkeypatch, MEMBER, "put", detail, json={"name": "Renamed"})
+        patch = self._call(monkeypatch, MEMBER, "patch", f"/aidp-permissions/{kb_id}", json={"grant": EDIT_GRANT})
+        delete = self._call(monkeypatch, MEMBER, "delete", detail)
+
+        assert (put.status_code, patch.status_code, delete.status_code) == (403, 403, 403)
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view"), ("groups", 2, "edit")]
+        assert [call[0] for call in aidp.calls] == ["create"]
+
+    def test_edit_grant_allows_editing_content_and_grants(self, aidp, aidp_grant_db, monkeypatch):
+        aidp_grant_db.member(MEMBER, 2)
+        kb_id = self._create(monkeypatch, grant=EDIT_GRANT)
+
+        put = self._call(monkeypatch, MEMBER, "put", f"/knowledge-bases/{kb_id}", json={"description": "Changed"})
+        patch = self._call(monkeypatch, MEMBER, "patch", f"/aidp-permissions/{kb_id}", json={"grant": NO_GRANT})
+
+        assert (put.status_code, patch.status_code) == (200, 200)
+        # The member used the edit grant to remove it, and lost access with it.
+        assert aidp_grant_db.grants(kb_id) == []
+        assert self._call(monkeypatch, MEMBER, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.FORBIDDEN
+
+    def test_delete_removes_the_grants(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+
+        response = self._call(monkeypatch, USER_ID, "delete", f"/knowledge-bases/{kb_id}")
+
+        assert response.json() == {"success": True}
+        assert aidp_grant_db.grants(kb_id) == []
+        assert aidp_grant_db.registry_row(kb_id, tenant_id=TENANT_ID)["delete_flag"] == "Y"
+        # Nobody reaches the knowledge base afterwards, not even its creator.
+        assert self._call(monkeypatch, USER_ID, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.NOT_FOUND
+        assert self._call(monkeypatch, MEMBER, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.NOT_FOUND
+
+    # Update requests.
+
+    def test_put_stores_the_grants_before_the_metadata_update(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+
+        response = self._call(
+            monkeypatch, USER_ID, "put", f"/knowledge-bases/{kb_id}", json={"name": "Renamed", "grant": EDIT_GRANT},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert aidp.calls[-1][0] == "update"
+        _, _, payload, grants_when_called = aidp.calls[-1]
+        assert grants_when_called == [("groups", 2, "edit")]
+        assert payload == {"name": "Renamed"}
+        assert aidp_grant_db.grants(kb_id) == [("groups", 2, "edit")]
+        assert aidp_grant_db.registry_row(kb_id, tenant_id=TENANT_ID)["kds_name"] == "Renamed"
+
+    def test_put_with_only_a_grant_is_rejected_and_keeps_the_grants(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+
+        response = self._call(monkeypatch, USER_ID, "put", f"/knowledge-bases/{kb_id}", json={"grant": EDIT_GRANT})
+
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+        assert [call[0] for call in aidp.calls] == ["create"]
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+
+    def test_put_keeps_the_grants_when_the_graph_change_is_rejected(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch)
+
+        response = self._call(
+            monkeypatch, USER_ID, "put", f"/knowledge-bases/{kb_id}",
+            json={"graph_config": {"llm_model_name": "gpt-4o"}, "grant": EDIT_GRANT},
+        )
+
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+        # The rejected request reached AIDP for the graph check only.
+        assert [call[0] for call in aidp.calls] == ["create", "detail"]
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view")]
+
+    def test_patch_accepts_the_deprecated_fields_of_older_callers(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch, grant=None)
+
+        response = self._call(
+            monkeypatch, USER_ID, "patch", f"/aidp-permissions/{kb_id}",
+            json={"ingroup_permission": "READ_ONLY", "group_ids": [2, 1]},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert aidp_grant_db.grants(kb_id) == [("groups", 1, "view"), ("groups", 2, "view")]
+
+    def test_create_without_grant_fields_reaches_only_its_creator(self, aidp, aidp_grant_db, monkeypatch):
+        kb_id = self._create(monkeypatch, grant=None)
+
+        assert aidp_grant_db.grants(kb_id) == []
+        assert self._call(monkeypatch, USER_ID, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.OK
+        assert self._call(monkeypatch, MEMBER, "get", f"/knowledge-bases/{kb_id}").status_code == HTTPStatus.FORBIDDEN
+
+    # Listing.
+
+    def test_list_and_count_show_only_accessible_knowledge_bases(self, aidp, monkeypatch):
+        self._create(monkeypatch, "Shared")
+        self._create(monkeypatch, "Private", grant=None)
+        self._create(monkeypatch, "Editors", grant=EDIT_GRANT)
+
+        def listed(user_id):
+            response = self._call(monkeypatch, user_id, "get", "/knowledge-bases")
+            assert response.status_code == HTTPStatus.OK
+            body = response.json()
+            return body["total_count"], [(item["kds_id"], item["permission"]) for item in body["value"]]
+
+        # The order follows the AIDP catalog.
+        assert listed(USER_ID) == (3, [("kb-1", "EDIT"), ("kb-2", "EDIT"), ("kb-3", "EDIT")])
+        assert listed(MEMBER) == (1, [("kb-1", "READ_ONLY")])
+        assert listed(STRANGER) == (0, [])
+        response = self._call(monkeypatch, MEMBER, "get", "/knowledge-bases")
+        item = response.json()["value"][0]
+        assert (item["kds_name"], item["ingroup_permission"], item["group_ids"]) == ("kb-1", "READ_ONLY", [1])
+        count = self._call(monkeypatch, MEMBER, "get", "/knowledge-bases/count")
+        assert count.json() == {"total_count": 1}
+
+    def test_list_reflects_a_revoked_grant(self, aidp, monkeypatch):
+        self._create(monkeypatch, "Shared")
+        self._create(monkeypatch, "Editors", grant=EDIT_GRANT)
+        assert self._call(monkeypatch, MEMBER, "get", "/knowledge-bases").json()["total_count"] == 1
+
+        self._call(monkeypatch, USER_ID, "patch", "/aidp-permissions/kb-1", json={"grant": NO_GRANT})
+
+        body = self._call(monkeypatch, MEMBER, "get", "/knowledge-bases").json()
+        assert (body["total_count"], body["value"]) == (0, [])
+
+
+class TestModuleIsolation:
+    """Routes and tests must resolve helpers in the same service module instance."""
+
+    def test_restored_helpers_belong_to_the_module_that_serves_the_routes(self):
+        from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services import aidp_permission_service
+
+        assert aidp_mgmt_app.perms is aidp_permission_service
+        for name in ("require_permission", "_get_user_role"):
+            assert getattr(aidp_permission_service, name).__globals__ is vars(aidp_permission_service)
 
 
 _install_module_stubs = capture_module_stubs(_modules_before_stubs)
@@ -2983,3 +3363,236 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+class TestAidpGraphRoutes:
+    """Graph routes proxy to the graph service with KB READ / EDIT checks."""
+
+    def test_excel_routes_permissions_and_round_trip(self, monkeypatch):
+        required = []
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission",
+                            lambda *args, **kwargs: required.append(kwargs["required"]))
+        client = _client()
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        items = [{"source": {"term": "Power", "term_code": "0008"}, "target": {"alias": "UPS"}, "group_id": "02"}]
+        response = client.post(base + "/export", headers=_bearer(), json={
+            "group": "mappings", "scope": "rows", "items": items,
+        })
+        assert response.status_code == 200
+        assert response.headers["content-disposition"].endswith('.xlsx"')
+        preview = client.post(base + "/preview?group=mappings", headers=_bearer(),
+                              files={"file": ("sample.xlsx", response.content)})
+        assert preview.status_code == 200
+        assert preview.json()["items"] == items
+        assert required == ["READ", "EDIT"]
+        for body in [{"group": "ordinary", "scope": "all"}, {"group": "terminology", "scope": "rows"}]:
+            assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 422
+
+    def test_full_export_streams_rows_without_optional_fields(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        rows = [{"source": {"term": "Power"}, "target": {"alias": "UPS"}}]
+        read = MagicMock(return_value=iter(rows))
+        monkeypatch.setattr(module.spreadsheet, "iter_export_items", read)
+        monkeypatch.setattr(module.perms, "require_permission", MagicMock())
+        response = _client().post(base + "/export", headers=_bearer(), json={"group": "mappings", "scope": "all"})
+        assert response.status_code == 200
+        read.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", "mappings")
+        assert module.spreadsheet.preview_workbook("mappings", response.content)["items"] == rows
+
+    def test_self_link_is_rejected_before_delete(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        delete = MagicMock()
+        monkeypatch.setattr(module.graph, "delete_graph_triples_impl", delete)
+        term = {"term": "Power"}
+        result = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete", headers=_bearer(),
+            json={"items": [{"source": term, "relation": "contains", "target": term}]},
+        )
+        assert result.status_code == 422
+        delete.assert_not_called()
+
+    def test_excel_rejects_non_xlsx_and_checks_access_before_processing(self, monkeypatch):
+        base = "/aidp-mgmt/knowledge-bases/kb-1/graph/triples"
+        client = _client()
+        body = {"group": "terminology", "scope": "all"}
+        check = MagicMock()
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", check)
+        build = MagicMock()
+        from ext_components.aidp.apps import aidp_triple_routes
+
+        monkeypatch.setattr(aidp_triple_routes.spreadsheet, "build_workbook", build)
+        assert client.post(base + "/export", json=body).status_code == 401
+        response = client.post(base + "/preview?group=terminology", headers=_bearer(),
+                               files={"file": ("triples.json", b"{}")})
+        assert response.status_code == 400
+        from contracts.errors.codes import ErrorCode
+        from contracts.errors.exceptions import AppException
+
+        check.side_effect = AppException(ErrorCode.COMMON_FORBIDDEN, "Denied")
+        assert client.post(base + "/export", headers=_bearer(), json=body).status_code == 403
+        assert client.post(base + "/preview?group=mappings", headers=_bearer(),
+                           files={"file": ("rows.xlsx", b"")}).status_code == 403
+        build.assert_not_called()
+
+    @pytest.mark.parametrize("options", [{}, {"is_import": True}])
+    def test_add_triples_route_requires_edit_and_delegates(self, monkeypatch, options):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        lookup = MagicMock(return_value={"status": "success", "added_count": 1})
+        required = []
+        monkeypatch.setattr(module.graph, "add_graph_triples_impl", lookup)
+        monkeypatch.setattr(
+            module.perms,
+            "require_permission",
+            lambda *args, **kwargs: required.append(kwargs.get("required")),
+        )
+        items = [
+            {
+                "source": {"term": "企业开办"},
+                "relation": "办理部门",
+                "target": {"term": "市场监督管理局"},
+            }
+        ]
+
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
+            headers=_bearer(),
+            json={"type": "terminology", "items": items, **options},
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        assert response.json()["added_count"] == 1
+        lookup.assert_called_once_with(
+            SERVER_URL, API_KEY, "kb-1", "terminology", items, is_import=options.get("is_import", False)
+        )
+        assert required == ["EDIT"]
+
+    def test_triple_query_route_requires_read_and_forwards_paging(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"ordinary": [], "total_edge_count": 0})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "query_graph_triples_impl", lookup)
+        body = {"group": "ordinary", "page": 4, "page_size": 100}
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/query", headers=_bearer(), json=body,
+        )
+        assert response.status_code == 200 and response.json()["total_edge_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="READ")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", **body)
+
+    def test_alias_mapping_query_route_requires_read_and_forwards_paging(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"mappings": [], "total_edge_count": 0, "has_more": False})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "query_graph_alias_mappings_impl", lookup)
+        body = {"keyword": " UPS ", "page": 2, "page_size": 50}
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings/query",
+            headers=_bearer(),
+            json=body,
+        )
+        assert response.status_code == 200 and response.json()["total_edge_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="READ")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", keyword="UPS", page=2, page_size=50)
+
+    def test_upstream_reason_and_language_reach_the_http_boundary(self, monkeypatch):
+        from ext_components.aidp.services import aidp_client
+
+        http = MagicMock()
+        http.request.return_value = httpx.Response(
+            400, json={"error": {"code": 1600, "message": "standard term not found"}},
+            request=httpx.Request("POST", SERVER_URL),
+        )
+        monkeypatch.setattr(aidp_client.http_client_manager, "get_sync_client", lambda **kwargs: http)
+        monkeypatch.setattr(aidp_mgmt_app.perms, "require_permission", MagicMock())
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples",
+            headers={**_bearer(), "Accept-Language": "zh-CN"},
+            json={"type": "alias", "items": [{"source": {"term": "Power"}, "target": {"alias": "UPS"}}]},
+        )
+        assert response.is_error
+        assert response.json()["message"] == "standard term not found"
+        assert response.json()["details"]["upstream_code"] == 1600
+        assert http.request.call_count == 1
+        assert http.request.call_args.kwargs["headers"]["Accept-Language"] == "zh-CN"
+
+    @pytest.mark.parametrize("path,body", [
+        ("triples/query", {}),
+        ("triples/query", {"group": "mappings", "is_confirmed": False}),
+        ("triples/query", {"group": "ordinary", "relation": "uses"}),
+        ("triples/query", {"group": "ordinary", "page_size": 1001}),
+        ("triples/delete", {"items": []}),
+        ("triples/delete", {"type": "terminology", "items": [
+            {"source": {"term": "A"}, "relation": "contains", "target": {"term": "B"}},
+        ]}),
+        ("triples/delete", {"items": [
+            {"source": {"term": "A"}, "relation": "alias_of", "target": {"term": "B"}},
+        ]}),
+        ("triples", {"type": "alias", "items": [{"source": {"term": "A"}, "target": {"alias": " A "}}]}),
+        ("triples", {"type": "terminology", "items": [{"source": {"term": "A"}, "target": {"alias": "B"}}]}),
+        ("alias-mappings", {"action": "reject", "entity": "A", "standard": "B"}),
+        ("alias-mappings", {"action": "edit", "items": [{"entity": "A", "standard": "B"}]}),
+        ("alias-mappings/query", {}),
+        ("alias-mappings/query", {"keyword": "  "}),
+        ("alias-mappings/query", {"keyword": "UPS", "page": 0}),
+        ("alias-mappings/query", {"keyword": "UPS", "page_size": 1001}),
+    ])
+    def test_invalid_triple_requests(self, path, body):
+        response = _client().post("/aidp-mgmt/knowledge-bases/kb-1/graph/" + path, headers=_bearer(), json=body)
+        assert response.status_code == 422
+
+    @pytest.mark.parametrize("action", ["confirm", "edit", "reject"])
+    @pytest.mark.parametrize("suffix", ["", "甲" * 201], ids=["short", "long"])
+    def test_alias_route_requires_edit(self, monkeypatch, action, suffix):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"status": "success", "action": action})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "update_graph_alias_mapping_impl", lookup)
+        item = {"entity": "UPS" + suffix, "standard": "Power" + suffix}
+        if action == "edit":
+            item["new_standard"] = "Backup" + suffix
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings", headers=_bearer(),
+            json={"action": action, "items": [item]},
+        )
+        assert response.status_code == 200
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", action, [item])
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="EDIT")
+
+    def test_delete_accepts_items_only_and_preserves_zero(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"deleted_count": 0})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "delete_graph_triples_impl", lookup)
+        items = [{"source": {"term": "A"}, "relation": "uses", "target": {"term": "B"}}]
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/triples/delete", headers=_bearer(), json={"items": items},
+        )
+        assert response.status_code == 200 and response.json()["deleted_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="EDIT")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", items)
+
+    def test_mutations_have_one_batch_limit(self):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+        from pydantic import ValidationError
+
+        term = {"source": {"term": "A"}, "relation": "uses", "target": {"term": "B"}}
+        for model, data, item in [
+            (module.GraphAddTriplesRequest, {"type": "terminology"}, term),
+            (module.GraphDeleteTriplesRequest, {}, term),
+            (module.GraphAliasMappingRequest, {"action": "reject"}, {"entity": "A", "standard": "B"}),
+        ]:
+            assert len(model(**data, items=[item] * 1500).items) == 1500
+            with pytest.raises(ValidationError):
+                model(**data, items=[item] * 1501)

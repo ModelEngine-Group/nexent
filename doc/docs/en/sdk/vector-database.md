@@ -405,7 +405,7 @@ for index_name, stats in all_stats.items():
 
 ## REST API
 
-The SDK itself does not ship a REST service. In the current repository, knowledge-base REST APIs are provided by the backend management service (`backend/management/api/knowledge_base/vectordatabase.py`, with a northbound surface in `backend/management/api/northbound.py`), including:
+The SDK itself does not ship a REST service. In the current repository, knowledge-base REST APIs are provided by the backend management service (`backend/management/api/knowledge_base/vectordatabase.py`, with a northbound surface in `backend/management/api/northbound/routes.py`), including:
 
 - **POST** `/indices/{index_name}`: create an index
 - **DELETE** `/indices/{index_name}`: delete an index

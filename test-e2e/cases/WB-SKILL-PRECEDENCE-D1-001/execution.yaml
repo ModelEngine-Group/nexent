@@ -3,7 +3,8 @@ case_id: WB-SKILL-PRECEDENCE-D1-001
 implementations:
 - framework: pytest
   file: test.py
-  selector: test_effective_skill_identity_survives_component_chain
+  selector: test_
 acceptance_bindings:
   AC-01: [test_effective_skill_identity_survives_component_chain]
   AC-02: [test_effective_skill_identity_survives_component_chain]
+  AC-OFFICIAL-TOOL-OVERRIDE: [test_official_tool_override_survives_prepared_binding]

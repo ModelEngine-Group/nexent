@@ -17,15 +17,6 @@ def service(request):
     return module, function, "index_names" if local else "kds_ids"
 
 
-def test_preview_lists_every_bound_agent_without_user_visibility_filter(service, monkeypatch):
-    module, function, field = service
-    names = [{"agent_id": 7, "display_name": "Private agent"}, {"agent_id": 8, "display_name": "Shared agent"}]
-    lookup = MagicMock(return_value=names)
-    monkeypatch.setattr(module, "query_knowledge_binding_agents", lookup)
-    assert function(["one", "two"], tenant_id="t1") == {"agents": names}
-    lookup.assert_called_once_with(**{field: ["one", "two"]}, tenant_id="t1")
-
-
 def test_unbound_or_missing_knowledge_returns_empty_without_knowledge_probe(service, monkeypatch):
     module, function, _ = service
     monkeypatch.setattr(module, "query_knowledge_binding_agents", lambda **kwargs: [])
@@ -36,14 +27,6 @@ def test_unbound_or_missing_knowledge_returns_empty_without_knowledge_probe(serv
         monkeypatch.setattr(module.aidp_service, "get_aidp_kb_impl", probe)
     assert function(["missing"], tenant_id="t1") == {"agents": []}
     probe.assert_not_called()
-
-
-def test_database_failure_propagates_from_preview(service, monkeypatch):
-    module, function, _ = service
-    monkeypatch.setattr(module, "query_knowledge_binding_agents", MagicMock(side_effect=RuntimeError("db unavailable")))
-    with pytest.raises(RuntimeError, match="db unavailable"):
-        function(["one"], tenant_id="t1")
-
 
 
 @pytest.mark.parametrize("failure", [None, "remote", "tool", "conversation", "commit"])

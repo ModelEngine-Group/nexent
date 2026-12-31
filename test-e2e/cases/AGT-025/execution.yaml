@@ -7,12 +7,24 @@ implementations:
 - framework: pytest
   file: test-e2e/infra/automation/shared/case_evidence.py
   selector: AGT-025
-notes: Owned real-model Planning with observable deterministic MCP failure, repeated twice; transport timeout coverage is not claimed.
-timeout_seconds: 900
-acceptance_bindings:
-  AC-01: [test_agt_025]
+notes: Real-model Planning with configured tenant administrator and existing LLM;
+  owns 20-turn draft Agents and MCP registrations. Worker explicitly starts mcp-server,
+  records wire calls and cleans processes/resources. No super-admin or mutable tenant/group/model
+  anchor reconciliation. Repeat the controlled failure twice, retain the original
+  seven unforced intent samples and structural re-confirmation proof. Bounded aggregate
+  budget is 1800 seconds; provider and SSE request timeouts are unchanged.
+timeout_seconds: 1800
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01:
+  - test_agt_025
+  AC-02:
+  - test_optional_planning_request_types
+  AC-03:
+  - test_structural_plan_revision_reconfirms_and_preserves_facts
+required_mock_services:
+- mcp-server

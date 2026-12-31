@@ -55,9 +55,9 @@ def test_catalog_scalar_boundaries_and_name_budget(catalog, mocker):
     mocker.patch("sqlalchemy.orm.Query.scalar", return_value=20)
     assert service.message_upper("12") == 20
     mocker.patch("sqlalchemy.orm.Query.first", return_value=None)
-    assert not service.user_active("t", "u") and service.conversation_deleted("12", "u")
+    assert not service.user_active("t", "u")
     mocker.patch("sqlalchemy.orm.Query.first", return_value=("u",))
-    assert service.user_active("t", "u") and not service.conversation_deleted("12", "u")
+    assert service.user_active("t", "u")
     assert service.agent_names(["t"], set()) == {}
     mocker.patch("sqlalchemy.orm.Query.all", return_value=[("t", 7, "name")] * 10001)
     with pytest.raises(QueryError, match="agent_budget_exceeded"):

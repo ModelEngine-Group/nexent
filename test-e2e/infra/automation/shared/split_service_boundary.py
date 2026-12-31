@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from contracts.constants import environment
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def split_service_apps(monkeypatch, tmp_path):
     # the service applications and make no provider requests.
     with monkeypatch.context() as import_config:
         import_config.setattr(requests, "get", Mock(side_effect=OSError("Network disabled during app import")))
-        from management.api.application import app as management_app
+        from management.api.system.application import app as management_app
         from runtime.api.application import app as runtime_app
 
     apps = {"management": management_app, "runtime": runtime_app}

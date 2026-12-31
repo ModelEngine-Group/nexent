@@ -4,7 +4,7 @@
 from sqlalchemy import or_, select
 
 from infrastructure.rdb.client import get_db_session
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 
 
 def monitored_agent_predicate():

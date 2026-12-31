@@ -1,0 +1,86 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: WEB-STATIC-ENTRY-D3-001
+  feature_id: F-173
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-K8S-NODEPORT-20261208, WEB-FIXED-BRANDING-20261209]
+  business_rule_ids: [F-173-RULE-08]
+  title: 静态 Web 的同源入口在根路径和子路径均保持会话、资源与协议语义
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: 通过真实 Nginx 和 Gateway，区分静态页面请求、具备浏览器会话的 API 请求及原生 API 请求，检查前端替换后的协议行为。
+  preconditions:
+  - 独立实例运行候选 Nginx、Gateway、Management、Runtime 和对象存储。分别提供根路径、前缀 /nexent 的真实前端入口，以及可独立访问的 Gateway。https-root 场景通过保留公开 Host 的反向代理访问 HTTPS 443 端口。
+  - 准备独占账号、测试 API Key、可访问的 Agent、评估和公开分享、已知内容的附件。模型与语音外部服务使用有序响应的受控服务。
+  test_data:
+    entries: [/, /nexent]
+    public_origins: https-root 使用真实公开的 HTTPS 443 入口。其余三个场景使用各自的公开地址，可使用 Docker 端口 3000 或 Kubernetes NodePort 30000。原生客户端单独使用 Gateway 地址。
+    locale: 有效与无效 NEXT_LOCALE、首选 en 或 zh 的 Accept-Language、二者都缺失三组条件。
+    api_clients: 同一测试账号分别使用全新浏览器会话与直连 Gateway 的 SDK 或 HTTP 客户端；每条北向样例按 registry 配置匹配凭据。
+    resources: 含查询参数的已有深链、一个缺失脚本、一个未知路径、一个受保护 API 和一个签名附件对象。
+  steps:
+  - order: 1
+    action: 分别从两个前缀打开带查询参数的无语言页面，变更语言 Cookie 与请求语言；直接访问并刷新包含真实 ID 的 Agent、评估和分享 URL，以及既有 agent-repository 和 aidp-knowledges 入口。请求缺失脚本和未知页面。
+    expected: 有效 Cookie 优先，其次首选语言，默认 zh；已带语言的地址不循环跳转。深链读到对应业务数据，旧入口转到原目标；前缀只出现一次、查询参数保留，丢失的脚本及未知路径返回 404。
+  - order: 2
+    action: 分别向 Web 和直连 Gateway 提交本地登录，检查响应、Cookie 和随后的真实业务请求。分别以同源及不同 Origin 刷新浏览器会话。https-root 上先用省略端口的 Origin 和有效 Cookie 续期，再用显式带 :443 的 Origin 从无 Cookie 的客户端重复刷新。退出后重复访问，直连客户端用原接口和请求字段续期。
+    expected: Web 响应不向 JavaScript 暴露访问/刷新令牌，受保护 Cookie 具备 HttpOnly、匹配的 Path 与配置的 Secure 属性。有效会话获得本账号数据；公开来源可续期，省略或显式写出默认端口等价，异域和同主机异端口均返回 403；缺刷新 Cookie 返回 204、正文为空、上游无刷新操作；退出后不能用旧浏览器会话。直连客户端仍能按原生 JSON 合约领取、使用和刷新凭据。
+  - order: 3
+    action: 通过当前协议的 Web 入口 发起真实对话；外部受控服务发出首个有效事件、暂停直至客户端收到并确认，再发送结束事件。HTTP 轮次使用 ws、HTTPS 轮次使用 wss，通过同一公开主机和端口建立语音 WebSocket，双向交换带标记消息；用无效凭据重复访问受保护入口。
+    expected: 客户端在结束前收到首个 SSE 事件并能继续读到终态；选定协议的 WebSocket 在同一公开端口成功升级并双向传递消息。Gateway 执行身份校验，下游按本次请求的签名身份处理；无效凭据拿不到受保护数据或有效业务连接。
+  - order: 4
+    action: 用 registry 规定的凭据测试一个受保护北向 API 和一个允许匿名的公开路径；再带浏览器会话但不附所需 API Key 调用仅接受 Key 的接口。上传一个已知内容的文件，分别通过现有文件 API 与旧附件链接验证状态和字节，校验带查询参数的签名链接及过期响应。
+    expected: 北向接口遵循各自凭据规则；浏览器身份不能隐式替代必需的 API Key。文件 API 包含 attachments 路径时仍经 Gateway；旧附件入口保留对象路径及查询参数。可用链接取得原文件，过期或未获授权的请求返回相应错误。
+  - order: 5
+    action: 读取公开运行配置与现有品牌 URL；由测试管理员保存带独立标识的文案和 Logo，对照挂载卷内的固定文件。尝试未授权写入，再临时阻挡第二张 Logo 的目标路径以触发存储故障，恢复路径后核对全部原文件与 HTTP 内容，并检查 HEAD 和缺失 Logo 的回退。
+    expected: 运行配置只包含公开字段且无内部凭据；成功保存后两种语言与图片可从固定路径读回。未授权或存储故障导致保存失败时，两种语言和两张 Logo 的摘要均保持原值。HEAD 无正文，可变品牌响应为 no-store。
+  - order: 6
+    action: 发起第二个带独立标识的 SSE 请求，读取首事件后主动断开客户端。用测试订阅观测接口记录断开前后的订阅数和对应上游连接关闭事件，再从新客户端按原有语义读取执行状态。
+    expected: 在测试约定的清理期限内，本次 HTTP 订阅对应的上游连接关闭，活跃订阅数恢复基线；仅断开订阅不会取消支持恢复的持久执行。
+  - order: 7
+    action: 通过支持 Range 的附件入口读取已知文件的固定区段，核对媒体类型、字节区间和总长度。以一次性对象名分别上传入口上限内的有效文件和超过已配置上限的请求；通过存储查询和挂载目录检查临时文件、分片和最终对象。
+    expected: 合法 Range 请求返回 206、准确的 Content-Range 及与源文件对应的字节；合法上传可完整读回。超限请求返回 413，不能留下可见对象、未完成分片或本次上传的临时文件。
+  expected_results:
+  - 两种前缀均正确区分前端路由、静态资源、API 及其错误；语言和旧 URL 的用户可见行为一致。
+  - 浏览器和直连客户端登录同一账号时分别得到约定的会话和响应，无刷新凭据的浏览器请求返回 204 且不续期，Gateway 与下游继续校验身份。
+  - SSE 可逐事件消费，断开后释放上游订阅；WebSocket 可双向通信；北向入口和两类附件的凭据正确，Range 状态与字节匹配，超限上传返回 413 并清理上传痕迹。
+  - 公开配置和品牌文件可从各个入口访问。未授权或存储故障导致保存失败时，两种语言和图片保持原值。
+  forbidden_side_effects:
+  - API、缺失资源或对象存储错误返回 200 HTML 页面。
+  - 在公开配置、日志、浏览器可见 JSON 或共享缓存中保留测试会话令牌。
+  - 修改测试账号、对象前缀和独占配置目录之外的数据。
+  - 提前断开后遗留本次上游订阅，超限上传留下文件或分片，或失败发布后暴露部分更新的品牌资产。
+  acceptance:
+  - id: AC-02
+    description: 两种构建前缀下的语言、动态深链、旧 URL 和缺失资源。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 浏览器 Cookie 与原生令牌协议相互独立，无刷新凭据时的 204 和授权边界有效。
+    steps: [2, 3]
+    expected_results: [2]
+    forbidden_side_effects: [2]
+  - id: AC-04
+    description: 核对 SSE 增量及断连回收、WebSocket 双向消息、北向凭据、Range 字节、超限上传响应及清理。
+    steps: [3, 4, 6, 7]
+    expected_results: [3]
+    forbidden_side_effects: [1, 3, 4]
+  - id: AC-05
+    description: 验证公开配置以及通过 Gateway 保存和读取的固定品牌文件，核对保存失败后的双语文案和图片内容。
+    steps: [5]
+    expected_results: [4]
+    forbidden_side_effects: [2, 3, 4]
+  integration_boundary:
+  - 客户端经 Nginx 与实际 Gateway、Management、Runtime、对象存储交互，同时以原生客户端直接访问 Gateway。
+  observations:
+  - 记录脱敏后的入口、状态、重定向、Cookie 属性、事件顺序、连接状态、主体标识和文件摘要；保留可区分两类客户端的数据。
+  cleanup:
+  - 关闭本次流与 WebSocket，撤销测试会话和 API Key，恢复测试品牌配置并清除自建消息、对象和隔离实例；按运行标识核对。
+  source:
+    spec_path: nexent-doc/docs/Developing/deploy-nginx-static-web/proposal.md
+    primary_domain: deployment
+    preparation_plan: 独占两种前缀的临时实例、身份、配置目录及对象前缀，外部模型和语音使用受控响应；不改共享运行实例。

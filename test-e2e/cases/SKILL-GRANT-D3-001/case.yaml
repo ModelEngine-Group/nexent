@@ -1,0 +1,145 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: SKILL-GRANT-D3-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-018]
+  title: Skill grants agree across management routes and the Agent configuration
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that grants saved through the skill management routes decide the list, the skill selection of the Agent configuration, both detail routes, both file routes, the changes, the upload routes, the skill binding of the Agent configuration and the grant list of every kind of caller, and that editing the content of a skill and changing its grants stay separate rights, behind the Gateway identity boundary of the Management service.
+  preconditions:
+  - Dedicated PostgreSQL test database with permission to manage the case-owned schema.
+  test_data: {profile: mock, actors: [creator, editor group member, viewer group member, unrelated member, tenant admin, role with a declared full-scope permission point, role with a declared inventory permission point, administrator of another tenant], groups: [two tenant groups, one group of another tenant], requests: [one Gateway signature per request, bound to the method, path and query of that request]}
+  steps:
+  - order: 1
+    action: Send reading requests to the skill management routes and to the grant list route with a session header but no Gateway signature, with a signature of another method, path or query, and with a signature issued for another service. Then send requests that combine the session header of one account with the signature of another.
+    expected: Requests without a signature of the Management service that belongs to that exact request are refused with 401 and the Gateway message before any route runs. A correctly signed request is served for the signed account only, so the unrelated member and the administrator of another tenant receive the not found answer for a personal skill while the creator reads it, and a change signed for the unrelated member is refused and leaves the skill as it is.
+  - order: 2
+    action: Create skills with a grant, with the two legacy fields of an older client and without a grant. Then read the list, the skill selection of the Agent configuration, both detail routes, both file routes and the grant list of each skill as every case account, ask the grant list for one page of its items, and try to change each skill.
+    expected: Creator, editor group member, tenant admin and the role with the declared full-scope point may edit, the viewer group member may only view, and the unrelated member receives the not found answer on every route and on the grant list. The grant table holds the stored grants and the two group columns of the skill record only summarise them. The legacy fields store a grant of the same kind, and a skill without a grant reaches its creator and the callers with full scope only.
+  - order: 3
+    action: Change the grants of a skill as a viewer group member, as an unrelated member and as the creator, then read the skill and its grant list as every case account. Clear every grant, save grants together with a changed field, change a field without a grant field, and request the grants of an unknown skill and of a name that is no skill ID.
+    expected: The viewer and the unrelated member are denied and the stored grants stay unchanged. The creator replaces and clears the grants, the change is visible at once in the list, the selection, the detail routes, the file routes and the grant list, and a caller downgraded to view can no longer change the skill. A change without a grant field leaves the stored grants untouched. An unknown skill is reported as missing by the update route and by the grant list route.
+  - order: 4
+    action: Send update requests that change only the content, only the grants, and both, as a viewer group member and as an editor group member, through both update routes. Then let the creator, the tenant admin and the role with the declared full-scope point change the grants, and try to delete the skill as an editor group member and as a viewer group member.
+    expected: A viewer may neither edit the content nor change the grants. An editor changes the content on both routes but cannot add a group, upgrade a group, remove a group or clear the grants, and such a request is refused before the content it carries is written. A request that repeats the stored grants changes no access. The creator, the tenant admin and the role with the declared full-scope point decide the grants, and only a creator or a caller with full scope may delete the skill.
+  - order: 5
+    action: Submit a grant that names a group of another tenant with a create request, with update requests of the creator, the tenant admin and the role with the declared full-scope point, and with an upload. Then let the administrator of another tenant read, change and list the grants of the skill and list the skills, also with the tenant parameter of the list route, and send a delete request as that administrator.
+    expected: Each grant request is rejected with 400 and the validation code before any row or file is written, and the grants and the skill stay as they were. The administrator of another tenant receives the not found answer and an empty list, and the skill, its grants and its files stay as they were.
+  - order: 6
+    action: Delete a shared skill as its creator, then read the detail routes, the file routes, the list, the selection and the grant list as every case account, and try to change the deleted skill and an unknown skill. Delete an unknown skill, and let the role with the declared full-scope point delete a skill another account created.
+    expected: The skill record is soft-deleted and its grants and its files are removed. No caller can read, list or select the deleted skill any more, its grants are not found and both update routes report the deleted skill and the unknown skill as missing. An unknown skill is deleted as if it had existed. A caller with full scope deletes the skill of another account, and its grant is removed with it.
+  - order: 7
+    action: Store skills the way an earlier release did, one shared for editing and one shared read-only together with the grants the upgrade writes for their old group columns, and one whose grants were never written. Then read, list and try to change them as every case account.
+    expected: A skill follows the grants the upgrade wrote for its old columns, so the members of its groups edit or view it as before and other members do not see it. The two columns alone grant nothing, so a skill that holds them without a grant row reaches its creator and the callers with full scope only.
+  - order: 8
+    action: Let the role with the declared full-scope point list and change skills it holds no grant for, and read and change their grants. Let the role with the declared inventory point list the skills, ask for the skill selection of the Agent configuration, read both detail routes and the files of each skill, and try to read the grant list, change a skill, bind it and delete it.
+    expected: The role with the full-scope point edits every skill and decides its grants. The role with the inventory point lists every skill of the tenant without the permission field, and reads both detail routes and the files of each skill without a grant. The inventory point is no grant, so the grant list, the changes, the binding and the delete keep their answers for a caller without a grant.
+  - order: 9
+    action: Create a shared skill and a personal skill, and ask for the skill selection of the Agent configuration as every case account. Save the Agent draft of a viewer group member and of an editor group member together with the shared skill, and save the draft of the creator of the personal skill, of the tenant admin and of the role with the declared full-scope point together with the personal skill. Then enable the shared skill through the skill instance route as a viewer group member and the personal skill as the role with the declared full-scope point.
+    expected: The selection offers a skill to its readers only. Any grant, view or edit, lets its holder bind a skill when a draft is saved and through the instance route, and the creator and a caller with full scope bind a skill that holds no grant for them.
+  - order: 10
+    action: As an unrelated member, ask for the skill selection, save an Agent draft with the shared skill and a changed display name, send the same selection in a request that creates an Agent, and enable the skill through the instance route. Then send both routes as the administrator of another tenant with the draft of the creator.
+    expected: The selection does not offer the skill. The Agent save answers 400 with the binding code and the instance route answers 404 with the answer it gives for a draft that is not editable by the caller, each before any write, so the draft keeps its display name and no skill instance and no Agent is stored. The administrator of another tenant binds nothing onto a draft of this tenant.
+  - order: 11
+    action: Let a viewer group member bind a skill through the instance route, then let the creator clear the grant. Ask for the selection, try to disable the bound skill through the instance route, save the draft with the bound skill, unselect the skill, select it again, and grant the skill again.
+    expected: After the grant is cleared the selection no longer offers the skill and the instance route refuses it, also for an instance that is already bound. A bound skill is kept when the draft is saved again and can still be unselected without a grant. Binding it again is refused with the answer of the unrelated member, and a new grant restores the right to bind on both routes.
+  - order: 12
+    action: Upload a skill with a grant and one without a grant. Upload a skill with an invalid grant field, with a scope the skill form does not offer and with a grant that names a group of another tenant. Then replace the content of the granted skill from a file as an editor group member, as a viewer group member and as an unrelated member.
+    expected: The grant of the upload form is stored like the grant of a create request, and an upload without a grant reaches its creator and the callers with full scope only. An invalid grant field and an unsupported scope answer 422 and a grant for a group of another tenant answers 400 with the validation code, each before any row or file is written. Replacing the content keeps the stored grants, an editor may replace it and a viewer or an unrelated member may not.
+  - order: 13
+    action: Store an official skill without a grant, then list it, ask for it in the skill selection, read its detail routes and its files, change its content, change its grants and delete it as every member of the tenant. Create a custom skill without a grant, and read the official skill as the administrator of another tenant.
+    expected: Every member of the tenant reads an official skill that holds no grant, also a member without a grant and the reader of the tenant inventory, and the grant list reports no grant for it. Reading is no right to change, so only the creator and the callers with full scope edit it, decide its grants or delete it. A custom skill without a grant stays invisible to other members, and the administrator of another tenant does not read the official skill of this tenant.
+  expected_results:
+  - The Management routes serve a request only for the account of its Gateway signature, and only when the signature belongs to that request.
+  - A saved grant is the only source of group access to a skill and gives the same answer in the list, the skill selection, the detail routes, the file routes, the changes and the grant list.
+  - An edit grant changes the content of a skill, only the creator or a caller with full scope changes its grants or deletes it, and every change applies to later requests at once.
+  - A grant naming a group of another tenant is rejected before any write, and a skill stays inside its tenant.
+  - Deleting a skill ends every access to it and leaves no grant behind.
+  - A skill shared before grants existed follows the grants the upgrade wrote for its old group columns, and the columns alone grant nothing.
+  - A declared full-scope point edits every skill, and a declared inventory point reads them without becoming a grant.
+  - A skill is bound only by a caller that holds a grant for the skill, has full scope or created the skill, on the Agent save and on the skill instance route alike.
+  - A caller without a grant binds no skill, and the refusal stores no Agent, no skill instance and no other field of the request.
+  - After a grant is revoked the skill can no longer be bound, while a skill that is already bound is kept and can still be removed.
+  - The grant of an upload is stored, an invalid grant refuses the upload before any write, and replacing the content keeps the stored grants.
+  - An official skill that holds no grant stays readable for every member of its tenant, and only its creator or a caller with full scope changes it.
+  forbidden_side_effects:
+  - A rejected request creates or changes no skill, no grant, no skill field and no skill file.
+  - A caller without access reads or changes nothing, and no data is written outside the case-owned schema and the case-owned skill directory.
+  - A refused binding writes no Agent, no skill instance and no other field of the request.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Each request is served for the account of its Gateway signature and only when the signature belongs to that request.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [2]
+  - id: AC-02
+    description: A saved grant takes effect for every kind of caller and gives the same access in the list, the selection, the detail routes, the file routes, the changes and the grant list.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [2]
+  - id: AC-03
+    description: Revoking a grant ends access at once, and a change without a grant field leaves the stored grants untouched.
+    steps: [3]
+    expected_results: [2, 3]
+    forbidden_side_effects: [2]
+  - id: AC-04
+    description: Editing the content of a skill and changing its grants are separate rights, and only the creator or a caller with full scope deletes a skill.
+    steps: [4]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-05
+    description: A grant naming a group of another tenant is rejected before any write, and an administrator of another tenant changes nothing.
+    steps: [5]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]
+  - id: AC-06
+    description: Deleting a skill removes its grants and its files and ends every access to it.
+    steps: [6]
+    expected_results: [5]
+    forbidden_side_effects: [2]
+  - id: AC-07
+    description: A skill shared before the upgrade follows its backfilled grant, and the old group columns alone grant nothing.
+    steps: [7]
+    expected_results: [6]
+    forbidden_side_effects: [2]
+  - id: AC-08
+    description: A declared full-scope point edits every skill, and a declared inventory point reads them without a grant.
+    steps: [8]
+    expected_results: [7]
+    forbidden_side_effects: [2]
+  - id: AC-09
+    description: Any grant for a skill, full scope or being its creator lets a caller bind the skill on the Agent save and on the skill instance route.
+    steps: [9]
+    expected_results: [8]
+    forbidden_side_effects: [3]
+  - id: AC-10
+    description: A caller without a grant binds no skill, and a refused binding writes nothing.
+    steps: [10]
+    expected_results: [8, 9]
+    forbidden_side_effects: [1, 3]
+  - id: AC-11
+    description: Revoking a grant ends the right to bind the skill at once, keeps a skill that is already bound and leaves it removable.
+    steps: [11]
+    expected_results: [10]
+    forbidden_side_effects: [3]
+  - id: AC-12
+    description: The grant of an upload is stored, an invalid grant refuses the upload before any write, and a replacement of the content keeps the grants.
+    steps: [12]
+    expected_results: [11]
+    forbidden_side_effects: [1]
+  - id: AC-13
+    description: An official skill without a grant stays readable for every member of its tenant, and only its creator or a caller with full scope changes it.
+    steps: [13]
+    expected_results: [12]
+    forbidden_side_effects: [1]
+  integration_boundary: [The skill management routes, the skill upload routes, the Agent save route, the skill instance route and the resource grant list route, with the skill service, the Agent save, the record layer, the skill selection of the Agent configuration, the skill file storage and the resource grant SDK, through real PostgreSQL behind the Gateway identity middleware of the Management service. The skill files of the case are stored in a directory the case owns in place of the tenant volume of a deployment.]
+  observations: [HTTP status and body of each route response, skill records, the two group columns of a skill record, stored grants, grant list items, the skill files on disk, the stored skill instances and the display name and the updater of the Agent drafts of the case.]
+  cleanup: [Drop the generated schema and close the test database pool. The skill files of the case live in the temporary directory pytest assigns to the test and go with it.]

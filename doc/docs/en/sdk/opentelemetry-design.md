@@ -430,7 +430,7 @@ Context attributes:
 | FastAPI auto spans | `MonitoringManager.setup_fastapi_app` | HTTP server | route, method, status, duration | API entry latency and error localization |
 | FastAPI `receive/send` exclusion | `fastapi_exclude_spans` | Noise config | default `receive,send` | Avoid flooding traces with `unknown POST /agent/run http ...` from SSE streaming endpoints |
 | requests auto spans | `MonitoringConfig.instrument_requests` | HTTP client | External request URL, method, status | Off by default; enable when analyzing external HTTP dependencies |
-| `AgentRunMetadata` | backend `build_agent_run_context` boundary (backend/management/services/agent/context.py) | context | tenant, user, agent, conversation, query, language, memory, file count | Business layer binds the request context once; later spans inherit it automatically in the SDK |
+| `AgentRunMetadata` | backend `build_agent_run_context` boundary (backend/management/services/agent/preparation/context.py) | context | tenant, user, agent, conversation, query, language, memory, file count | Business layer binds the request context once; later spans inherit it automatically in the SDK |
 | `agent.run` | `NexentAgent.agent_run_with_observer` | AGENT | query, session, user, tenant, agent, metadata, tags | Top-level business trace for one agent run |
 | `agent.run.loop` | `NexentAgent.agent_run_with_observer` | CHAIN | Agent loop, steps, final output | Track the actual agent execution lifecycle |
 | `{display_name or model_id}.generate` | `sdk/nexent/core/models/openai_llm.py` | LLM / generation | model, temperature, top_p, messages, input/output, tokens, TTFT, chunk count | LLM performance, cost, output, and exception analysis |

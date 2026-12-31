@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   fireEvent,
   render,
@@ -10,7 +12,8 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
-import { APP_VERSION } from "@/const/constants";
+import zhDefaults from "@/public/locales/zh/custom.json";
+import enDefaults from "@/public/locales/en/custom.json";
 
 const state = vi.hoisted(() => ({
   user: {
@@ -30,6 +33,7 @@ const state = vi.hoisted(() => ({
   version: "v2.6.0",
   monitoring: null as string | null,
   language: "zh",
+  invitation: true,
   changeLanguage: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
@@ -64,7 +68,10 @@ vi.mock("@/components/providers/AuthenticationProvider", () => ({
   }),
 }));
 vi.mock("@/components/providers/deploymentProvider", () => ({
-  useDeployment: () => ({ appVersion: state.version }),
+  useDeployment: () => ({
+    appVersion: state.version,
+    enableInvitation: state.invitation,
+  }),
 }));
 vi.mock("@/stores/global", () => ({
   useGlobalConfigStore: () => ({ config: { aboutConfig: state.about } }),
@@ -94,6 +101,7 @@ beforeEach(() => {
   state.version = "v2.6.0";
   state.monitoring = null;
   state.language = "zh";
+  state.invitation = true;
 });
 
 async function openMenu() {
@@ -101,6 +109,41 @@ async function openMenu() {
   await screen.findByRole("menu");
   await waitFor(() => expect(screen.getByRole("menu")).toBeVisible());
 }
+
+test.each([
+  ["zh", zhDefaults],
+  ["en", enDefaults],
+])(
+  "%s defaults hide community links and explicit settings toggle them for signed-in users and guests",
+  async (locale, defaults) => {
+    state.language = locale;
+    for (const user of [state.user, null]) {
+      state.user = user;
+      state.about = defaults.aboutConfig;
+      const view = render(<AvatarDropdown rail />);
+      await openMenu();
+      const links = ["accountMenu.github", "ModelEngine", "page.termsOfUse"];
+      for (const name of links) {
+        expect(screen.queryByRole("link", { name })).toBeNull();
+      }
+
+      state.about = "open";
+      view.rerender(<AvatarDropdown rail />);
+      for (const name of links) {
+        expect(await screen.findByRole("link", { name })).toBeVisible();
+      }
+
+      state.about = "close";
+      view.rerender(<AvatarDropdown rail />);
+      await waitFor(() => {
+        for (const name of links) {
+          expect(screen.queryByRole("link", { name })).toBeNull();
+        }
+      });
+      view.unmount();
+    }
+  }
+);
 
 test("profile navigation uses the shared transition and keeps modified clicks native", async () => {
   const navigate = vi.fn();
@@ -136,7 +179,7 @@ test("account menu retains identity, profile and external links without copyrigh
   render(<AvatarDropdown rail />);
   await openMenu();
   expect(screen.getByText("Admin")).toBeVisible();
-  expect(screen.getByText("auth.admin")).toBeVisible();
+  expect(screen.getByText("user.role.admin")).toBeVisible();
   expect(screen.getByRole("link", { name: "profile.title" })).toHaveAttribute(
     "href",
     "/zh/users"
@@ -180,12 +223,17 @@ test.each(["zh", "en"])(
   }
 );
 
-test("closed about settings hide links while retaining version fallback and language", async () => {
+test("guest menu shows the build version when the deployment version is unavailable", async () => {
+  state.user = null;
   state.about = "closed";
   state.version = "";
   render(<AvatarDropdown rail />);
   await openMenu();
-  expect(screen.getByText(APP_VERSION)).toBeVisible();
+  const buildVersion = readFileSync(
+    resolve(__dirname, "../../../VERSION"),
+    "utf8"
+  ).trim();
+  expect(screen.getByText(buildVersion)).toBeVisible();
   expect(screen.getByText("accountMenu.language")).toBeVisible();
   expect(screen.queryByRole("link", { name: "ModelEngine" })).toBeNull();
   expect(screen.queryByRole("link", { name: "accountMenu.github" })).toBeNull();
@@ -213,6 +261,16 @@ test.each(["login", "register"])(
     ).toHaveBeenCalledOnce();
   }
 );
+
+test("anonymous menu hides the register entry when invitation registration is disabled", async () => {
+  state.user = null;
+  state.invitation = false;
+  render(<AvatarDropdown rail />);
+  await openMenu();
+  expect(screen.getByText("auth.notLoggedIn")).toBeVisible();
+  expect(screen.getByText("auth.login")).toBeVisible();
+  expect(screen.queryByText("auth.register")).toBeNull();
+});
 
 test("anonymous rail aligns the status beside the icon when expanded and can reopen login", async () => {
   state.user = null;

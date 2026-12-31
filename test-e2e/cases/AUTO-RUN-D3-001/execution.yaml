@@ -22,6 +22,8 @@ acceptance_bindings:
   - test_workbench_execution_prepares_owned_scope_and_projects_result
   AC-05:
   - test_automation_uses_current_saved_model
+  AC-06:
+  - test_workbench_execution_prepares_owned_scope_and_projects_result
 preparation:
   families: []
   anchors: false

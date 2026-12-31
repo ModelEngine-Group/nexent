@@ -1,0 +1,7 @@
+call: |-
+  Call ask_user directly in one <code>...</code> block without assignment or print.
+  <code>
+  ask_user(questions=[{"id": "topic", "type": "text", "title": "What is the notice about?", "required": True}])
+  </code>
+linear_execution_policy: |-
+  Executable code may use only linear variable assignments, JSON values, registered tool calls, and print. Do not use imports, attributes, nested calls, loops, or callbacks. Use separate steps for complex work. Human approval never expands resource permissions.

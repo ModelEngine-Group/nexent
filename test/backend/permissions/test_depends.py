@@ -2,16 +2,26 @@
 
 """Tests for FastAPI authentication and permission dependencies."""
 
-import management.services.permission.identity.session as depends_dependencies
+import permission.authentication.session as depends_dependencies
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
-import permissions.depends as depends
+import permission.authorization.dependencies as depends
+
+
+def test_personal_knowledge_capacity_is_retained_for_administrators():
+    from permission.authorization.rbac import get_role_permissions
+
+    from contracts.constants.constants import PERSONAL_KB_CAPACITY_PERMISSION
+
+    assert PERSONAL_KB_CAPACITY_PERMISSION == "kb:full_scope"
+    assert PERSONAL_KB_CAPACITY_PERMISSION in get_role_permissions("ADMIN")
+    assert PERSONAL_KB_CAPACITY_PERMISSION not in get_role_permissions("USER")
 
 
 def test_authenticate_uses_authorization_header(mocker, monkeypatch):
     mocker.patch(
-        "management.services.permission.identity.session.get_current_user_context",
+        "permission.authentication.session.get_current_user_context",
         return_value=("user-1", "tenant-1", "USER"),
     )
 
@@ -24,7 +34,7 @@ def test_authenticate_uses_authorization_header(mocker, monkeypatch):
 
 def test_authenticate_uses_bearer_credentials_when_header_is_missing(mocker, monkeypatch):
     get_context = mocker.patch(
-        "management.services.permission.identity.session.get_current_user_context",
+        "permission.authentication.session.get_current_user_context",
         return_value=("user-1", "tenant-1", "DEV"),
     )
     credentials = HTTPAuthorizationCredentials(
@@ -46,7 +56,7 @@ def test_authenticate_rejects_missing_token_outside_speed_mode(monkeypatch):
 
 
 def test_authenticate_does_not_restore_retired_anonymous_identity(mocker):
-    get_context = mocker.patch("management.services.permission.identity.session.get_current_user_context")
+    get_context = mocker.patch("permission.authentication.session.get_current_user_context")
     with pytest.raises(HTTPException) as error:
         depends_dependencies.authenticate(None, None)
     assert error.value.status_code == 401
@@ -54,16 +64,17 @@ def test_authenticate_does_not_restore_retired_anonymous_identity(mocker):
 
 
 def test_require_returns_user_when_permission_exists(mocker, monkeypatch):
-    mocker.patch("permissions.depends.has_permission", return_value=True)
+    check = mocker.patch("permission.authorization.dependencies.has_permission", return_value=True)
     current_user = depends.CurrentUser("user-1", "tenant-1", "ADMIN")
 
     result = depends.require("kb.capacity:read")(current_user)
 
     assert result is current_user
+    check.assert_called_once_with(current_user.effective_roles, "kb.capacity:read", tenant_id="tenant-1")
 
 
 def test_require_rejects_missing_permission(mocker, monkeypatch):
-    mocker.patch("permissions.depends.has_permission", return_value=False)
+    mocker.patch("permission.authorization.dependencies.has_permission", return_value=False)
     current_user = depends.CurrentUser("user-1", "tenant-1", "USER")
 
     with pytest.raises(HTTPException) as raised:
@@ -74,29 +85,64 @@ def test_require_rejects_missing_permission(mocker, monkeypatch):
 
 
 def test_retired_role_has_no_permission_bypass(mocker):
-    check = mocker.patch("permissions.depends.has_permission", return_value=False)
+    check = mocker.patch("permission.authorization.dependencies.has_permission", return_value=False)
     with pytest.raises(HTTPException) as error:
         depends.require("kb.capacity:read")(depends.CurrentUser("retired", "tenant-1", "SPEED"))
     assert error.value.status_code == 403
-    check.assert_called_once_with((), "kb.capacity:read")
+    check.assert_called_once_with((), "kb.capacity:read", tenant_id="tenant-1")
 
 
-def test_user_model_read_grant_does_not_authorize_model_writes(mocker, monkeypatch):
-    from permissions import rbac
+def test_user_model_view_grant_does_not_authorize_model_writes():
+    from nexent.authz import table
 
-    monkeypatch.setattr(rbac, "_INITIALIZED", False)
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    mocker.patch("permissions.rbac.get_all_role_permissions", return_value=[{
-        "user_role": "USER",
-        "permission_category": "RESOURCE",
-        "permission_type": "MODEL",
-        "permission_subtype": "READ",
-    }])
-    current_user = depends.CurrentUser("user-1", "tenant-1", "USER")
+    table.reset()
+    try:
+        table.configure(lambda: [{
+            "user_role": "USER",
+            "permission_category": "RESOURCE",
+            "permission_type": "MODEL",
+            "permission_subtype": "VIEW",
+            "tenant_id": "",
+        }])
+        table.refresh()
+        current_user = depends.CurrentUser("user-1", "tenant-1", "USER")
 
-    assert depends.require("model:read")(current_user) is current_user
-    for operation in ("create", "update", "delete"):
-        with pytest.raises(HTTPException) as raised:
-            depends.require(f"model:{operation}")(current_user)
-        assert raised.value.status_code == 403
-        assert raised.value.detail == f"Missing required permission: model:{operation}"
+        assert depends.require("model:view")(current_user) is current_user
+        for operation in ("create", "edit", "delete"):
+            with pytest.raises(HTTPException) as raised:
+                depends.require(f"model:{operation}")(current_user)
+            assert raised.value.status_code == 403
+            assert raised.value.detail == f"Missing required permission: model:{operation}"
+    finally:
+        table.reset()
+
+
+def test_require_access_returns_scope_and_groups(monkeypatch):
+    from nexent.authz import Access, PermissionResult
+
+    monkeypatch.setattr(
+        depends,
+        "resolve",
+        lambda roles, permission, **kwargs: PermissionResult(access=Access.SCOPED),
+    )
+    monkeypatch.setattr(depends, "_operator_groups", lambda user: (3, 4))
+    current_user = depends.CurrentUser("user-1", "tenant-1", "DEV", roles=("DEV",))
+
+    result = depends.require_access("kb:view")(current_user)
+
+    assert result.access is Access.SCOPED
+    assert result.groups == (3, 4)
+
+
+def test_require_access_denies_without_permission(monkeypatch):
+    from nexent.authz import Access, PermissionResult
+
+    monkeypatch.setattr(
+        depends,
+        "resolve",
+        lambda roles, permission, **kwargs: PermissionResult(access=Access.NONE),
+    )
+    with pytest.raises(HTTPException) as raised:
+        depends.require_access("kb:view")(depends.CurrentUser("user-1", "tenant-1", "USER"))
+
+    assert raised.value.status_code == 403

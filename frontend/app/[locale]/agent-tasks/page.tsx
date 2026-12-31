@@ -46,13 +46,13 @@ import {
 } from "lucide-react";
 
 import { agentAutomationService } from "@/services/agentAutomationService";
-import { conversationService } from "@/services/conversationService";
 import AutomationDateTimePicker from "@/features/agentAutomation/components/AutomationDateTimePicker";
 import { AUTOMATION_LIST_UPDATED_EVENT } from "@/features/agentAutomation/confirmationEvent";
 import {
   getAutomationErrorMessage,
   translateAutomationErrorCode,
 } from "@/features/agentAutomation/errorMessage";
+import { stripAnsiControlSequences } from "@/lib/ansi";
 import { formatDateTimeLocale } from "@/lib/date";
 import type { ApiMessage } from "@/types/conversation";
 import type {
@@ -250,8 +250,8 @@ export default function AgentTasksPage() {
   const [latestRunByTask, setLatestRunByTask] = useState<
     Record<number, AgentAutomationRun | null>
   >({});
-  const [conversationMessagesByTask, setConversationMessagesByTask] = useState<
-    Record<number, ApiMessage[]>
+  const [runReplyByTask, setRunReplyByTask] = useState<
+    Record<number, ApiMessage | null>
   >({});
 
   const formatDateTime = (value?: string | null) =>
@@ -323,18 +323,28 @@ export default function AgentTasksPage() {
       ]);
       let loaded = false;
       try {
-        const [runsPage, conversationResponse] = await Promise.all([
-          agentAutomationService.runs(taskId, { page: 1, pageSize: 1 }),
-          conversationService.getDetail(task.conversation_id),
-        ]);
-        const latestRun = runsPage.items[0] || null;
-        const messages = conversationResponse.data?.[0]?.message || [];
+        const runs = await agentAutomationService.runs(taskId, {
+          page: 1,
+          pageSize: 1,
+        });
         if (resultRequests.current.get(taskId) !== request) return;
-        loaded = true;
+        const latestRun = runs.items[0] || null;
+        const hasRunError =
+          latestRun?.status === "FAILED" || latestRun?.status === "TIMEOUT";
+        let reply = null;
+        try {
+          if (latestRun?.assistant_message_id != null) {
+            reply = await agentAutomationService.runResult(latestRun.run_id);
+          }
+          loaded = true;
+        } catch (error) {
+          if (!hasRunError) throw error;
+        }
+        if (resultRequests.current.get(taskId) !== request) return;
         setLatestRunByTask((current) => ({ ...current, [taskId]: latestRun }));
-        setConversationMessagesByTask((current) => ({
+        setRunReplyByTask((current) => ({
           ...current,
-          [taskId]: messages,
+          [taskId]: reply,
         }));
       } catch (error: unknown) {
         if (resultRequests.current.get(taskId) !== request) return;
@@ -529,7 +539,7 @@ export default function AgentTasksPage() {
       delete next[taskId];
       return next;
     });
-    setConversationMessagesByTask((current) => {
+    setRunReplyByTask((current) => {
       const next = { ...current };
       delete next[taskId];
       return next;
@@ -991,7 +1001,7 @@ export default function AgentTasksPage() {
             <RunResultPanel
               task={task}
               run={latestRunByTask[task.task_id]}
-              messages={conversationMessagesByTask[task.task_id]}
+              reply={runReplyByTask[task.task_id]}
               loading={expandLoadingTaskIds.includes(task.task_id)}
               formatDateTime={formatDateTime}
               formatRunStatus={formatRunStatus}
@@ -1200,23 +1210,23 @@ export default function AgentTasksPage() {
               width: 130,
               render: (_, run) => {
                 const isActive = ["QUEUED", "RUNNING"].includes(run.status);
-                return isActive ? (
-                  <Button
-                    size="small"
-                    icon={<Square size={14} />}
-                    onClick={() => cancelRun(run)}
-                  >
-                    {t("agentAutomation.page.cancelRun")}
-                  </Button>
-                ) : (
-                  <Button
-                    size="small"
-                    danger
-                    icon={<Trash2 size={14} />}
-                    aria-label={t("agentAutomation.page.deleteRun")}
-                    title={t("agentAutomation.page.deleteRun")}
-                    onClick={() => confirmDeleteRun(run)}
-                  />
+                const label = t(
+                  isActive
+                    ? "agentAutomation.page.cancelRun"
+                    : "agentAutomation.page.deleteRun"
+                );
+                const Icon = isActive ? Square : Trash2;
+                const onAction = isActive ? cancelRun : confirmDeleteRun;
+                return (
+                  <Tooltip title={label}>
+                    <Button
+                      size="small"
+                      danger={!isActive}
+                      icon={<Icon size={14} />}
+                      aria-label={label}
+                      onClick={() => onAction(run)}
+                    />
+                  </Tooltip>
                 );
               },
             },
@@ -1231,7 +1241,7 @@ export default function AgentTasksPage() {
 interface RunResultPanelProps {
   task: AgentAutomationTask;
   run?: AgentAutomationRun | null;
-  messages?: ApiMessage[];
+  reply?: ApiMessage | null;
   loading: boolean;
   formatDateTime: (value?: string | null) => string;
   formatRunStatus: (status?: string | null) => string;
@@ -1243,7 +1253,7 @@ interface RunResultPanelProps {
 function RunResultPanel({
   task,
   run,
-  messages,
+  reply,
   loading,
   formatDateTime,
   formatRunStatus,
@@ -1270,28 +1280,42 @@ function RunResultPanel({
     );
   }
 
-  // Match the assistant message by assistant_message_id to retrieve the
-  // agent's output content from the conversation history.
-  const assistantMessage = run.assistant_message_id
-    ? messages?.find((item) => item.message_id === run.assistant_message_id)
-    : undefined;
-
-  let agentOutput = "";
-  if (assistantMessage) {
-    const raw = assistantMessage.message;
-    if (typeof raw === "string") {
-      agentOutput = raw;
-    } else if (Array.isArray(raw)) {
-      agentOutput = raw.map((unit) => unit.content || "").join("");
-    }
-  }
-
   const durationSeconds =
     run.duration_ms != null ? (run.duration_ms / 1000).toFixed(2) : null;
 
-  const isFailed = run.status === "FAILED";
-  const errorMessage =
-    translateAutomationErrorCode(run.error_code, t) ?? run.error_message;
+  const hasRunError = run.status === "FAILED" || run.status === "TIMEOUT";
+  const errorSummary =
+    translateAutomationErrorCode(run.error_code, t) ??
+    t(
+      run.status === "TIMEOUT"
+        ? "agentAutomation.errors.runTimeout"
+        : "agentAutomation.errors.runFailed"
+    );
+  const errorDetails = stripAnsiControlSequences(
+    run.error_message ?? ""
+  ).trim();
+  const output = reply?.message_id === run.assistant_message_id
+    ? reply?.message
+    : undefined;
+  const answerParts: string[] = [];
+  const logParts: string[] = [];
+  if (hasRunError && errorDetails && errorDetails !== errorSummary) {
+    logParts.push(errorDetails);
+  }
+  if (typeof output === "string") {
+    (hasRunError ? logParts : answerParts).push(output);
+  } else if (Array.isArray(output)) {
+    for (const unit of output) {
+      if (!unit.content) continue;
+      const isRootAnswer =
+        unit.type === "final_answer" && !unit.invocation_id && !unit.depth;
+      (isRootAnswer && !hasRunError ? answerParts : logParts).push(
+        unit.content
+      );
+    }
+  }
+  const finalReply = stripAnsiControlSequences(answerParts.join("")).trim();
+  const runDetails = stripAnsiControlSequences(logParts.join("\n")).trim();
 
   return (
     <div className="px-2 py-3 space-y-3 text-sm">
@@ -1300,7 +1324,7 @@ function RunResultPanel({
           <span className="text-gray-400">
             {t("agentAutomation.page.status")}:
           </span>{" "}
-          <Tag color={isFailed ? "red" : "green"} style={{ marginLeft: 0 }}>
+          <Tag color={hasRunError ? "red" : "green"} style={{ marginLeft: 0 }}>
             {formatRunStatus(run.status)}
           </Tag>
         </span>
@@ -1360,38 +1384,47 @@ function RunResultPanel({
         </div>
       )}
 
-      {isFailed && (run.error_code || run.error_message) && (
+      {hasRunError ? (
         <div className="p-2 bg-red-50 rounded text-xs">
           <div className="font-medium text-red-600">
             {t("agentAutomation.page.errorMessage")}
           </div>
-          {run.error_code && (
-            <div className="text-red-500 mt-1">
-              {t("agentAutomation.page.errorCode")}: {run.error_code}
+          <div className="text-red-600 mt-1 break-words">{errorSummary}</div>
+        </div>
+      ) : (
+        <div>
+          <div className="text-xs text-gray-400 mb-1">
+            {t("agentAutomation.page.agentOutput")}
+          </div>
+          {finalReply ? (
+            <div className="p-2 bg-gray-50 rounded whitespace-pre-wrap break-words max-h-96 overflow-auto">
+              {finalReply}
             </div>
-          )}
-          {errorMessage && (
-            <div className="text-red-500 mt-1 break-words">{errorMessage}</div>
+          ) : (
+            <div className="text-xs text-gray-400">
+              {t("agentAutomation.page.noAgentOutput")}
+            </div>
           )}
         </div>
       )}
 
-      <div>
-        <div className="text-xs text-gray-400 mb-1">
-          {t("agentAutomation.page.agentOutput")}
-        </div>
-        {agentOutput ? (
-          <pre className="p-2 bg-gray-50 rounded text-xs whitespace-pre-wrap break-words max-h-96 overflow-auto">
-            {agentOutput}
-          </pre>
-        ) : (
-          <div className="text-xs text-gray-400">
-            {messages && messages.length > 0
-              ? t("agentAutomation.page.noAgentOutput")
-              : t("agentAutomation.page.noConversationMessages")}
-          </div>
-        )}
-      </div>
+      {(runDetails || (hasRunError && run.error_code)) && (
+        <details key={run.run_id}>
+          <summary className="w-fit cursor-pointer text-xs text-blue-600 hover:text-blue-700">
+            {t("agentAutomation.page.runDetails")}
+          </summary>
+          {hasRunError && run.error_code && (
+            <div className="mt-2 text-xs text-gray-600">
+              {t("agentAutomation.page.errorCode")}: {run.error_code}
+            </div>
+          )}
+          {runDetails && (
+            <pre className="mt-2 p-2 bg-gray-50 rounded text-xs whitespace-pre-wrap break-words max-h-96 overflow-auto">
+              {runDetails}
+            </pre>
+          )}
+        </details>
+      )}
 
       <div>
         <Link

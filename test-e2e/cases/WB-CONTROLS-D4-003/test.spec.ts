@@ -32,6 +32,11 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     requests.push(captureRun(route.request().postDataJSON()));
     await route.fulfill({
       contentType: "text/event-stream",
+      headers: fixture.runHeaders(
+        route.request(),
+        1200 + requests.length,
+        "Reasoning controls " + requests.length,
+      ),
       body: reply("Fixture answer " + requests.length),
     });
   });
@@ -54,7 +59,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
   const popupOptions = popup.locator(".ant-select-item-option");
   const selectOption = (label: string) =>
     popupOptions.filter({ has: page.getByText(label, { exact: true }) });
-  const autoLabel = /^(自动|auto)$/;
+  const serviceDefault = effort.getByText("默认", { exact: true });
   const historyRow = (name: string) => page.getByText(name, { exact: true });
   const openHistoryGroup = async (name: string) => {
     if (!(await historyRow(name).isVisible())) {
@@ -96,7 +101,11 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         ),
       )
       .toBe(0);
-    return (await locator.boundingBox())!;
+    return locator.evaluate((element: HTMLElement) => {
+      const { x, y, height } = element.getBoundingClientRect();
+      // The entrance animation can scale the painted bounds, not the layout width.
+      return { x, y, height, width: element.offsetWidth };
+    });
   };
   const choose = async (label: string, verifyLayout = false) => {
     await open();
@@ -104,59 +113,52 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     const panelBefore = verifyLayout
       ? await settledBounds(settings)
       : undefined;
+    const effortBefore = verifyLayout ? await settledBounds(effort) : undefined;
     await effort.click();
     await expect(popup).toBeVisible();
+    // Select is visible during enter preparation, before getAnimations() can see it.
     const dropdown = page
-      .locator(".ant-select-dropdown:visible")
+      .locator(".ant-select-dropdown:visible:not(.ant-slide-up)")
       .filter({ has: popup });
     const popupBefore = verifyLayout
       ? await settledBounds(dropdown)
       : undefined;
-    const actualLabel =
-      label === "自动" && !(await selectOption(label).count()) ? "auto" : label;
-    await selectOption(actualLabel).click();
-    await expect(effortValue).toHaveText(actualLabel);
-    if (!panelBefore || !popupBefore) return;
-    const surplusWidth = await effort.evaluate((element) => {
-      const value = element.querySelector(".ant-select-content[title]")!;
-      const arrow = element.querySelector(
-        '.ant-select-suffix [data-icon="down"]',
-      )!;
-      const range = document.createRange();
-      range.selectNodeContents(
-        [...value.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!,
-      );
-      const spacing = [element, value].reduce((sum, node) => {
-        const style = getComputedStyle(node);
-        return (
-          sum +
-          [
-            style.paddingLeft,
-            style.paddingRight,
-            style.borderLeftWidth,
-            style.borderRightWidth,
-            style.columnGap,
-          ].reduce((total, entry) => total + (Number.parseFloat(entry) || 0), 0)
-        );
-      }, 0);
-      return (
-        element.getBoundingClientRect().width -
-        range.getBoundingClientRect().width -
-        arrow.getBoundingClientRect().width -
-        spacing
-      );
-    });
-    check(
-      Math.abs(surplusWidth) <= 2,
-      label + ": effort trigger leaves " + surplusWidth + "px of blank width",
-    );
+    await selectOption(label).click();
+    await expect(effortValue).toHaveText(label);
+    if (!panelBefore || !popupBefore || !effortBefore) return;
+    await expect(effortValue).toHaveCSS("text-align", "right");
+    const effortAfter = await settledBounds(effort);
+    expect(effortAfter.width).toBeLessThanOrEqual(128);
+    expect(
+      Math.abs(
+        effortAfter.x + effortAfter.width - effortBefore.x - effortBefore.width,
+      ),
+    ).toBeLessThanOrEqual(1);
+    await effort.hover();
+    const clear = effort.getByRole("button", { name: "清除" });
+    await expect(clear).toBeVisible();
+    await expect
+      .poll(async () => {
+        const right = await effortValue.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const rect = range.getBoundingClientRect();
+          return rect.width <= element.getBoundingClientRect().width + 1 &&
+            element.scrollWidth <= element.clientWidth + 1
+            ? rect.right
+            : Infinity;
+        });
+        return (await clear.boundingBox())!.x - right;
+      })
+      .toBeGreaterThanOrEqual(2);
     await expect(effort.getByRole("combobox")).toBeEnabled();
     await effort.click();
     await expect(popup).toBeVisible();
     const selected = popupOptions.filter({
-      has: page.getByText(actualLabel, { exact: true }),
+      has: page.getByText(label, { exact: true }),
     });
     await expect(selected).toHaveClass(/ant-select-item-option-selected/);
+    const popupAfter = await settledBounds(dropdown);
     const separation = await selected.evaluate((element) => {
       const range = document.createRange();
       range.selectNodeContents(
@@ -175,7 +177,6 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         separation,
     );
     const panelAfter = await settledBounds(settings);
-    const popupAfter = await settledBounds(dropdown);
     for (const dimension of ["x", "y", "width"] as const) {
       check(
         Math.abs(panelAfter[dimension] - panelBefore[dimension]) <= 1,
@@ -187,6 +188,8 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       );
     }
     await selected.click();
+    // Let the nested Select finish closing before targeting the model menu.
+    await expect(popup).toBeHidden();
   };
   const closeSettings = async () => {
     const advanced = page.getByRole("region", {
@@ -198,7 +201,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       await expect(advanced).toBeHidden();
     }
     if ((await trigger.getAttribute("aria-expanded")) === "true") {
-      await page.keyboard.press("Escape");
+      await trigger.click();
     }
     await expect(settings).toBeHidden();
   };
@@ -230,26 +233,27 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
     }
     return result;
   };
-  let workbenchLabels: string[] = [];
   const assertOptions = async () => {
     await open();
+    const label = settings.getByText("思考强度", { exact: true });
+    expect(
+      await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
     await effort.click();
     await expect(popup).toBeVisible();
-    const labels = await popupOptions
-      .locator(".ant-select-item-option-content")
-      .allTextContents();
-    expect(labels.map((label) => (label === "auto" ? "自动" : label))).toEqual([
+    const optionLabels = popupOptions.locator(".ant-select-item-option-content");
+    await expect(optionLabels).toHaveText([
       "自动",
       ...options.map(([, label]) => label),
     ]);
-    check(
-      labels[0] === "自动",
-      "automatic effort label should be localized, got " + labels[0],
-    );
     await selectOption("低").click();
+    await expect(popup).toBeHidden();
     await choose("自动", true);
     await choose("低", true);
-    return labels;
   };
   await contract.precondition(
     contract.expectedIds("preconditions")[0],
@@ -263,7 +267,43 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       await expect(settings.getByRole("combobox")).toHaveCount(0);
     },
   );
+  const checkModelMenu = async () => {
+    const editor = page.getByRole("textbox", { name: "对话输入", exact: true });
+    await closeSettings();
+    for (const width of [1441, 679, 390]) {
+      const height = width === 679 ? 480 : 800;
+      await page.setViewportSize({ width, height });
+      await editor.fill("Draft\nSecond line");
+      await open();
+      const menu = await settledBounds(settings);
+      const button = await settledBounds(trigger);
+      const gap = button.y - (menu.y + menu.height);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(10);
+      expect(menu.x).toBeGreaterThanOrEqual(0);
+      expect(menu.x + menu.width).toBeLessThanOrEqual(width + 1);
+      expect(menu.y).toBeGreaterThanOrEqual(0);
+      if (width === 1441) {
+        expect(Math.abs(menu.x + menu.width - button.x - button.width)).toBeLessThanOrEqual(1);
+        await editor.click({ position: { x: 8, y: 8 } });
+      } else {
+        await page.keyboard.press("Escape");
+        await expect(settings).toBeHidden();
+        await editor.click();
+      }
+      await expect(editor).toBeFocused();
+      await expect(settings).toBeHidden();
+      await expect(editor).toHaveValue("Draft\nSecond line");
+      await editor.press("Control+End");
+      await page.keyboard.type("!");
+      await expect(editor).toHaveValue("Draft\nSecond line!");
+      await expect(trigger).toContainText("Fixture Model");
+      await editor.fill("");
+    }
+    await page.setViewportSize({ width: 1441, height: 1244 });
+  };
   await contract.step(contract.expectedIds("steps")[0], async () => {
+    await checkModelMenu();
     await setThinking(true);
     await expect(effortValue).toHaveText("中");
     await expect
@@ -278,7 +318,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         return advanced!.y - effort!.y - effort!.height;
       })
       .toBeLessThanOrEqual(16);
-    workbenchLabels = await assertOptions();
+    await assertOptions();
     await settings
       .getByRole("button", { name: "高级设置", exact: true })
       .hover();
@@ -304,11 +344,12 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
       .getByRole("button", { name: /Internal Analyst/ })
       .first()
       .click();
+    await checkModelMenu();
     await open();
     await expect(settings.getByRole("combobox")).toHaveCount(0);
     await setThinking(true);
     await expect(effortValue).toHaveText("高");
-    expect(await assertOptions()).toEqual(workbenchLabels);
+    await assertOptions();
     await settings
       .getByRole("button", { name: "高级设置", exact: true })
       .hover();
@@ -381,34 +422,18 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           await settings.getByText("Automatic Model", { exact: true }).click();
           await expect(trigger).toContainText("Automatic Model");
           await setThinking(true);
-          await expect(effortValue).toBeVisible();
-          check(
-            autoLabel.test(await effortValue.innerText()),
-            route +
-              ": effort without a saved default should inherit the service default",
-          );
+          await expect(serviceDefault).toBeVisible();
+          await expect(trigger).toContainText("默认");
           await choose("高");
           await setThinking(false);
           await setThinking(true);
-          await expect(effortValue).toBeVisible();
-          check(
-            autoLabel.test(await effortValue.innerText()),
-            route +
-              ": effort without a saved default should inherit the service default",
-          );
+          await expect(serviceDefault).toBeVisible();
+          await expect(trigger).toContainText("默认");
           const unconfigured = await send(input, 3);
           expect(unconfigured.preferences).toMatchObject({
             enable_thinking: true,
           });
-          const unconfiguredEffort =
-            unconfigured.preferences.reasoning_effort ?? "auto";
-          check(
-            unconfiguredEffort === "auto",
-            route +
-              ": run uses " +
-              String(unconfiguredEffort) +
-              " instead of automatic effort",
-          );
+          expect(unconfigured.preferences).not.toHaveProperty("reasoning_effort");
         }
         expect([...new Set(capabilityIssues)]).toEqual([]);
       },
@@ -540,9 +565,13 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         const pending = new Promise<void>((resolve) => {
           releaseHistory = resolve;
         });
-        await page.route(/\/api\/conversation\/90[12]$/, async (route) => {
-          const id = Number(route.request().url().split("/").at(-1));
-          if (id === 902) await pending;
+        let targetReads = 0;
+        await page.route(/\/api\/conversation\/90[12](?:\?|$)/, async (route) => {
+          const id = Number(new URL(route.request().url()).pathname.split("/").at(-1));
+          if (id === 902) {
+            targetReads += 1;
+            await pending;
+          }
           await route.fulfill({
             json: {
               code: 0,
@@ -613,9 +642,11 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         const beforeRequests = requests.length;
         const beforeWrites = writes.length;
         const beforePreferenceWrites = preferenceWrites.length;
+        await input.fill("Draft retained during history switch");
         const composerNode = await input.elementHandle();
-        await historyRow("Model history 902").click();
         try {
+          await historyRow("Model history 902").click();
+          await expect.poll(() => targetReads).toBe(1);
           await expect(
             page.locator('[data-agent-chat-page] [aria-busy="true"]'),
           ).toBeVisible();
@@ -628,12 +659,19 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
                 element.isConnected && Boolean(element.closest("[inert]")),
             ),
           ).toBe(true);
+          const loadingComposer = page.locator("[inert] form").filter({ has: trigger });
+          const protectedSend = loadingComposer.locator('button[aria-label="发送"]');
+          await protectedSend.dispatchEvent("click");
+          await composerNode!.dispatchEvent("keydown", { key: "Enter", code: "Enter" });
+          await loadingComposer.dispatchEvent("submit", { bubbles: true, cancelable: true });
           expect(requests).toHaveLength(beforeRequests);
           expect(writes).toHaveLength(beforeWrites);
           expect(preferenceWrites).toHaveLength(beforePreferenceWrites);
         } finally {
           releaseHistory();
         }
+        await expect(page.getByText("Saved input 902", { exact: true })).toBeVisible();
+        await expect(page.getByText("Saved input 901", { exact: true })).toHaveCount(0);
         await expect(trigger).toContainText("Fixture Model");
         await open();
         await settings
@@ -643,6 +681,9 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           panel.getByRole("spinbutton", { name: "温度", exact: true }),
         ).toHaveValue("");
         await closeSettings();
+        const afterSwitchRun = await explicitSend("Completed history switch");
+        expect(afterSwitchRun.body.conversation_id).toBe(902);
+        expect(requests).toHaveLength(beforeRequests + 1);
         await historyRow("Model history 901").click();
         await expect(trigger).toContainText("Automatic Model");
         await open();
@@ -661,7 +702,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           panel.getByRole("spinbutton", { name: "Top P", exact: true }),
         ).toHaveValue("0.37");
         await closeSettings();
-        expect(requests).toHaveLength(beforeRequests);
+        expect(requests).toHaveLength(beforeRequests + 1);
         expect(writes).toHaveLength(beforeWrites);
         expect(preferenceWrites).toHaveLength(beforePreferenceWrites);
         expect(JSON.stringify([defaultRun, selectedRun])).toBe(frozenRequests);
@@ -692,11 +733,8 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
         ];
         const boundRuns: Run[] = [];
         await fixture.setHistories(histories);
-        await page.route("**/api/conversation/generate_title", (route) =>
-          route.fulfill({ json: { code: 0, data: createdTitle } }),
-        );
-        await page.route(/\/api\/conversation\/100[01]$/, (route) => {
-          const id = Number(route.request().url().split("/").at(-1));
+        await page.route(/\/api\/conversation\/100[01](?:\?|$)/, (route) => {
+          const id = Number(new URL(route.request().url()).pathname.split("/").at(-1));
           const message =
             id === 1000
               ? boundRuns.flatMap((run, index) => [
@@ -745,7 +783,6 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           boundRuns.push(captured);
           if (boundRuns.length === 1) {
             expect(body).not.toHaveProperty("conversation_id");
-            fixture.bindNewRun(1000, body.model_id, captured.preferences);
             histories.unshift({
               conversation_id: 1000,
               agent_id: 7,
@@ -760,7 +797,7 @@ journey("WB-CONTROLS-D4-003", async ({ page, contract, expect }) => {
           }
           await route.fulfill({
             contentType: "text/event-stream",
-            headers: { conversation_id: "1000" },
+            headers: fixture.runHeaders(route.request(), 1000, createdTitle),
             body: reply("Binding answer " + boundRuns.length),
           });
         });

@@ -1,0 +1,60 @@
+schema_version: '1.0'
+stage: D3
+module: AUTH-IDENTITY
+case:
+  case_id: AOS-MCP-BINDING-D3-001
+  feature_id: AOS-TRANSPORT
+  requirement_ids: [AOS-REQ-001]
+  business_rule_ids: [AOS-TRANSPORT-RULE-01, AOS-TRANSPORT-RULE-04]
+  title: Keep the selected MCP service and monitoring identity when another account registers the same URL
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify that signed conversation preparation and Runtime reconstruction use only the server bound by the Agent tree.
+  preconditions:
+  - Python backend dependencies and a loopback socket are available.
+  test_data:
+    profile: mock
+    registrations: Two tenant members have different service names, IDs and credentials at one URL.
+    agent: A root and child each bind a different tool from the first member's service.
+  steps:
+  - order: 1
+    action: Compile the conversation with the second registration listed first and send it over signed AgentOS HTTP with monitoring enabled.
+    expected: Both tools pin the first registration. Runtime builds one host with its headers and SDK monitoring resolves its identity.
+  - order: 2
+    action: Substitute the other registration ID in the signed child binding and submit again.
+    expected: Runtime reports a revision conflict without delivering a second reconstructed run.
+  - order: 3
+    action: Bind the child to the second service while the root still uses the first and compile again.
+    expected: Compilation rejects distinct bindings at one endpoint before submission.
+  expected_results:
+  - The signed run retains the selected registration for both tools and monitoring, regardless of tenant row order.
+  - A substituted registration returns HTTP 409 with AGENTOS_MCP_REVISION_MISMATCH.
+  - Conflicting root and child registrations fail resource compilation.
+  forbidden_side_effects:
+  - Neither service credential may cross the signed transport.
+  - Invalid bindings must never reach the execution sink.
+  - No listener or server thread may survive teardown.
+  integration_boundary:
+  - Snapshot compiler, signed AgentOS HTTP client, Runtime router and MCP materialization, SDK monitoring identity resolver.
+  observations:
+  - Signed binding IDs, reconstructed headers and tools, monitoring identity, conflict response and execution count.
+  cleanup:
+  - Close the loopback HTTP server, join its worker and restore the monitoring context and patched repositories.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+    timeout_seconds: 90
+  acceptance:
+  - id: AC-01
+    description: An unbound same-URL registration cannot alter the signed run's credentials or monitoring identity.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1, 3]
+  - id: AC-02
+    description: Runtime refuses an incorrect server ID and the compiler rejects two bound registrations sharing one endpoint.
+    steps: [2, 3]
+    expected_results: [2, 3]
+    forbidden_side_effects: [2, 3]

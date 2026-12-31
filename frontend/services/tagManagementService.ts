@@ -20,8 +20,6 @@ import {
 } from "@/services/tagAssignmentCache";
 import type {
   TagAssignment,
-  TagAssignmentBulkOutcome,
-  TagAssignmentBulkReplacePayload,
   TagAssignmentReplacePayload,
   TagDefinition,
   TagDefinitionCreatePayload,
@@ -30,7 +28,6 @@ import type {
   TagDeleteResult,
   TagDocumentPredicate,
   TagDocumentBatchStatusEntry,
-  TagDocumentProvider,
   TagLegacyFlatTagsProjection,
   TagLibrary,
   TagOrderUpdatePayload,
@@ -61,19 +58,30 @@ function jsonBody(body: unknown): { body: string } {
   return { body: JSON.stringify(body) };
 }
 
-/**
- * Encode a `{resource_id:path}` segment without escaping path separators.
- *
- * Document resource ids are `knowledge_base/<file>` paths, and the backend
- * route captures them as a path parameter. Escaping `/` as `%2F` makes the
- * Gateway reject the request as a suspected traversal attempt, so each
- * segment is encoded individually and the separators are preserved.
- */
 function encodeResourcePath(resourceId: string): string {
   return resourceId
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
+}
+
+function assignmentEndpoint(
+  resourceType: string,
+  resourceId: string,
+  options: { provider?: string | null; knowledgeBaseId?: string | null }
+) {
+  const search = new URLSearchParams();
+  if (options.provider) search.set("provider", options.provider);
+  if (options.knowledgeBaseId)
+    search.set("knowledge_base_id", options.knowledgeBaseId);
+  const isDocument = resourceType === "knowledge_document";
+  if (isDocument) search.set("document_id", resourceId);
+
+  const path = isDocument
+    ? `${TAG_ENDPOINT}/documents/assignments`
+    : `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeURIComponent(resourceId)}`;
+  const query = search.toString();
+  return { url: query ? `${path}?${query}` : path, query };
 }
 
 export const tagManagementApi = {
@@ -218,16 +226,14 @@ export const tagManagementApi = {
     resourceId: string,
     options: { provider?: string | null; knowledgeBaseId?: string | null } = {}
   ) => {
-    const search = new URLSearchParams();
-    if (options.provider) search.set("provider", options.provider);
-    if (options.knowledgeBaseId)
-      search.set("knowledge_base_id", options.knowledgeBaseId);
-    const query = search.toString();
+    const { url, query } = assignmentEndpoint(
+      resourceType,
+      resourceId,
+      options
+    );
     const cacheKey = mergeAssignmentCacheKey(resourceType, resourceId, query);
     return getCachedAssignmentPromise(cacheKey, () =>
-      requestJson<TagAssignment>(
-        `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}${query ? `?${query}` : ""}`
-      )
+      requestJson<TagAssignment>(url)
     );
   },
 
@@ -237,14 +243,7 @@ export const tagManagementApi = {
     payload: TagAssignmentReplacePayload,
     options: { provider?: string | null; knowledgeBaseId?: string | null } = {}
   ) => {
-    const search = new URLSearchParams();
-    if (options.provider) search.set("provider", options.provider);
-    if (options.knowledgeBaseId)
-      search.set("knowledge_base_id", options.knowledgeBaseId);
-    const query = search.toString();
-    const url =
-      `${TAG_ENDPOINT}/assignments/${resourceType}/${encodeResourcePath(resourceId)}` +
-      (query ? `?${query}` : "");
+    const { url } = assignmentEndpoint(resourceType, resourceId, options);
     return requestJson<TagAssignment>(url, {
       method: "PUT",
       ...jsonBody(payload),
@@ -253,15 +252,6 @@ export const tagManagementApi = {
       return result;
     });
   },
-
-  replaceAssignmentsBulk: (
-    resourceType: string,
-    payload: TagAssignmentBulkReplacePayload
-  ) =>
-    requestJson<TagAssignmentBulkOutcome[]>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/bulk`,
-      { method: "PUT", ...jsonBody(payload) }
-    ),
 
   getProjectionStatus: (
     resourceType: string,

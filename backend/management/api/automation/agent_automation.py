@@ -1,5 +1,4 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.errors.exceptions import UnauthorizedError
 import logging
 from http import HTTPStatus
 from typing import Annotated, Optional
@@ -7,10 +6,11 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Header, HTTPException, Query
 
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationNotFoundError
+from contracts.errors.exceptions import AgentAutomationError
+from web.server.automation import automation_http_error as _map_error, public_automation_run as _public_run
 from management.services.automation.service import agent_automation_facade
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
-from management.services.permission.identity.session import get_current_user_id
+from contracts.agent.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
+from permission.authentication.session import get_current_user_id
 
 logger = logging.getLogger("agent_automation_app")
 
@@ -23,23 +23,6 @@ def _get_current_user(authorization: Optional[str]) -> tuple[str, str]:
         return get_current_user_id(authorization)
     except UnauthorizedError as exc:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc)) from exc
-
-
-def _map_error(exc: AgentAutomationError) -> HTTPException:
-    if isinstance(exc, AutomationNotFoundError):
-        status = HTTPStatus.NOT_FOUND
-    elif isinstance(exc, AutomationConversationAlreadyBoundError):
-        status = HTTPStatus.CONFLICT
-    else:
-        status = HTTPStatus.BAD_REQUEST
-    return HTTPException(
-        status_code=status,
-        detail={
-            "code": exc.error_code,
-            "message": exc.message,
-            "details": exc.details,
-        },
-    )
 
 
 @router.post("/proposals", response_model=AutomationResponse)
@@ -171,10 +154,6 @@ async def resume_task(task_id: int, authorization: Optional[str] = Header(None))
         raise _map_error(exc)
 
 
-def _public_run(run: dict) -> dict:
-    return {key: value for key, value in run.items() if key not in {"projection_message_index", "_lease_owner"}}
-
-
 @router.post("/{task_id}/run", response_model=AutomationResponse)
 async def run_task_now(task_id: int, authorization: Optional[str] = Header(None)):
     try:
@@ -205,6 +184,16 @@ async def list_runs(
         user_id, tenant_id = _get_current_user(authorization)
         result = agent_automation_facade.list_runs(task_id, tenant_id, user_id, page, page_size)
         return AutomationResponse(data={**result, "items": [_public_run(run) for run in result["items"]]})
+    except AgentAutomationError as exc:
+        raise _map_error(exc)
+
+
+@router.get("/runs/{run_id}/result", response_model=AutomationResponse)
+def get_run_result(run_id: int, authorization: Optional[str] = Header(None)):
+    try:
+        user_id, tenant_id = _get_current_user(authorization)
+        result = agent_automation_facade.get_run_result(run_id, tenant_id, user_id)
+        return AutomationResponse(data=result)
     except AgentAutomationError as exc:
         raise _map_error(exc)
 

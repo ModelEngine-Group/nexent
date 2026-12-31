@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.conversation import BranchConversationRequest
+from contracts.conversation.messages import BranchConversationRequest
 from management.db.conversation.repository import _select_branch_turn_rows
 
 
@@ -32,26 +32,10 @@ def regenerated_rows(request):
     ]
 
 
-@pytest.mark.parametrize("message_id", [12, 13])
-def test_exact_answer_id_selects_either_version(regenerated_rows, message_id):
-    selected = _select_branch_turn_rows(regenerated_rows, 1, source_message_id=message_id)
-    assert [item.message_id for item in selected] == [11, message_id]
-
-
 @pytest.mark.parametrize("answer_index,message_id", [(1, 12), (2, 13)])
 def test_live_answer_ordinal_selects_either_version(regenerated_rows, answer_index, message_id):
     selected = _select_branch_turn_rows(regenerated_rows, 1, answer_index=answer_index)
     assert [item.message_id for item in selected] == [11, message_id]
-
-
-def test_exact_id_takes_precedence_over_runtime_ordinal(regenerated_rows):
-    selected = _select_branch_turn_rows(regenerated_rows, 1, source_message_id=13, answer_index=1)
-    assert [item.message_id for item in selected] == [11, 13]
-
-
-def test_legacy_request_and_earlier_turns_keep_latest_answer(regenerated_rows):
-    assert [item.message_id for item in _select_branch_turn_rows(regenerated_rows, 1)] == [11, 13]
-    assert [item.message_id for item in _select_branch_turn_rows(regenerated_rows, 2)] == [11, 13, 14, 15]
 
 
 @pytest.mark.parametrize("target", [

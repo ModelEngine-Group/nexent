@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: KB-GRANT-D3-001
+implementations:
+- framework: pytest
+  file: test_knowledge_grant_storage.py
+  selector: KB-GRANT-D3-001
+acceptance_bindings:
+  AC-01: [test_knowledge_grant_lifecycle]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The case owns a generated schema in a dedicated PostgreSQL database and drops that schema during teardown.

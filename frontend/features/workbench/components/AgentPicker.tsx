@@ -35,6 +35,7 @@ import type { Agent } from "@/types/agentConfig";
 import { RESOURCE_PAGE_SIZE, resourcePage } from "./ResourcePagination";
 import { useTranslation } from "react-i18next";
 import { getUnavailableReasonLabels } from "@/lib/agentLabelMapper";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 
 export function AgentPicker({
   open,
@@ -333,9 +334,10 @@ export function AgentPicker({
     } catch (error) {
       if (operation === operationRef.current)
         message.error(
-          error instanceof Error
-            ? error.message
-            : t("ui.localization.importFailed")
+          getResourceNotVisibleMessage(error, t) ||
+            (error instanceof Error
+              ? error.message
+              : t("ui.localization.importFailed"))
         );
     } finally {
       if (operation === operationRef.current) setImporting(false);

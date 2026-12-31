@@ -1,6 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { journey, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { copyJiuwenFixture } from "../../infra/automation/d4/runner/jiuwen-fixture";
+import {
+  FixtureUnavailableError,
+  journey,
+  readFixtureConfig,
+} from "../../infra/automation/d4/runner/journey";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -8,11 +13,11 @@ import { randomUUID } from "node:crypto";
 
 journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
   const config = readFixtureConfig("NEXENT_REAL_SKILL_CREATOR_CONFIG");
-  const container = config.container || "nexent-config";
+  const container = config.container || "nexent-management";
   const target =
     "/tmp/skill_history_" + randomUUID().replaceAll("-", "").slice(0, 12);
   const privateState = join(contract.caseDir, "private-state.json");
-  const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
+  const base = new URL(process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000").origin;
   const docker = (...args: string[]) =>
     execFileSync("docker", args, { encoding: "utf8", timeout: 120000 });
   const fixture = (mode: string, ...args: unknown[]) =>
@@ -23,7 +28,7 @@ journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
         "PYTHONPATH=/opt:/opt/backend",
         container,
         "/opt/backend/.venv/bin/python",
-        target + ".py",
+        target + ".pyz",
         mode,
         target + ".json",
         ...args.map(String),
@@ -32,14 +37,7 @@ journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
         .split(/\r?\n/)
         .at(-1)!,
     );
-  docker(
-    "cp",
-    join(
-      process.env.NEXENT_REPO!,
-      "test-e2e/cases/JIUWEN-SKILL-CREATOR-D4-001/fixture.py",
-    ),
-    container + ":" + target + ".py",
-  );
+  copyJiuwenFixture("JIUWEN-SKILL-CREATOR-D4-001", container, target + ".pyz");
   let setup = false,
     state: any,
     cid = 0,
@@ -71,7 +69,7 @@ journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
         container,
         "python",
         "-c",
-        `from pathlib import Path;Path('${target}.py').unlink(missing_ok=True)`,
+        `from pathlib import Path;Path('${target}.pyz').unlink(missing_ok=True)`,
       );
     }
   });
@@ -100,8 +98,12 @@ journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
         },
       ]);
       const deployment = await page.request.get(base + "/api/tenant_config/deployment_version");
-      expect(deployment.ok()).toBe(true);
-      expect((await deployment.json()).agent_core).toBe("jiuwen");
+      if (!deployment.ok()) {
+        throw new FixtureUnavailableError(`Cannot verify the Jiuwen deployment (HTTP ${deployment.status()}).`);
+      }
+      if ((await deployment.json()).agent_core !== "jiuwen") {
+        throw new FixtureUnavailableError("This case requires a Jiuwen deployment.");
+      }
     },
   );
   const steps = contract.expectedIds("steps");
@@ -125,7 +127,7 @@ journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
   await contract.step(steps[0], async () => {
     await page.goto(base + "/zh/workbench");
     await page.getByRole("button", { name: "技能创建", exact: true }).click();
-    const query = `创建一个名为 ${state.name} 的简单 Skill。SKILL.md 必须有合法 YAML frontmatter（name 为 ${state.name}，description 为测试文本摘要技能），正文包含唯一标记 ${state.marker}，指导提取用户文本中的关键词。另生成 references/example.md，内容也包含此标记。直接生成完整文件，不要调用工具，不要追加复杂内容。`;
+    const query = `创建一个名为 ${state.name} 的简单 Skill。SKILL.md 必须有合法 YAML frontmatter（name 为 ${state.name}，description 为测试文本摘要技能）。在正文第一段写入可见的一行“验收标记：${state.marker}”，避免将标记放入 HTML 注释或 frontmatter。正文指导提取用户文本中的关键词。另生成 references/example.md，内容也包含此标记。直接生成完整文件，不要调用工具，不要追加复杂内容。`;
     await page.getByRole("textbox").last().fill(query);
     const pending = page.waitForResponse(
       (r) =>

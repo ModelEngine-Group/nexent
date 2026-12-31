@@ -5,12 +5,18 @@ implementations:
   file: test_migration.py
   selector: test_upgrade_retires_only_legacy_voice_settings_and_is_idempotent
 acceptance_bindings:
-  AC-01: [test_upgrade_retires_only_legacy_voice_settings_and_is_idempotent]
-  AC-02: [test_upgrade_retires_only_legacy_voice_settings_and_is_idempotent]
+  AC-01:
+  - test_upgrade_retires_only_legacy_voice_settings_and_is_idempotent
+  AC-02:
+  - test_upgrade_retires_only_legacy_voice_settings_and_is_idempotent
 timeout_seconds: 120
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
-notes: The test creates and drops its own marked PostgreSQL scratch database and uses synthetic rows.
+notes: Migration preparation and upgrade verification use the production entrypoint with init.sql and the complete
+  migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
+  or container and releases connections and resources in finally. Data seeds and database fault injection are
+  separate from migration execution; no selected file or merged source section is executed by this Case. The
+  test creates and drops its own marked PostgreSQL scratch database and uses synthetic rows.

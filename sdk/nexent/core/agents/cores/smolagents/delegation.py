@@ -6,6 +6,7 @@ from nexent.core.agents.orchestration.delegation import DelegationError
 from nexent.core.agents.orchestration.delegation import DelegationPolicy as SharedDelegationPolicy
 from nexent.core.agents.output.python_actions import (
     is_delegation_action,
+    is_file_preparation_action,
     is_parent_preparation_action,
     parallel_delegation_targets,
 )
@@ -14,10 +15,12 @@ from nexent.core.agents.output.python_actions import (
 class DelegationPolicy(SharedDelegationPolicy):
     """Project a Python action into the shared authorized-target contract."""
 
-    def __init__(self, query, collaborators, *, enabled=True, parallel_executor_available=True):
+    def __init__(self, query, collaborators, *, enabled=True, parallel_executor_available=True,
+                 managed_workspace=False):
         super().__init__(query, collaborators, enabled=enabled, allow_parent_preparation=True)
         self.parallel_executor_available = parallel_executor_available
         self.parallel_required = self.parallel_requested and len(self.names) > 1
+        self.file_handoff = managed_workspace and not self.parallel_requested and not self.parent_preparation
         self.completed = set()
 
     @property
@@ -25,6 +28,12 @@ class DelegationPolicy(SharedDelegationPolicy):
         if not self.pending or (self.parent_preparation and not self.parent_prepared):
             return super().instruction
         remaining = sorted(self.names - self.completed)
+        if self.file_handoff and not self.parent_prepared:
+            return (
+                "Delegate to " + ", ".join(remaining) + ". If your role must first write the worker's input "
+                "file, prepare it in one separate Python action in the current outputs directory. "
+                "Then call the named collaborator directly and wait for its result before answering."
+            )
         if self.parallel_required and len(remaining) > 1:
             tasks = ", ".join(f'({name}, {{"task": "Describe this worker\'s task"}})' for name in remaining)
             return (
@@ -57,6 +66,10 @@ class DelegationPolicy(SharedDelegationPolicy):
                 return True
             self.validate_targets([])
         remaining = self.names - self.completed
+        if self.file_handoff and not self.parent_prepared and remaining and is_file_preparation_action(
+            code, self.collaborator_names
+        ):
+            return True
         if self.parallel_executor_available:
             targets = parallel_delegation_targets(code, self.collaborator_names)
             target_names = set(targets)

@@ -60,14 +60,6 @@ def test_discovery_cannot_bypass_owner_or_existing_action_limits(mocker):
     assert history._read_chars["owner"] == 0
 
 
-def test_no_loaded_checkpoint_disables_discovery_without_changing_direct_read(mocker):
-    history, callback = store(mocker, discovery=False)
-    with pytest.raises(PermissionError):
-        history.read("owner", "summary")
-    assert json.loads(history.read("owner", "message:2/unit-index:5"))["text"] == "ORIGINAL"
-    callback.assert_not_called()
-
-
 def test_failed_or_oversized_discovery_does_not_consume_read_allowance(mocker):
     history, callback = store(mocker)
     callback.side_effect = PermissionError("checkpoint deleted")

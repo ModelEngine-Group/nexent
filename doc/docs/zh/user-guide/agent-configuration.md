@@ -19,6 +19,8 @@
 已有模板时，可以选择“从模板创建”。已有导出的智能体配置文件时，可按[智能体导出与导入](../integration/integration-out/agents-export.md)中的流程导入。
 ![创建智能体弹窗](./assets/agent-configuration/create-agent.png)
 
+要复用已有智能体的草稿，在“智能体配置”的卡片或表格中打开“更多操作”，选择“复制”并确认。打开副本的“开场白与示例问题”，即可查看源草稿中已保存的开场白和按原顺序排列的问题。
+
 ## 2. 自然语言生成智能体（NL2Agent） {#configure-with-nl2agent}
 
 NL2Agent 是编辑页面中的智能体开发助手。您可以用自然语言说明要创建什么样的智能体，也可以指定要修改的现有配置。
@@ -88,9 +90,33 @@ NL2Agent 按用户和智能体保留最近 **3 个配置会话**。再次进入�
 | 模型与提示词 | 选择一个平台可用模型，并编写提示词。 |
 | 资源 | 按需在“知识库管理”“技能管理”“工具管理”和“协作智能体管理”中添加资源。 |
 | 开场白与示例问题 | 设置用户进入对话时看到的欢迎语和可以直接尝试的问题。 |
-| 权限设置 | 选择用户组并设置组内权限。 |
+| [权限设置](#agent-access) | 选择谁能使用或编辑智能体。 |
 | [安全护栏](#guardrails) | 设置内容匹配规则及命中后的处理方式。 |
 | 高级设置 | 按需设置最大运行步数、运行摘要等选项。 |
+
+### 设置智能体权限 {#agent-access}
+
+在智能体编辑页展开 **权限设置**。新建智能体时，默认给创建者当时所属的每个用户组授予 **可查看**。例如，你只属于研发组时，默认只勾选研发组。如果没有所属组，智能体默认为 **私有**。
+
+1. 要调整协作范围，选择 **指定用户组**，勾选需要的组。使用已发布智能体的组保留 **可查看**，需要共同维护草稿的组选择 **可编辑**。
+2. 只想自己调试时选择 **私有**。希望本租户所有成员都能使用时选择 **租户内公开**。有效的权限修改会自动保存，重新展开或刷新后可核对结果。
+3. 要让同事在 **智能体对话** 中使用，请先[发布版本](#debug-and-publish)，再请对方从自己的账号发起对话。
+
+下图展示从 **私有** 切到 **指定用户组** 后的待选状态。只打开列表不会改变原有授权，至少勾选一个组后才会保存。
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/agent-configuration/agent-access.png" alt="智能体编辑页的权限设置已展开，指定用户组下尚未勾选用户组" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="346" y="266" width="220" height="36" rx="3" />
+    <rect x="346" y="305" width="590" height="139" rx="3" />
+  </svg>
+</figure>
+
+**共享智能体后，哪些资源能一起用？**
+
+- 对话中，智能体可以调用已绑定的 MCP 工具和技能。要在另一个智能体中选用或修改这些资源，需单独检查 [MCP 服务和技能的权限](./resource-repository/overview#access)。
+- 检索知识库时，系统还会检查提问者能否访问该库。若同事能对话却查不到资料，请在[知识库访问权限](./knowledge-configuration#设置访问权限)中给对方所在组授予 **可查看**，再用同一个问题验证。
+- 需要更换模型时，编辑者只能选择自己[有权使用的模型](./model-configuration#model-access)。
 
 ### 怎样编写提示词
 
@@ -104,10 +130,10 @@ NL2Agent 按用户和智能体保留最近 **3 个配置会话**。再次进入�
 
 ### 怎样选择资源
 
-- **知识库**提供可检索的业务资料。上传文档并等待就绪后，将知识库关联到智能体。具体步骤见[知识库配置](./knowledge-configuration.md)。
+- **知识库**为智能体提供回答问题所需的资料。在 **知识库管理** 中添加知识库后，可以测试检索效果。具体操作请参见[内置知识库配置](./knowledge-configuration.md)或[配置 AIDP 知识库检索](./agent-configuration/aidp-retrieval.md)。
 - **技能**为一类任务提供操作指南，说明完成任务需要遵循的流程和要求。
 - **工具**负责执行具体操作。在“工具管理”中点击“点击添加工具”，可以从“本地工具”选择 Nexent 内置工具，也可以从“MCP 服务”选择已接入的工具。补齐工具的必填参数后，可在配置窗口运行“工具测试”。具体操作见[内置工具](./local-tools/index.md)和[MCP 服务接入](../integration/integration-in/mcp.md)。
-- **协作智能体**也称子智能体，用于承接主智能体委派的专项任务。可选用已发布的内部智能体或已接入的[外部 A2A Agent](./a2a-external.md)。
+- **协作智能体**也称子智能体，用于承接主智能体委派的专项任务。可选用已发布的内部智能体或已接入的[外部 A2A Agent](./a2a-configuration.md#a2a-client)。
 
 ![智能体资源配置区域与“添加工具”窗口](./assets/agent-configuration/agent-edit-resource.png)
 
@@ -153,7 +179,7 @@ NL2Agent 按用户和智能体保留最近 **3 个配置会话**。再次进入�
 ### 发布版本
 
 1. 确认草稿通过调试，并检查使用权限。
-2. 点击页面右上角的“发布”，在发布窗口填写本次版本信息并确认。需要让其他智能体通过 A2A 调用时，请启用高级设置中的“发布为 A2A Agent”。
+2. 需要让其他智能体通过 A2A 调用时，在“高级设置”中勾选“启用A2A”。点击页面右上角的“发布”，在发布窗口填写本次版本信息并确认。
 3. 发布成功后，进入“智能体发布”查看体验链接、API 调用示例和 A2A 接入信息。后续修改可以继续在草稿中调试，验证后再发布新版本。
 4. 需要比较或回滚历史版本时，打开[版本管理](#version-management)。
 
@@ -177,7 +203,7 @@ NL2Agent 按用户和智能体保留最近 **3 个配置会话**。再次进入�
 
 发布后，可在“智能体配置”列表的智能体卡片右上角打开“…”菜单。
 
-- **上架**。当前发布版本尚未上架时，选择“上架”，上传必填的智能体图标，按需添加最多 5 个标签和上架说明，再点击“提交申请”。审核状态可在 [Agent 仓库](./resource-repository/agent-repository.md)查看。
+- **上架**。当前发布版本尚未上架时，选择“申请上架”，上传智能体图标，按需添加最多 5 个标签和上架说明，再点击“提交申请”。审核状态可在 [审核中心](./resource-management#repository-review)查看。
 - **评估**。选择“评估”进入评估页面，对当前已发布版本发起评测。操作步骤见[智能体评估](./evaluation.md)。
 
 ## 5. 智能体使用 {#use-agent}
@@ -211,8 +237,8 @@ curl -N 'https://nexent.example.com/nb/v1/chat/run' \
 
 #### 通过 A2A 调用
 
-1. 发布时启用“发布为 A2A Agent”，然后在“智能体发布”的“A2A 链接”区域复制 Agent Card URL。如果页面展示的是相对路径，请将它与北向服务地址拼接成完整 URL。
-2. 调用方通过该 URL 读取 Agent Card，获取智能体能力、支持的协议和对应地址。也可以在另一套 Nexent 环境中[通过 URL 添加外部 A2A Agent](./a2a-external.md)，再将它作为协作智能体使用。
+1. 勾选“启用A2A”后发布智能体，然后在“智能体发布”的“A2A 链接”区域复制 Agent Card URL。如果页面展示的是相对路径，请将它与北向服务地址拼接成完整 URL。
+2. 调用方通过该 URL 读取 Agent Card，获取智能体能力、支持的协议和对应地址。另一套 Nexent 环境也可以[通过 URL 发现这个智能体](./a2a-configuration.md#discover-by-url)。
 3. 发送消息时，在请求头携带 `Authorization: Bearer YOUR_API_KEY`。REST 接入可以调用 `POST /nb/a2a/{endpoint_id}/message:send`，需要流式响应时使用 `message:stream`。JSON-RPC 接入使用 `POST /nb/a2a/{endpoint_id}/v1`，方法名为 `SendMessage` 或 `SendStreamingMessage`。
 
 以下是 REST 同步调用示例。将域名和 API Key 替换为实际值，填入发布页显示的 Endpoint ID，并在消息的 `parts` 中传入文本。
@@ -224,4 +250,4 @@ curl 'https://nexent.example.com/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   -d '{"message":{"role":"user","parts":[{"text":"YOUR_QUERY"}]}}'
 ```
 
-发布选项和协议端点见[《Agent 发布》的 A2A 小节](../integration/integration-out/agents-publish.md#publish-as-a2a)。
+发布步骤、认证与两种协议的请求示例见 [A2A 配置](./a2a-configuration.md#a2a-server)。

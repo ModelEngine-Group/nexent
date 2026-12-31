@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-UI-CONTRACTS-20261225
+  change_type: test-fix
+  title: Align publication, model controls, repository status and knowledge binding tests
+  description: >-
+    Check the preview button, URL field and same-page navigation. Grant the skill
+    view permission to the controls fixture. Exercise current repository actions,
+    NEW flags and model filtering. Verify missing Agent status and index_names
+    on draft saves. Check disabled guardrails on Jiuwen and saved rules on
+    supported deployments. Keep the real Debug and refresh assertions.
+  affected_features:
+    existing:
+    - AGENT-PUBLICATION
+    - CHAT-MODEL-CONTROLS
+    - F-045
+    - F-054
+    - F-066
+    - V5-PW-AGENT-02
+    - V5-UT-FE-015
+    - V5-UT-FE-021
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGENT-PUBLICATION-D4-001
+    - AGENT-PUBLICATION-D4-002
+    - CHAT-MODEL-CONTROLS-D4-001
+    - CHAT-MODEL-CONTROLS-D4-003
+    - UT-FE-015
+    - UT-FE-021
+    - UT-FE-AUTO-A2A0CB86E6D3E2F3
+    - UT-FE-AUTO-A60EF4DAA250E60E
+    - API-068
+    - NL2A-RESOURCE-D1-001
+    - PW-AGENT-02
+    retired: []

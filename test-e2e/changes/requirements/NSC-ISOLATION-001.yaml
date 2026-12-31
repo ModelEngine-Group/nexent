@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-ISOLATION-001
+  change_type: requirement
+  requirement_id: NET-R01
+  title: Require verified Docker offline attachments and a Kubernetes deployment gate
+  description: Initial T02 and T03 readiness work. Validate Docker attachment and reuse admission and expose a Helm preflight path. Runtime traffic enforcement, cross-sandbox isolation, proxy and business acceptance remain separately required.
+  affected_features:
+    existing: [KSM-SYSTEM, SBE-001]
+    added: []
+    modified: [NSC-NETWORK]
+    retired: []
+  affected_cases:
+    existing: [SBE-ACQUIRE-D3-001, KSM-SECURITY-D5-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_system_network.py
+      - test/sdk/core/agents/test_sandbox.py::TestDockerIntegration::test_online_system_recovers_running_container_with_ordinary_proxy
+      - test/backend/agents/test_sandbox_deployment_config.py
+    behaviors:
+      - Reject unprovable Docker offline attachments before granting both environment and kernel leases.
+      - Refuse mismatched recovered owners without deleting an owner whose leases may still be active.
+      - Recover online SYSTEM containers with ordinary proxy settings and reject mismatched network modes.
+      - Allow cluster DNS for online and offline SYSTEM Pods while excluding restricted Pods.
+      - Require explicit Kubernetes confirmation and render the same controls before starting Runtime.
+    reason: Traditional UT checks Docker Engine metadata and Helm output. Live data plane and cross-owner proof remain pending under T3, T5 and T10.
+  no_case_change_reason: Existing formal runtime scenarios remain regression cases. This increment does not claim network traffic or proxy acceptance.
+  notes: Sandbox owns this change.

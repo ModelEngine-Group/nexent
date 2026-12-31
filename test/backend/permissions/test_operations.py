@@ -4,15 +4,15 @@
 import pytest
 from fastapi import HTTPException
 
-from contracts.configuration import validate_deployment_version
-from permissions.models import CurrentUser
-from permissions.operations import authorization_metadata, operations_scope
+from contracts.system.configuration import validate_deployment_version
+from permission.authorization.models import CurrentUser
+from permission.operations.scope import authorization_metadata, operations_scope
 
 
 @pytest.fixture(autouse=True)
 def grants(mocker):
     mocker.patch(
-        "permissions.operations.has_permission", side_effect=lambda roles, permission: bool(set(roles) & {"OPS", "SU"})
+        "permission.operations.scope.has_permission", side_effect=lambda roles, permission: bool(set(roles) & {"OPS", "SU"})
     )
 
 

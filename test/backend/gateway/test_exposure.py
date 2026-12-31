@@ -9,9 +9,9 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from gateway.exposure.registry import ExposureRegistry, default_registry
-from gateway.routing import select_upstream
+from gateway.proxy.routing import select_upstream
 
 
 def document():
@@ -51,22 +51,40 @@ def test_invalid_document_fails_at_startup(update):
         ExposureRegistry(data)
 
 
+def test_sandbox_allowlist_only_exposes_session_read_and_update_to_ops():
+    registry = default_registry()
+    path = "/api/system_configurations/sandbox_network_allowlist"
+    for method in ("GET", "PUT"):
+        route = registry.match(method, path)
+        assert route is not None
+        assert (route.target, route.credential_kinds) == ("ops", ("session",))
+    for method in ("POST", "PATCH", "DELETE"):
+        assert registry.match(method, path) is None
+    assert registry.match("GET", path, transport="websocket") is None
+
+
 def test_snapshot_keeps_all_original_northbound_contracts():
     baseline = json.loads((Path(__file__).parents[1] / "management/gateway_route_baseline.json").read_text())
     registry = default_registry()
     public = [row for row in baseline if "internal" not in row[1].split("/")]
-    assert len(public) == 30
+    assert len(public) == 31
+    runtime_paths = {
+        "/nb/v1/chat/run", "/nb/v1/chat/stop/{conversation_id}",
+        "/nb/a2a/{endpoint_id}/message:send", "/nb/a2a/{endpoint_id}/message:stream", "/nb/a2a/{endpoint_id}/v1",
+    }
     for method, path, _ in public:
         route = registry.match(method, path)
-        assert route and route.target == "management", (method, path)  # real owning service, alias retired
+        expected = "runtime" if path in runtime_paths else "management"
+        assert route and route.target == expected, (method, path)
 
 
 @pytest.mark.parametrize("method,path,target", [
     ("GET", "/api/model/list", "management"), ("POST", "/api/users/list", "management"),
-    ("POST", "/api/skills/nl2skill/run", "management"),
-    ("POST", "/api/agent/nl2agent/run", "management"),
-    ("POST", "/api/agent/run", "management"), ("GET", "/api/conversation/list", "management"),
-    ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "management"),
+    ("POST", "/api/skills/nl2skill/run", "runtime"),
+    ("POST", "/api/agent/nl2agent/run", "runtime"),
+    ("POST", "/api/agent-evaluations/trial-run", "runtime"),
+    ("POST", "/api/agent/run", "runtime"), ("GET", "/api/conversation/list", "management"),
+    ("GET", "/api/agent/stop/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "runtime"),
     ("GET", "/api/conversation/workbench_pins", "management"),
     ("PUT", "/api/conversation/42/workbench_pin", "management"),
     ("POST", "/api/share/conversation/42", "management"),
@@ -77,11 +95,21 @@ def test_snapshot_keeps_all_original_northbound_contracts():
     ("POST", "/api/internal/agentos/v1/compat/agent/background", None),
     ("POST", "/api/internal/agentos/v1/compat/agent/inspect", None),
     ("POST", "/api/internal/agentos/v1/memory/stored", None),
-    ("POST", "/api/agent/automations/42/run", "management"),
-    ("POST", "/api/agent/automations/runs/42/cancel", "management"),
+    ("POST", "/api/agent/automations/42/run", "runtime"),
+    ("POST", "/api/agent/automations/runs/42/cancel", "runtime"),
     ("GET", "/api/conversation/42/automation", "management"),
     ("POST", "/api/file/storage", "management"), ("GET", "/api/file/storage", "management"),
-    ("POST", "/nb/v1/chat/run", "management"), ("GET", "/nb/v1/chat/run", None),
+    ("GET", "/api/file/knowledge/content", "management"),
+    ("POST", "/api/file/knowledge/content", "management"),
+    ("POST", "/nb/v1/chat/run", "runtime"), ("GET", "/nb/v1/chat/run", None),
+    ("POST", "/api/nb/v1/chat/run", "runtime"),
+    ("GET", "/nb/v1/chat/stop/42", "runtime"), ("GET", "/api/nb/v1/chat/stop/42", "runtime"),
+    ("GET", "/nb/v1/knowledge-bases/kb-42/images/picture.png/download", "management"),
+    ("GET", "/api/nb/v1/knowledge-bases/kb-42/images/picture.png/download", None),
+    ("POST", "/nb/a2a/agent/message:send", "runtime"), ("POST", "/api/nb/a2a/agent/message:send", "runtime"),
+    ("POST", "/nb/a2a/agent/message:stream", "runtime"), ("POST", "/api/nb/a2a/agent/message:stream", "runtime"),
+    ("POST", "/nb/a2a/agent/v1", "runtime"), ("POST", "/api/nb/a2a/agent/v1", "runtime"),
+    ("GET", "/nb/a2a/agent/tasks/task", "management"), ("GET", "/api/nb/a2a/agent/tasks/task", "management"),
     ("HEAD", "/api/model/list", None), ("GET", "/api/not-registered", None),
 ])
 def test_regular_backend_and_northbound_have_explicit_targets(method, path, target):
@@ -92,7 +120,8 @@ def test_conversation_share_and_pins_are_mounted_by_management():
     root = Path(__file__).resolve().parents[3] / "backend"
     owners = {"workbench_pins_router", "conversation_share_router"}
     for service, expected in (("management", owners), ("runtime", set())):
-        tree = ast.parse((root / service / "api/application.py").read_text(encoding="utf-8"))
+        entry = "api/system/application.py" if service == "management" else "api/application.py"
+        tree = ast.parse((root / service / entry).read_text(encoding="utf-8"))
         mounted = {
             node.args[0].id
             for node in ast.walk(tree)
@@ -115,7 +144,8 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     root = Path(__file__).resolve().parents[3] / "backend"
     mount_owner = {}
     for service in ("management", "runtime", "ops"):
-        tree = ast.parse((root / service / "api/application.py").read_text(encoding="utf-8"))
+        entry = "api/system/application.py" if service == "management" else "api/application.py"
+        tree = ast.parse((root / service / entry).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "include_router" and node.args):
@@ -131,7 +161,7 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     snapshot = json.loads(
         (Path(__file__).resolve().parents[3] / "backend/gateway/exposure/registry.json").read_text(encoding="utf-8"))
     conversation_rows = [row for row in snapshot["routes"]
-                         if row.get("source", "").endswith("conversation/conversation_management.py")]
+                         if row.get("source", "").endswith("conversation/management.py")]
     assert conversation_rows
     assert {row["target"] for row in conversation_rows} == {"management"}, sorted(
         {row["target"] for row in conversation_rows})
@@ -148,11 +178,26 @@ def test_conversation_snapshot_target_matches_the_mounting_service():
     ("GET", "/api/ops/authorization"),
     ("GET", "/api/ops/scope"),
     ("GET", "/api/indices/kb/documents/error-info"),
+    ("POST", "/api/indices/catalog/statistics"),
+    ("GET", "/api/indices/kb/deletion"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/delete"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/query"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/export"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/triples/preview"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings"),
+    ("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/alias-mappings/query"),
+    ("GET", "/api/tag-libraries/documents/assignments"),
+    ("PUT", "/api/tag-libraries/documents/assignments"),
 ])
 def test_web_features_are_exposed_only_to_sessions(method, path):
     match = default_registry().match(method, path)
     assert match.target == "management"
     assert match.credential_kinds == ("session",)
+
+
+def test_triples_do_not_expose_graph_statistics():
+    assert default_registry().match("POST", "/api/aidp-mgmt/knowledge-bases/kb/graph/statistics") is None
 
 
 @pytest.mark.parametrize("operation", [
@@ -168,6 +213,8 @@ def test_nl2agent_card_operations_have_explicit_session_routes(operation):
 
 WEB_CREATOR_OPERATIONS = [
     ("GET", "/api/users/{user_id}/assignable_roles", "management"),
+    ("GET", "/api/ops/v1/monitoring/token-usage/users", "ops"),
+    ("GET", "/api/ops/v1/monitoring/token-usage/users/{user_id}", "ops"),
     ("POST", "/api/conversation/{conversation_id}/creation_mode_responses", "management"),
     ("GET", "/api/conversation/creator_histories", "management"),
     ("PATCH", "/api/conversation/{conversation_id}/target", "management"),
@@ -283,7 +330,7 @@ def test_nb_ops_monitoring_rows_can_be_emergency_excluded_by_capability(monkeypa
     rows = [row for row in document["routes"] if row["path"].startswith("/nb/v1/monitoring/")]
     assert rows and all(row.get("capability_id", "").startswith("monitoring.") for row in rows)
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
 
     settings = configuration.load_settings(
         {**dict(GATEWAY_AUTH_ENABLED="true"), "GATEWAY_NB_EXCLUDED_CAPABILITIES": "monitoring.models.refresh"}
@@ -302,6 +349,17 @@ def test_http_and_websocket_do_not_share_an_implicit_get_grant():
     assert select_upstream("GET", "/api/voice/stt/ws") is None
     assert select_upstream("GET", "/api/voice/stt/ws", transport="websocket") == "runtime"
     assert select_upstream("GET", "/api/model/list", transport="websocket") is None
+
+
+@pytest.mark.parametrize("service", ["runtime", "management"])
+def test_thread_capacity_is_a_read_only_session_route(service):
+    path = f"/api/ops/v1/thread-capacity/{service}"
+    registry = default_registry()
+    route = registry.match("GET", path)
+    assert route is not None
+    assert route.target == service
+    assert route.credential_kinds == ("session",)
+    assert registry.match("POST", path) is None
 
 
 @pytest.mark.parametrize("path,raw", [
@@ -361,6 +419,39 @@ def test_registry_cannot_be_changed_by_mutating_its_input():
     assert registry.match("GET", "/api/models/test").credential_kinds == ("session",)
 
 
+@pytest.mark.asyncio
+async def test_file_fetch_routes_ticket_and_optional_api_key_without_opening_other_routes():
+    calls, identities = [], []
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"delegated"
+
+    def downstream(request):
+        calls.append(request)
+        return httpx.Response(200, stream=Body())
+
+    async def lookup(query):
+        identities.append(query)
+        return {"user_id": "u", "tenant_id": "t", "kind": "api_key"}
+
+    app = create_gateway_app(authentication=True, transport=httpx.MockTransport(downstream),
+                             settings=GatewaySettings(jwt_secret="fixture"), identity_lookup=lookup)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://edge",
+    ) as client:
+        for path in ("/api/nb/v1/file/fetch", "/nb/v1/file/fetch"):
+            response = await client.get(path, params={"presigned_url": "nxo1.opaque"})
+            assert response.status_code == 200
+            assert calls[-1].url.path == "/nb/v1/file/fetch"
+            assert calls[-1].url.params["presigned_url"] == "nxo1.opaque"
+        assert identities == []
+        response = await client.get("/api/nb/v1/file/fetch", params={"presigned_url": "legacy"},
+                                    headers={"Authorization": "Bearer supplied-api-key"})
+        assert response.status_code == 200
+        assert [identity["access_key"] for identity in identities] == ["supplied-api-key"]
+        assert (await client.get("/api/nb/v1/models")).status_code == 401
+
 @pytest.mark.parametrize("method", ["GET", "PUT"])
 def test_tenant_memory_switch_has_precise_session_exposure(method):
     route = default_registry().match(method, "/api/memory/config/tenant-switch")
@@ -388,7 +479,7 @@ async def test_tenant_memory_switch_rejects_anonymous_before_upstream(method):
 
 @pytest.mark.parametrize("prefix", ["", "/api"])
 def test_presigned_file_proxy_only_allows_anonymous_get(prefix):
-    from gateway.identity.policy import is_public_request
+    from permission.identity.policy import is_public_request
 
     path = prefix + "/nb/v1/file/fetch"
     route = default_registry().match("GET", path)
@@ -397,3 +488,12 @@ def test_presigned_file_proxy_only_allows_anonymous_get(prefix):
     assert is_public_request("GET", path)
     assert not is_public_request("POST", path)
     assert not is_public_request("GET", prefix + "/nb/v1/file/download")
+
+
+@pytest.mark.parametrize("resource", ["agent", "skill"])
+def test_repository_exposes_list_and_detail_without_tag_statistics(resource):
+    registry = default_registry()
+    path = f"/api/repository/{resource}"
+    assert registry.match("GET", path).target == "management"
+    assert registry.match("GET", f"{path}/7").target == "management"
+    assert not any(route.method == "GET" and route.path == f"{path}/tags" for route in registry.routes)

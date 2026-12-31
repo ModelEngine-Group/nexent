@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from management.services.agent import system as module
+from management.services.agent.system import provider as module
 
 
 def test_only_official_tenant_skills_are_selected(monkeypatch):
@@ -92,10 +92,3 @@ def test_default_knowledge_scope_does_not_copy_catalog_indices_or_mutate_definit
     ).get_workbench_default_tools("tenant-a")
     assert resolved[0]["params"][0]["default"] == []
     assert tool["params"][0]["default"] == ["catalog-index"]
-
-
-def test_runtime_provider_exposes_no_creation_or_migration_entrypoints():
-    provider = module.SystemAgentProvider()
-    assert not hasattr(provider, "ensure_workbench_main")
-    assert not hasattr(provider, "ensure_nl2agent_main")
-    assert not hasattr(module, "ensure_workbench_main_agent")

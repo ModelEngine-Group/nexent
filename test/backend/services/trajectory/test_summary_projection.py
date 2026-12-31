@@ -1,13 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Projection arithmetic and archive reconciliation use controlled database collaborators."""
 
+from contextlib import nullcontext
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from nexent.monitor.trajectory.reader import PREVIEW_BYTES
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
+from ops.db.trajectory.queries import ExecutionCatalog
 
-from infrastructure.trace.trajectory_reader import PREVIEW_BYTES
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
 from test.backend.services.trajectory.test_nodes import request, span
 
 
@@ -42,6 +44,7 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
     ]
     result = execution_values("1", run, nodes, "root")
     assert result["models"] == ["m"]
+    assert result["ttft_samples"] == []
     assert (
         result["input_tokens"] is None
         and result["output_tokens"] == 5
@@ -49,7 +52,8 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
     )
     assert result["duration_ms"] == 1000 and result["agent_version_no"] == 0
     run["capture_state"] = "expired"
-    assert execution_values("1", run, nodes, "root")["status"] == "expired"
+    expired = execution_values("1", run, nodes, "root")
+    assert expired["status"] == "expired" and expired["ttft_samples"] is None
 
 
 def test_projection_rejects_model_overflow():
@@ -59,6 +63,124 @@ def test_projection_rejects_model_overflow():
         model_names([{"kind": "model", "model": "x" * 101}])
     with pytest.raises(ValueError):
         model_names([{"kind": "model", "model": str(i)} for i in range(1001)])
+
+
+@pytest.mark.parametrize(
+    ("budget_bytes", "archive_bytes", "within_budget"),
+    [
+        pytest.param(1024**3, 97_829_960, True, id="reported-archive"),
+        pytest.param(1024**3, 1024**3 // 3, True, id="largest-accepted-archive"),
+        pytest.param(1024**3, 1024**3 // 3 + 1, False, id="first-oversized-archive"),
+        pytest.param(256 * 1024**2, 97_829_960, False, id="lower-configured-budget"),
+    ],
+)
+def test_projection_applies_summary_byte_budget(
+    tmp_path, mocker, budget_bytes, archive_bytes, within_budget
+):
+    from ops.services.trajectory.primitives import QueryError
+    from ops.services.trajectory.projection import Projector
+
+    store = TrajectoryFileStore(tmp_path / "traces", authorize=lambda _: None)
+    identity = CaptureIdentity("t", "u", "1", "7")
+    run_id = str(uuid4())
+    with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        writer.finish("completed")
+    with store._session(identity) as directory:
+        meta = directory.read_json("meta.json")
+        meta["runs"][0]["confirmed_bytes"] = archive_bytes
+        store._save_manifest(directory, meta)
+
+    # Simulate a large file while exercising the real budget checks in Archive and Projector.
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", budget_bytes)
+    mocker.patch("ops.services.trajectory.archive.Archive._verify")
+    model = span("model", "root", "LLM", **{"llm.token_count.total": "5"})
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"), model)),
+    )
+    repository = Mock()
+    projector = Projector(store, repository)
+
+    if within_budget:
+        projector.sync(identity)
+        repository.sync.assert_called_once()
+        owner, result = repository.sync.call_args.args
+        assert owner == identity
+        assert result["trajectory_id"] == run_id
+        assert result["status"] == "success"
+        assert result["total_tokens"] == 5
+    else:
+        with pytest.raises(QueryError, match="query_budget_exceeded"):
+            projector.sync(identity)
+        repository.sync.assert_not_called()
+
+
+def test_targeted_projection_bypasses_oversized_earlier_run(tmp_path, mocker):
+    from ops.services.trajectory.primitives import QueryError
+    from ops.services.trajectory.projection import Projector
+
+    identity = CaptureIdentity("t", "u", "1", "7")
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    old, target = str(uuid4()), str(uuid4())
+    for run_id in (old, target):
+        with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+            writer.finish("completed")
+    with store._session(identity) as directory:
+        meta = directory.read_json("meta.json")
+        store._run(meta, old)["confirmed_bytes"] = 8193
+        store._save_manifest(directory, meta)
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", 8192)
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"))),
+    )
+    repository = Mock()
+    projector = Projector(store, repository)
+
+    with pytest.raises(QueryError, match="query_budget_exceeded"):
+        projector.sync(identity)
+    repository.sync.assert_not_called()
+    projector.sync(identity, trajectory_id=target)
+    repository.sync.assert_called_once()
+    assert repository.sync.call_args.args[1]["trajectory_id"] == target
+
+
+def test_targeted_projection_ignores_unknown_or_unpublished_execution(tmp_path):
+    from ops.services.trajectory.projection import Projector
+
+    identity = CaptureIdentity("t", "u", "1", None)
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    repository = Mock()
+    projector = Projector(store, repository)
+    pending = str(uuid4())
+    with store.start(identity, pending, str(uuid4()), core_type="jiuwen"):
+        assert projector.sync(identity, trajectory_id=pending) == []
+        assert projector.sync(identity, trajectory_id=str(uuid4())) == []
+    assert repository.mock_calls == []
+
+
+def test_scan_does_not_publish_metrics_from_an_unpublished_snapshot(tmp_path, mocker):
+    from ops.services.trajectory.projection import Projector
+
+    identity = CaptureIdentity("t", "u", "1", None)
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    repository = Mock()
+    projector = Projector(store, repository)
+    run_id = str(uuid4())
+    model = span("model", "root", "LLM", **{"llm.token_count.total": "5"})
+    mocker.patch(
+        "ops.services.trajectory.projection.JSONReader.requests",
+        return_value=iter(request(span("root"), model)),
+    )
+    with store.start(identity, run_id, str(uuid4()), core_type="jiuwen") as writer:
+        repository.expire.side_effect = lambda *_: writer.finish("completed")
+        projector.sync(identity)
+    repository.sync.assert_not_called()
+
+    repository.expire.side_effect = None
+    projector.sync(identity, trajectory_id=run_id)
+    values = repository.sync.call_args.args[1]
+    assert values["status"] == "success" and values["total_tokens"] == 5
 
 
 @pytest.mark.parametrize(
@@ -131,6 +253,7 @@ def test_projection_retains_metrics_for_large_jiuwen_archive(
         5 * model_count,
     )
     assert samples == [0] + [5] * (model_count - 1)
+    assert values["ttft_samples"] == samples
 
 
 def test_current_records_never_open_files():
@@ -226,30 +349,21 @@ def test_projection_schema_only_has_approved_business_fields():
         "input_tokens",
         "output_tokens",
         "total_tokens",
+        "ttft_samples",
     }
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns
     assert not any(index.unique for index in TrajectoryExecution.__table__.indexes)
 
 
-@pytest.mark.parametrize("status", ["error", "unarchived"])
+@pytest.mark.parametrize("status", ["error", "unarchived", ["error", "cancelled"]])
 def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation_only(
     mocker, status,
 ):
-    from contextlib import contextmanager
-
-    from ops.db.trajectory.queries import ExecutionCatalog
-
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 15},
-    ]
+    session.execute.return_value.mappings.return_value.all.return_value = [{"trajectory_id": None, "total": 15}]
 
-    @contextmanager
-    def scoped():
-        yield session
-
-    mocker.patch("ops.db.trajectory.queries._session", scoped)
+    mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
     result = ExecutionCatalog().list_records(
         ["t"],
         {"id_query": " 12 ", "agent_id": "7", "model": "m", "status": status},
@@ -260,13 +374,15 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
         sort_order="desc",
     )
     assert result == ([], 15)
-    session.execute.assert_called_once()
+    assert session.execute.call_count == 2
+    assert str(session.execute.call_args_list[0].args[0]) == "SET LOCAL jit = off"
     statement, params = session.execute.call_args.args
     sql = str(statement)
     assert "CAST(b.conversation_id AS varchar) LIKE :id_query" in sql
-    assert "l.status = :status" in sql and "AND EXISTS" in sql
-    assert params["status"] == status
-    assert "b.agent_id = :agent_id AND b.models @> ARRAY[:model]::varchar(100)[]" in sql
+    assert "l.status = ANY(CAST(:status AS varchar[]))" in sql and "AND EXISTS" in sql
+    assert params["status"] == (status if isinstance(status, list) else [status])
+    assert "b.agent_id = :agent_id AND b.models && CAST(:model AS varchar[])" in sql
+    assert params["model"] == ["m"]
     assert "count(input_tokens) FILTER" in sql and "THEN sum(input_tokens)" in sql
     assert params["id_query"] == "%12%" and "trace" not in params
     assert params["limit"] == 20 and params["offset"] == 40
@@ -278,20 +394,16 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
 
 @pytest.mark.parametrize("view", ["conversation", "execution"])
 @pytest.mark.parametrize("sort_order", ["asc", "desc"])
-def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
-    from contextlib import nullcontext
-
-    from ops.db.trajectory.queries import ExecutionCatalog
-
+@pytest.mark.parametrize("tenants", [["t"], ["t", "u"]])
+def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order, tenants):
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 0},
-    ]
+    session.execute.return_value.mappings.return_value.all.return_value = [{"trajectory_id": None, "total": 0}]
     mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
 
     assert ExecutionCatalog().list_records(
-        ["t"], {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
+        tenants, {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
     ) == ([], 0)
+    assert str(session.execute.call_args_list[0].args[0]) == "SET LOCAL jit = off"
     statement, _ = session.execute.call_args.args
     sql = str(statement)
     paging_sort = sql.split("LIMIT :limit OFFSET :offset", 1)[0]
@@ -300,14 +412,14 @@ def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
     assert "c.trajectory_id" in paging_sort.rsplit("ORDER BY", 1)[-1]
     if view == "conversation":
         assert "ranking.sort_value" not in sql
+        assert "l.started_at AS sort_value" in sql
+        order = "ORDER BY b.conversation_id" if len(tenants) == 1 else "ORDER BY s.conversation_id, s.tenant_id"
+        assert order in sql.split("candidates AS MATERIALIZED", 1)[0]
     else:
         assert "c.readable, c.trajectory_id" in paging_sort
 
 
 def test_pg_page_rechecks_each_tenant_association_for_shared_execution(mocker):
-    from contextlib import nullcontext
-
-    from ops.db.trajectory.queries import ExecutionCatalog
     from ops.services.trajectory.primitives import QueryError
 
     run_id = "00000000-0000-0000-0000-000000000001"

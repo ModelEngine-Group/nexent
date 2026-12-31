@@ -44,7 +44,7 @@ case:
       the matching mode without generation.
   - order: 4
     action: Open an existing completed conversation, retain an unsent draft and reset sampling overrides while its model preference PATCH is delayed. Inspect the defaults after saving.
-    expected: Inputs return to inherited defaults; the same document, active history, message DOM and composer draft remain mounted. Only sampling fields are cleared; model, reasoning and mounts remain unchanged. Save remains locked while pending, no history reload or generation occurs, and exactly one model preference PATCH deletes the sampling overrides.
+    expected: Inputs return to inherited defaults; the same document, active history, message DOM and composer draft remain mounted. Only sampling fields are cleared; model, reasoning and mounts remain unchanged. Editing remains available while pending. Each cleared field issues one sequential PATCH without a history reload or generation.
   expected_results:
   - Mode-specific recommendations and runtime parameter controls are usable through the browser.
   forbidden_side_effects:

@@ -1,6 +1,6 @@
 # Resource Management
 
-This page explains Nexent's role system, data visibility, and resource permissions, including API key management, personal knowledge-base capacity, and common resource filters.
+This page explains Nexent's role system, data visibility, and resource permissions, including API key management, personal knowledge-base capacity, and common resource filters. For managing users, user groups, custom roles, and resource grants, see [Users and Permissions](./users-and-permissions).
 
 ⚠️ **Important Note**: When deploying v1.8.0 or later for the first time, Nexent creates the `suadmin@nexent.com` super administrator account with the default password `Nexent@123` and displays it in the terminal after successful creation. Override it before the first deployment with `NEXENT_SUPER_ADMIN_PASSWORD`; an offline package launched with `--config` uses the interactively entered password instead and does not display it.
 
@@ -42,7 +42,7 @@ Includes the following four core roles:
 | **Super Administrator** | Can create **different tenants** and manage all tenant resources                                    | Platform operation and maintenance personnel | There is only one Super Administrator in Nexent. It is created during the first deployment, and its password can be preset through the deployment environment |
 | **Administrator**       | Responsible for **intra-tenant** resource management and permission allocation                      | Department managers, tenant leaders          | A tenant can have multiple administrators, who can only be invited by the Super Administrator                                                                 |
 | **Developer**           | Can create and edit agents, knowledge bases, and other resources, but has no management permissions | Developers, product managers                 | A tenant can have multiple developers who can belong to multiple user groups within the tenant, invited by administrators and the Super Administrator         |
-| **Regular User**        | Can only use platform features without creation and editing permissions                             | Employees, business personnel                | A tenant can have multiple regular users who can belong to multiple user groups within the tenant, invited by administrators and the Super Administrator      |
+| **Regular User**        | Use published agents and manage personal knowledge bases | Employees, business personnel                | A tenant can have multiple regular users who can belong to multiple user groups within the tenant, invited by administrators and the Super Administrator      |
 
 #### 1.3.1 Super Administrator
 
@@ -55,10 +55,10 @@ The Super Administrator is responsible for the overall operation and maintenance
 
 #### 1.3.2 Administrator
 
-The Administrator is the highest permission role within a tenant, responsible for resource management and user management within the tenant, with full platform functionality.
+Administrators manage resources and users within their tenant.
 
 - ✅ Can manage all users and user groups within the tenant
-- ✅ Can view and edit all agents, knowledge bases, and MCPs within the tenant
+- ✅ Can manage agents, shared knowledge bases, and MCP services within the tenant
 - ❌ Cannot access data from other tenants
 
 #### 1.3.3 Developer
@@ -71,24 +71,23 @@ The Developer is a technical role within a tenant, responsible for creating and 
 
 #### 1.3.4 Regular User
 
-Regular Users only have permission to use agents for conversations.
+Regular users can chat with published agents they have access to and maintain their own knowledge bases.
 
 - ✅ Can use authorized agents for conversations
 - ✅ Can view their own usage records and personal information
-- ❌ Cannot create or edit agents, knowledge bases
+- ✅ Can create personal knowledge bases and view shared knowledge bases they have access to
+- ❌ Cannot create or edit agents
 
 ## II. Tab Access Permissions
 
 | Tab                      | Super Administrator | Administrator | Developer | Regular User |
 | ------------------------ | :-----------------: | :-----------: | :-------: | :----------: |
 | **Home**                 |         ✅          |      ✅       |    ✅     |      ✅      |
-| **Start Chat**           |         ❌          |      ✅       |    ✅     |      ✅      |
+| **Agent Chat**           |         ❌          |      ✅       |    ✅     |      ✅      |
 | **Quick Setup**          |         ❌          |      ✅       |    ✅     |      ✅      |
-| **Agent Space**          |         ❌          |      ✅       |    ✅     |      ❌      |
-| **Agent Market**         |         ❌          |      ✅       |    ✅     |      ❌      |
+| **[Resource Space](#repository-review)**          |         ❌          |      ✅       |    ✅     |      ❌      |
 | **Agent Development**    |         ❌          |      ✅       |    ✅     |      ❌      |
-| **Knowledge Base**       |         ❌          |      ✅       |    ✅     |      ❌      |
-| **MCP Tools**            |         ❌          |      ✅       |    ✅     |      ❌      |
+| **Knowledge Base**       |         ❌          |      ✅       |    ✅     |      ✅      |
 | **Monitoring**           |         ✅          |      ✅       |    ✅     |      ❌      |
 | **Model Management**     |         ❌          |      ✅       |    ✅     |      ❌      |
 | **Memory Management**    |         ❌          |      ✅       |    ✅     |      ✅      |
@@ -97,7 +96,7 @@ Regular Users only have permission to use agents for conversations.
 
 ## III. Resource Permission Comparison
 
-The following tables show the operation permissions of four roles for various types of resources. Among them:
+The tables show which actions each built-in role supports. Also check the [grant on the specific resource](./users-and-permissions#resource-grants). For example, a developer with only **View** on an agent cannot edit that agent.
 
 - **Super Administrator**: Can manage resources for all tenants (cross-tenant)
 - **Administrator/Developer/Regular User**: Can only operate resources within their own tenant
@@ -128,20 +127,20 @@ The following tables show the operation permissions of four roles for various ty
 | **Test Connectivity** |         ✅          |      ✅       |    ✅     |      ❌      |
 | **Use Model**         |         ❌          |      ✅       |    ✅     |      ✅      |
 
-> 💡 **Note**: Models are tenant-level shared resources. All user groups within the same tenant share the same model pool, with no group-level isolation. Administrators uniformly manage model configurations, while developers and regular users can only use configured models.
+> New models are available to the tenant by default. Administrators can [limit model use to selected groups](./model-configuration#model-access). Members of the same tenant may see different choices.
 
 ### 3.3 Knowledge Base Permissions
 
 | Operation                                    | Super Administrator | Administrator |         Developer          | Regular User |
 | -------------------------------------------- | :-----------------: | :-----------: | :------------------------: | :----------: |
-| **View Knowledge Base List**                 |         ✅          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
-| **View Knowledge Base Details**              |         ❌          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
-| **View Knowledge Base Summary**              |         ✅          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
-| **Create Knowledge Base**                    |         ❌          |      ✅       |             ✅             |      ❌      |
-| **Edit Knowledge Base Name and Permissions** |         ✅          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
-| **Edit Knowledge Base Chunks and Summary**   |         ❌          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
-| **Delete Knowledge Base**                    |         ✅          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
-| **Upload/Delete Files**                      |         ❌          |      ✅       | 🟡 Self-created/Authorized |      ❌      |
+| **View Knowledge Base List**                 |         ✅          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own or shared |
+| **View Knowledge Base Details**              |         ❌          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own or shared |
+| **View Knowledge Base Summary**              |         ✅          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own or shared |
+| **Create Knowledge Base**                    |         ❌          |      ✅       |             ✅             |      🟡 Private by default |
+| **Edit Knowledge Base Name and Permissions** |         ✅          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own editable knowledge bases |
+| **Edit Knowledge Base Chunks and Summary**   |         ❌          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own private knowledge bases |
+| **Delete Knowledge Base**                    |         ✅          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own private knowledge bases |
+| **Upload/Delete Files**                      |         ❌          |      ✅       | 🟡 Self-created/Authorized |      🟡 Own private knowledge bases |
 
 ### 3.4 Agent Permissions
 
@@ -156,51 +155,47 @@ The following tables show the operation permissions of four roles for various ty
 
 ### 3.5 MCP Permissions
 
-| Operation            | Super Administrator | Administrator | Developer | Regular User |
-| -------------------- | :-----------------: | :-----------: | :-------: | :----------: |
-| **View MCP Tools**   |         ✅          |      ✅       |    ✅     |      ❌      |
-| **Edit MCP Tools**   |         ✅          |      ✅       |    ❌     |      ❌      |
-| **Add MCP Tools**    |         ✅          |      ✅       |    ✅     |      ❌      |
-| **Delete MCP Tools** |         ✅          |      ✅       |    ❌     |      ❌      |
+In **Resource Space → MCP**, your role determines which actions you can perform. Each service has its own access settings. Groups in the same tenant can have different permissions.
 
-> 💡 **Note**: MCP tools are tenant-level shared resources. All user groups within the same tenant share the same MCP tools, with no group-level isolation. Administrators can add and manage MCP tools, while developers can only add MCP tools.
+| Situation | What to check |
+| --- | --- |
+| A listed service is visible but its tools are missing when configuring an agent | Look for an available service in **Mine**. If it is already connected, ask the manager to check [service access](./resource-repository/mcp-repository#edit-access). |
+| You can use a service but cannot edit it | Check your role’s MCP editing permission and your access to that service. **View** alone does not let you change settings. |
+| Group members can use the service but others cannot install it | Group access and listing are separate. To make the service installable, [apply for listing](./resource-repository/mcp-repository#list-mcp) and check the review result. |
 
-### 3.6 Skills and repository review
+### 3.6 Track and review listing requests {#repository-review}
 
-The Agent, MCP, and Skill repositories all adopt a "Repository / Mine / Review Center" three-tab structure:
+Open **Resource Space → Review center**. Search by name or filter by resource type and review status. This page shows requests you can view for [agents](./resource-repository/agent-repository), [MCP services](./resource-repository/mcp-repository), and [skills](./resource-repository/skill-repository).
 
-- **Admins** can use the review centers of all three repositories to review listing applications from developers; the MCP repository review center is also open to the super administrator
-- **Developers** can submit listing applications for their own agents, MCP services, and Skills, or publish them to the repositories for other tenant members to copy and use
-- Review results are pushed to applicants via in-app notifications
-- For detailed repository operations, see [Agent Space](./resource-repository/agent-repository), [MCP Space](./resource-repository/mcp-repository), and [Skill Space](./resource-repository/skill-repository)
+![Filter requests by resource type and review status](./assets/resource-repository/review-filter.png)
+
+| Status | What the applicant can do next |
+| --- | --- |
+| Pending | Select the name to check the details. To cancel your own request, select **Withdraw** in the **Actions** column and confirm. |
+| Approved | Select **View details** to check the request. To remove a listing you have permission to manage, find it in the corresponding repository category, select **Take down**, and confirm. |
+| Rejected | Read the review comments, edit the resource, and submit a revised request. |
+
+Withdrawing removes the request from the review list. Any published version stays available, and you can submit a new request. You cannot withdraw an approved or rejected request.
+
+![Withdraw a pending request from the Actions column](./assets/resource-repository/review-withdraw.png)
+
+After you take down a listing, it disappears from the repository. The review stays **Approved** and its details remain available.
+
+**Approving or rejecting a request** requires review permission for that resource type. Open a pending request, check the details, select **Approve** or **Reject**, add an optional comment, and confirm. If the request has changed or another reviewer has processed it, check its latest status before taking further action.
+
+Viewing a request does not grant review permission. If only **View details** is available, check the request status and your review permission for that resource type. For a missing tab, check your permissions and tab visibility settings. See [Find and share resources](./resource-repository/overview) for the available views.
 
 ## IV. Permission Configuration
 
+In **Resource Management**, click the **Set access** shield on the row for a model, knowledge base, agent, MCP service, or skill. See [Resource Grants](./users-and-permissions#resource-grants) for defaults, selection across pages, and revoking access.
+
 ### 4.1 Agent Permission Settings
 
-| Permission Level                     | Description                                                                                          | Applicable Scenario         |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------- | --------------------------- |
-| **Creator Only**                     | Only the creator (and administrators) can view and edit                                              | Personal development agents |
-| **Specified User Group - Read Only** | User groups specified in the agent development page can view and publish, but cannot edit or delete. | Department-specific agents  |
-
-<div style="width:50%;">
-  <img src="./assets/user-management/agent-permission.png" alt="Agent Permission Settings">
-</div>
+New agents grant **View** to the creator's groups by default. To let another group use an agent, select that group under [Permissions](./agent-configuration#agent-access) and check that the agent is published. Give **Edit** to groups that also maintain the draft.
 
 ### 4.2 Knowledge Base Permission Settings
 
-| Permission Level                     | Description                                               | Applicable Scenario         |
-| ------------------------------------ | --------------------------------------------------------- | --------------------------- |
-| **Private**                          | Only the creator (and administrators) can view and manage | Personal knowledge base     |
-| **Specified User Group - Read Only** | Specified user groups can view but cannot edit or delete  | Department knowledge base   |
-| **Specified User Group - Editable**  | Specified user groups can view and edit, delete           | Project team knowledge base |
-
-<div style="display: flex; gap: 20px;">
-  <img src="./assets/user-management/kb-permission-1.png" alt="Knowledge Base Permission Settings 1" style="width: 45%;">
-  <img src="./assets/user-management/kb-permission-2.png" alt="Knowledge Base Permission Settings 2" style="width: 45%;">
-</div>
-
-Regular users' knowledge bases are always **Private**. They cannot add user groups or convert a private knowledge base into a shared one. Administrators and developers can select user groups and group permissions when creating a knowledge base.
+New knowledge bases are **Private** by default. To share documents, open [Access permissions](./knowledge-configuration#set-access-permissions) and choose **Selected groups** or **Everyone in this tenant**. Creators keep access even if they only grant access to other groups. Other editors should check whether a change will remove their own access.
 
 ### 4.3 API Key Management
 
@@ -284,6 +279,8 @@ Filters only narrow resources the current account can already view. They do not 
 
 Nexent platform uses an invitation code mechanism to control new user registration, ensuring platform security and controllability.
 
+See the [Invitation Code Guide](./invitation-code.md) for first-time setup, code creation, and registration.
+
 ### 5.1 Generating Invitation Codes
 
 - Super Administrators can go to "Tenant Resources" → "Select Tenant" → "Invitation Code"
@@ -319,8 +316,8 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
 
 | Role                    | Corresponding Personnel in Orthopedics Tenant                                  | Core Responsibilities                                                                          | Data Visibility Scope                                                              |
 | ----------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **Super Administrator** | Hospital Information Center Administrator                                      | Manages multiple tenants of hospital departments (Orthopedics, Cardiology, Surgery, etc.)      | Data of all tenants in the hospital                                                |
-| **Administrator**       | Chief of Orthopedics                                                           | Manages all resources within the Orthopedics tenant (users, agents, knowledge bases, etc.)     | All data of this department (this tenant)                                          |
+| **Super Administrator** | Hospital Information Center Administrator | Manages tenants for hospital departments | Administrative information across tenants, excluding personal knowledge base documents |
+| **Administrator** | Chief of Orthopedics | Manages members and resources in the Orthopedics tenant | Members, agents, and shared knowledge bases in this tenant |
 | **Developer**           | Chief Physicians and Associate Chief Physicians of Orthopedics Sub-specialties | Creates and edits clinical auxiliary agents, uploads professional materials to knowledge bases | Resources authorized within this department; self-created resources are manageable |
 | **Regular User**        | Resident Physicians, Nurses, Patients                                          | Uses published agents for work assistance, information queries, health education               | Resources authorized for use within this department; view-only, no editing         |
 
@@ -351,13 +348,11 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
 - **Work Requirement**: Manage all resources within the Orthopedics tenant, create accounts and configure permissions for newly hired spine surgeons
 - **Operation Process in Nexent Platform**:
   1. **Login to System**: Log in to Nexent platform with Administrator account
-  2. **Enter User Management**: Click the "User Management" tab
-  3. **Create New User**:
-     - Click "Create Invitation Code", configure the group and developer permissions for this doctor
-  4. **Assign User Groups**:
-     - This doctor also needs to join the subsequently created "Spine Surgery New Group" user group, enter "User Management" to edit
+  2. **Invite the doctor**. [Create an invitation](./invitation-code) under **Resource Management → Invitations**. Select Developer and the initial group.
+  3. **Verify registration**. After the doctor registers, search by email or username under **Resource Management → Users**.
+  4. **Assign groups**. Select [Edit](./users-and-permissions#edit-user), keep the existing group selected, add Spine Surgery New Group, and confirm.
   5. **Check Agent Permissions**:
-     - Enter "Agent Space" to view all existing agents in Orthopedics
+     - Open **Resource Space → Agents** to find shared Orthopedics templates
      - Check if the permission settings for "Spine CT Image Analysis Assistant" are correct (visible and editable to the Spine Surgery Group)
   6. **Manage Knowledge Base**:
      - Enter the "Knowledge Base" tab to check the content update status of the Orthopedics knowledge base
@@ -376,9 +371,9 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
      - Select "Medical Image Analysis Model" as the base model
      - Associate "Spine Surgery Knowledge Base" as the knowledge source
      - Configure prompts to train the agent to identify disc herniation, scoliosis and other lesions
-  5. **Set Permissions**:
-     - Visible User Groups: Select "Spine Surgery Group"
-     - Permission Level: Select "Editable" (allows doctors in the same department to modify and optimize)
+  5. **Set permissions**
+     - Under **Permissions**, choose **Selected groups**, check Spine Surgery Group, and choose **Edit** so doctors with editing rights can maintain the agent together.
+     - In the Spine Surgery Knowledge Base, open **Access permissions** and grant the group **View** so its members can retrieve documents in chat.
   6. **Publish Agent**: Click "Publish", the agent is officially put into use
 - **Accessible Data**:
   - ✅ Self-created "Spine CT Image Analysis Assistant" agent (editable, version manageable)

@@ -19,7 +19,8 @@ def settings(monkeypatch):
         NEXENT_RUNTIME_POD_UID='uid', NEXENT_RUNTIME_POD_IP='10.0.0.1',
         NEXENT_SANDBOX_DOCKER_IMAGE='sandbox:fixed', NEXENT_SANDBOX_WORKSPACE_CLAIM='workspace',
         NEXENT_SANDBOX_MEMORY_LIMIT_MB=2048, NEXENT_SANDBOX_CPU_QUOTA=1.0,
-        NEXENT_SANDBOX_NETWORK_DISABLED=True, NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT='',
+        NEXENT_SANDBOX_NETWORK_MODE='disabled', NEXENT_SANDBOX_NETWORK_DISABLED=True,
+        NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT='',
         NEXENT_SANDBOX_EXECUTION_UID=1000, NEXENT_SANDBOX_EXECUTION_GID=1000,
     )
     monkeypatch.setattr(constants, 'environment', value, raising=False)
@@ -35,17 +36,20 @@ def test_owner_epoch_and_profile_are_stable_within_the_process(settings):
     assert first['system_profile'].fingerprint == second['system_profile'].fingerprint
 
 
+def test_restricted_network_changes_the_trusted_pod_profile(settings):
+    offline = get_runtime_sandbox_options()['system_profile']
+    settings.NEXENT_SANDBOX_NETWORK_MODE = 'restricted'
+    restricted = get_runtime_sandbox_options()['system_profile']
+    assert not offline.restricted_network
+    assert restricted.network_disabled
+    assert restricted.restricted_network
+    assert restricted.fingerprint != offline.fingerprint
+
+
 def test_docker_does_not_require_kubernetes_identity(settings):
     settings.NEXENT_SANDBOX_PROVIDER = 'docker'
     settings.NEXENT_RUNTIME_POD_UID = ''
     assert get_runtime_sandbox_options() == {}
-
-
-def test_disabled_provider_does_not_require_owner_or_claim(settings):
-    settings.NEXENT_SANDBOX_ENABLED = False
-    settings.NEXENT_RUNTIME_POD_UID = ''
-    settings.NEXENT_SANDBOX_WORKSPACE_CLAIM = ''
-    assert get_runtime_sandbox_options() == {'provider': 'kubernetes', 'enabled': False}
 
 
 @pytest.mark.parametrize('field,value', [

@@ -6,6 +6,7 @@ import type {
   ChatModelRunResult,
 } from "@assistant-ui/react";
 import { ReadableStream } from "node:stream/web";
+import retryAnswerHistory from "./fixtures/retry-answer-history.json";
 
 const runAgent = vi.hoisted(() => vi.fn());
 vi.mock("@/services/conversationService", () => ({
@@ -20,6 +21,7 @@ import {
   buildToolCallPart,
   parseStepTokenCount,
 } from "@/app/newchat/adapter/remote-chat-model-adapter";
+import { collectConversationArtifacts } from "@/app/newchat/utils/conversation-artifacts";
 
 async function consume(
   events: Record<string, unknown>[] | null,
@@ -68,6 +70,138 @@ async function consume(
   return results;
 }
 
+it.each([false, true])(
+  "reclassifies a reasoning body after a preview closes its immutable part (tail=%s)",
+  async (bufferedTail) => {
+    const result = (
+      await consume(
+        [
+          { type: "step_count", content: "Step", step_id: "final" },
+          {
+            type: "model_output_thinking",
+            content: "Confirmed body",
+            step_id: "final",
+          },
+          {
+            type: "final_answer",
+            content: "Confirmed body",
+            step_id: "final",
+            answer_phase: "delta",
+            answer_preview: true,
+          },
+          {
+            type: "final_answer",
+            content: "Confirmed body",
+            step_id: "final",
+            answer_phase: "complete",
+            reclassify_step: true,
+          },
+        ],
+        bufferedTail
+      )
+    ).at(-1)!;
+    expect(result.content?.filter((part) => part.type === "reasoning")).toEqual(
+      []
+    );
+    expect(result.content?.filter((part) => part.type === "text")).toEqual([
+      expect.objectContaining({ text: "Confirmed body", isFinalAnswer: true }),
+    ]);
+  }
+);
+
+it.each([false, true])(
+  "updates one live file card per object key (tail=%s)",
+  async (bufferedTail) => {
+    const objectName = "workspace/user/run/outputs/report.docx";
+    const first = {
+      name: "report.docx",
+      object_name: objectName,
+      download_url: "/download/old",
+      size: 100,
+    };
+    const latest = { ...first, download_url: "/download/new", size: 200 };
+    const results = await consume(
+      [
+        {
+          type: "subagent_start",
+          content: JSON.stringify({ invocation_id: "earlier-child" }),
+        },
+        {
+          type: "subagent_start",
+          content: JSON.stringify({ invocation_id: "later-child" }),
+        },
+        { type: "files", content: JSON.stringify({ file_uploads: [first] }) },
+        {
+          type: "subagent_end",
+          content: JSON.stringify({ invocation_id: "later-child" }),
+        },
+        {
+          type: "skill_files",
+          content: JSON.stringify({ skill_file_uploads: [latest] }),
+        },
+      ],
+      bufferedTail
+    );
+    const artifacts = (result: ChatModelRunResult) =>
+      collectConversationArtifacts([
+        { id: "assistant", role: "assistant", content: result.content },
+      ]);
+    const initial = results.map(artifacts).find((files) => files.length > 0);
+    const updated = artifacts(results.at(-1)!);
+    expect(initial).toHaveLength(1);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.key).toBe(initial?.[0]?.key);
+    expect(updated[0]?.attachment).toMatchObject({
+      object_name: objectName,
+      download_url: "/download/new",
+      size: 200,
+    });
+  }
+);
+
+it("retains distinct live file cards and ignores an invalid artifact payload", async () => {
+  const name = "report.docx";
+  const first = { name, object_name: "first/report.docx", size: 100 };
+  const second = { name, object_name: "second/report.docx", size: 200 };
+  const results = await consume([
+    {
+      type: "files",
+      content: JSON.stringify({ file_uploads: [first, second, { name }] }),
+    },
+    {
+      type: "files",
+      content: JSON.stringify({
+        file_uploads: [
+          { ...first, size: 300 },
+          { ...first, size: 400 },
+          { name },
+        ],
+      }),
+    },
+    { type: "files", content: "invalid" },
+  ]);
+  const artifacts = collectConversationArtifacts([
+    { id: "assistant", role: "assistant", content: results.at(-1)?.content },
+  ]);
+  expect(artifacts.map(({ attachment }) => attachment)).toEqual([
+    expect.objectContaining({
+      name,
+      object_name: first.object_name,
+      size: 400,
+    }),
+    expect.objectContaining({
+      name,
+      object_name: second.object_name,
+      size: 200,
+    }),
+    expect.objectContaining({ name, object_name: undefined }),
+    expect.objectContaining({ name, object_name: undefined }),
+  ]);
+  expect(new Set(artifacts.map(({ attachment }) => attachment.id)).size).toBe(
+    4
+  );
+});
+
 it.each(["json", "sse", "sse-tail"])(
   "replaces incomplete %s replay with the persisted answer exactly once",
   async (transport) => {
@@ -85,7 +219,12 @@ it.each(["json", "sse", "sse-tail"])(
             { status: "completed", replay_unavailable: true },
           ],
       transport === "sse-tail",
-      { resume: true, threadId: "42", resumeMessageId: 100, loadPersistedReplay }
+      {
+        resume: true,
+        threadId: "42",
+        resumeMessageId: 100,
+        loadPersistedReplay,
+      }
     );
     expect(runAgent.mock.lastCall?.[0]).toMatchObject({
       is_resume: true,
@@ -237,6 +376,81 @@ it("rolls back a rejected preview before displaying the accepted answer", async 
     }),
   ]);
 });
+
+it.each(["envelope", "direct"])(
+  "keeps retry reasoning before the accepted %s answer in live chat and history",
+  async (answerFormat) => {
+    const warning = { type: "warning", content: "Mixed code and answer" };
+    const retryStep = {
+      type: "step_count",
+      content: "Step 2 ",
+      step_id: "retry",
+    };
+    const thought = {
+      type: "model_output_deep_thinking",
+      content: "Retry thought",
+      step_id: "retry",
+    };
+    const answer = {
+      type: "final_answer",
+      content: "Accepted",
+      step_id: "retry",
+      answer_phase: "complete",
+      reclassify_step: answerFormat === "direct",
+    };
+    const results = await consume([
+      {
+        type: "final_answer",
+        content: "Rejected candidate",
+        step_id: "failed",
+        answer_phase: "delta",
+      },
+      warning,
+      retryStep,
+      thought,
+      {
+        type:
+          answerFormat === "direct" ? "model_output_thinking" : "final_answer",
+        content: answer.content,
+        step_id: answer.step_id,
+        ...(answerFormat === "envelope" && { answer_phase: "delta" }),
+      },
+      { ...answer, content: "" },
+    ]);
+    const projectOrder = (
+      parts: readonly { type: string; text?: string }[] = []
+    ) => parts.map((part) => [part.type, part.text]);
+    const expected = [
+      ["text", "Mixed code and answer"],
+      ["reasoning", "Step 2 Retry thought"],
+      ["text", "Accepted"],
+    ];
+    expect(projectOrder(results.at(-1)?.content)).toEqual(expected);
+    expect(results.at(-1)?.content?.[0]).toMatchObject({ isWarning: true });
+
+    const { RemoteConversationHistoryAdapter } =
+      await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+    const detail = {
+      conversation_id: "42",
+      conversation_title: "Retry",
+      message: [
+        {
+          role: "assistant",
+          message_id: 10,
+          status: "completed",
+          // FAF-D2-001 verifies this fixture against projected saved history.
+          message: retryAnswerHistory,
+        },
+      ],
+    } as unknown as import("@/types/conversation").ApiConversationDetail;
+    const history = await new RemoteConversationHistoryAdapter(
+      () => "42",
+      async () => ({ remoteId: "42", externalId: "42" }),
+      async () => detail
+    ).load();
+    expect(projectOrder(history.messages[0].message.content)).toEqual(expected);
+  }
+);
 
 it("keeps a failed partial preview unconfirmed", async () => {
   const result = (
@@ -409,4 +623,30 @@ it("owns live usage per message and clears it for the next turn", async () => {
     -1
   )!;
   expect(fresh.metadata?.custom?.stepTokenCounts).toEqual([]);
+});
+
+it.each([false, true])("updates one legacy memory status without leaking raw data (tail=%s)", async (tail) => {
+  const events = ["<MEM_START>", "<MEM_DONE>"].map((message) => ({
+    type: "memory_search",
+    content: JSON.stringify({ message, detail: "private detail" }),
+  }));
+  const result = (await consume([
+    { type: "memory_search", content: "malformed" },
+    ...events,
+  ], tail)).at(-1)!;
+  expect(result.content).toMatchObject([
+    { type: "data", name: "memory-search", data: "memoryRetrieved" },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("private detail");
+});
+
+it("shows a failed memory lookup without replacing the answer", async () => {
+  const result = (await consume([
+    { type: "memory_search", content: "<MEM_FAILED>" },
+    { type: "final_answer", content: "Answer" },
+  ])).at(-1)!;
+  expect(result.content).toMatchObject([
+    { type: "data", name: "memory-search", data: "memoryFailed" },
+    { type: "text", text: "Answer" },
+  ]);
 });

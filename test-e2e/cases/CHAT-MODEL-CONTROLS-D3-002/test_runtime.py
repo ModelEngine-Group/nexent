@@ -8,10 +8,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor, CancelledError, wait
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import select, update, func
 
 from management.db.models import ModelRecord, ConversationRecord, ConversationMessage
+from model_controls.api import install_fixture_gateway_session
 from model_controls.runtime import runtime_fixture
+from runtime.api.agent import conversation as public_runtime_api
 
 pytestmark = [pytest.mark.case_id("CHAT-MODEL-CONTROLS-D3-002"), pytest.mark.stage("D3")]
 PATHS = [("/api/agent/run", False), ("/api/agent/run", True),
@@ -25,9 +29,60 @@ def runtime(monkeypatch):
         yield fixture
 
 
+@pytest.fixture(params=["runtime", "management"])
+def retry_runtime(request, runtime, monkeypatch):
+    if request.param == "management":
+        yield runtime
+        return
+
+    app = FastAPI()
+    install_fixture_gateway_session(app, runtime.storage["owner"], runtime.storage["tenant"])
+    app.include_router(public_runtime_api.router, prefix="/api")
+    monkeypatch.setattr(public_runtime_api, "ENABLE_AGENT_WORKBENCH", True)
+    with TestClient(app) as client:
+        monkeypatch.setattr(runtime, "client", client)
+        yield runtime
+
+
 def counts(runtime):
     with runtime.storage["sessions"]() as session:
         return tuple(session.scalar(select(func.count()).select_from(table)) for table in (ConversationRecord, ConversationMessage))
+
+
+@pytest.mark.parametrize("workbench", [False, True], ids=["agent-chat", "workbench"])
+def test_first_completed_turn_acknowledges_the_retry_source(retry_runtime, workbench):
+    path = "/api/agent/run"
+    first = retry_runtime.post(path, workbench=workbench, version_no=0)
+    assert first.status_code == 200, first.text
+    conversation_id = int(first.headers["conversation_id"])
+    source_id = int(first.headers["X-User-Message-Id"])
+    source_index = int(first.headers["X-User-Message-Index"])
+    assert source_index == 0
+
+    retry_fields = {
+        "conversation_id": conversation_id,
+        "retry_user_message_id": source_id,
+        "retry_message_index": source_index,
+    }
+    if workbench:
+        retry_fields["expected_workbench_config_version"] = int(first.headers["X-Workbench-Config-Version"])
+    retried = retry_runtime.post(path, workbench=workbench, version_no=0, **retry_fields)
+    assert retried.status_code == 200, retried.text
+    for header in ("conversation_id", "X-User-Message-Id", "X-User-Message-Index"):
+        assert retried.headers[header] == first.headers[header]
+
+    with retry_runtime.storage["sessions"]() as session:
+        messages = session.scalars(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.delete_flag == "N",
+            ).order_by(ConversationMessage.message_index, ConversationMessage.message_id)
+        ).all()
+        assert [(row.message_role, row.message_index, row.status) for row in messages] == [
+            ("user", 0, "completed"), ("assistant", 1, "completed"), ("assistant", 1, "completed"),
+        ]
+        assert messages[0].message_id == source_id
+        assert messages[1].message_id != messages[2].message_id
 
 
 def test_unavailable_and_stream_failure_never_fall_back(runtime):
@@ -79,34 +134,36 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
             time.sleep(0.02)
         assert runtime.provider.wire and runtime.runs
         old_run = runtime.runs[-1]
-        # The actual runtime consumes this same cooperative cancellation scope.
-        if old_run.cancellation_scope is not None:
-            old_run.cancellation_scope.cancel()
-        else:
-            old_run.stop_event.set()
         if path == "/api/agent/run":
             with runtime.storage["sessions"]() as session:
                 stop_id = session.scalar(select(ConversationRecord.conversation_id).order_by(ConversationRecord.conversation_id.desc()).limit(1))
             stopped = runtime.client.get(f"/api/agent/stop/{stop_id}", headers={"Authorization": "Bearer fixture-creator"})
             assert stopped.status_code == 200
+            assert stopped.json()["cancellation_requested"]
+            assert old_run.stop_event.wait(timeout=8), "Native worker did not receive cancellation"
+            # Prepared runs drain the physical worker before persisting the terminal event.
+            # Release the delayed response only after the stop signal reaches the worker.
+            runtime.provider.release.set()
         else:
             # Ephemeral stream disconnect cancels this real managed execution.
+            if old_run.cancellation_scope is not None:
+                old_run.cancellation_scope.cancel()
+            else:
+                old_run.stop_event.set()
             old_run.thread_manager.cancel(old_run.thread_execution_id, reason="Case-owned client cancellation",
                                           wait_timeout=0, mark_stuck_on_timeout=False)
         # Wait for the terminal stream/persistence boundary, as the client does
-        # before regenerating the same saved user turn. The provider stays delayed.
+        # before regenerating the same saved user turn.
         deadline = time.monotonic() + 8
         while not old.done() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert old.done(), "Canceled stream did not reach its persistence boundary"
         runtime.provider.delay = False
         if path == "/api/agent/run":
-            # Native Agent admission retains its slot until the physical worker
-            # drains. Preserve that guard; defer consuming its old SSE until C.
-            runtime.provider.release.set()
+            # Defer consuming the old SSE until C, but verify that admission is free.
             finished, _ = wait([old_run.thread_future], timeout=10)
             assert finished
-            from runtime.executions import agent_run_manager
+            from runtime.execution.registry import agent_run_manager
             deadline = time.monotonic() + 2
             while agent_run_manager.get_agent_run_info(stop_id, runtime.storage["owner"]) and time.monotonic() < deadline:
                 time.sleep(0.02)
@@ -163,7 +220,7 @@ def test_cancel_retry_rejects_delayed_old_provider_output(runtime, path, workben
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("recover", [False, True])
 def test_empty_stop_recovery_never_restarts_as_protocol_repair(runtime, strict, recover):
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
     with runtime.storage["sessions"]() as session:
         session.execute(update(AgentInfo).where(AgentInfo.agent_id == runtime.agent_id).values(
             enable_protocol_repair_retry=strict))

@@ -8,6 +8,7 @@ from contracts.errors.exceptions import ConversationNotFoundError, ModelOutletVa
 from sqlalchemy import func, select
 
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.conversation_admission_state import require_configuration_ready
 from management.db.models import ConversationRecord
 
 
@@ -22,6 +23,8 @@ def model_preferences(conversation_id, user_id, *, outlet_id=None, resolve_value
         record = session.scalars(statement).first()
         if record is None:
             raise ConversationNotFoundError("Conversation not found")
+        if updating:
+            require_configuration_ready(session, conversation_id)
         preferences = deepcopy({} if record.model_parameter_preferences is None
                                else record.model_parameter_preferences)
         if not isinstance(preferences, dict):

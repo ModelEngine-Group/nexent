@@ -118,7 +118,7 @@ def verify_retained_owner(first, replacement, auth, agent, token, loss, *, snaps
         for future in futures:
             assert_conflict(future.result(timeout=wait_seconds))
     assert_admission_rejection(first.post(RUN_PATH, headers=auth, json=stream_payload(agent, token, candidate, "quota-held")),
-                               429, "RUNTIME_CAPACITY_FULL")
+                               429, "THREAD_POOL_CAPACITY_FULL")
     assert expired(), "An unsuccessful request changed the expired stream or the durable owner"
 
     stop = replacement.get(f"/api/agent/stop/{identifier}", headers=auth)

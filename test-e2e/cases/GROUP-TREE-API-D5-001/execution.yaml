@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D5-001
+implementations:
+- framework: pytest
+  file: test_concurrent_create.py
+  selector: test_concurrent_create_same_name_yields_one
+timeout_seconds: 180
+acceptance_bindings:
+  AC-01: [test_concurrent_create_same_name_yields_one]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. A UUID-named parent and the single successfully created group are released through
+  the real delete endpoint plus a scoped soft-delete sweep; rejected concurrent creates persist nothing.
+  Concurrency uses asyncio.gather against the real deployed API so the PostgreSQL advisory lock is the
+  real serialization boundary. Blocked because the deployed stack/PostgreSQL is unavailable and the 021
+  hierarchy migration is missing.

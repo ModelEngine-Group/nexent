@@ -68,6 +68,24 @@ def test_delete_permission_failure_preserves_file(workspace, mocker):
     assert target.read_text(encoding='utf-8') == 'keep'
 
 
+@pytest.mark.parametrize("path,status", [
+    ("/tmp/other.csv", 403), ("missing.csv", 404), ("inputs/secret.txt", 502),
+])
+def test_upload_failure_preserves_public_category(workspace, path, status):
+    from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
+
+    client = Mock()
+    client.upload_fileobj.return_value = (False, "private storage diagnostics")
+    tool = UploadToS3Tool(workspace_path=str(workspace.host_root), minio_client=client,
+                          user_id="user", run_id="run")
+    tool.workspace_mapping = workspace
+    with pytest.raises(SandboxCallbackPublicError) as error:
+        tool.forward(path)
+    assert error.value.status_code == status
+    assert "private storage diagnostics" not in error.value.public_message
+    assert client.upload_fileobj.call_count == int(status == 502)
+
+
 def test_upload_keeps_access_to_inputs(workspace):
     tool = UploadToS3Tool(workspace_path=str(workspace.host_root))
     tool.workspace_mapping = workspace

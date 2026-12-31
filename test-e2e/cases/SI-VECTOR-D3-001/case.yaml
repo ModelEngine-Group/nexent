@@ -1,0 +1,85 @@
+schema_version: '1.0'
+stage: D3
+module: INFRA-STORAGE
+case:
+  case_id: SI-VECTOR-D3-001
+  feature_id: SI-STORAGE
+  requirement_ids: [SI-REQ-003, DPR-001, DPR-002]
+  business_rule_ids: [SI-STORAGE-RULE-02, SI-STORAGE-RULE-05]
+  title: Scoped explicit-vector storage through real Elasticsearch
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify collection compatibility, tenant isolation, search, snapshot deletion and Runtime ingestion through real vector storage with controlled model and artifact inputs.
+  preconditions:
+  - Docker and the pinned Elasticsearch 8.17.2 image are available locally.
+  test_data:
+    vectors: Fixed two-dimensional nonzero vectors and synthetic keyword/text payloads.
+    resources: One disposable container with a host-loopback HTTP port and an owned index.
+  steps:
+  - order: 1
+    action: Ensure and describe a collection, then request incompatible dimensions.
+    expected: Matching metadata is returned and incompatible binding fails without replacing the existing index.
+  - order: 2
+    action: Upsert explicit records for two tenants and two logical collections sharing the index; get, count and search through each scoped port.
+    expected: Dense and text search return their own payloads and score kinds; no tenant or collection leaks.
+  - order: 3
+    action: Delete more than one snapshot page, then update one candidate after snapshot selection and before its CAS delete.
+    expected: Every stable candidate is removed with an ordered receipt; the concurrent replacement survives and its conflict is reported as partial failure.
+  - order: 4
+    action: Execute the Runtime ingestor twice through real ModelService and a managed lane, with controlled model adapter and artifact bytes, then inspect actual Elasticsearch records.
+    expected: Both executions use Model.invoke with the pinned revision and the same chunk key; one physical vector remains retrievable with the original content and attempt generation.
+  - order: 5
+    action: Compare the old weighted text algorithm with weighted_text on the same explicit title/content corpus, including matching rows from another tenant and collection, and inspect plain matched terms.
+    expected: IDs, ranking, scores and highlight terms match within the intended scope; matching out-of-scope rows never appear, and a title-only term retrieves its record without changing the existing primary mapping.
+  - order: 6
+    action: Close ports and remove the owned container and anonymous volumes.
+    expected: The closed port refuses access and the owned container no longer exists.
+  expected_results:
+  - Collection schema mismatches are explicit and never recreate data.
+  - Explicit-vector CRUD and dense/text search enforce both tenant and collection scope.
+  - Snapshot pagination and per-document CAS preserve deletion results and concurrent replacement.
+  - Owned ports, containers and volumes are closed or removed.
+  - Runtime ingestion validates the artifact and writes deterministic physical vectors without publishing job visibility.
+  - Weighted lexical retrieval matches the original algorithm and returns plain matched terms within the declared fulltext schema.
+  forbidden_side_effects:
+  - No application storage, credentials, model endpoints or data-process service is used.
+  integration_boundary:
+  - Actual Elasticsearch protocol and Infrastructure VectorStore; fixed supplied vectors, controlled concurrent write and disposable infrastructure.
+  - Actual Runtime ingestor, ModelService and ThreadManager; controlled model adapter and in-memory ObjectStore input. No actual provider inference, AgentOS HTTP, persistent job or visibility publication is proved.
+  observations:
+  - Collection dimensions, neutral records, scoped counts, scores, per-item receipts and preserved replacement generation.
+  cleanup:
+  - Remove only the returned test-owned container ID including anonymous volumes.
+  acceptance:
+  - id: AC-01
+    description: Collection compatibility checks preserve existing data.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Real explicit-vector storage and search are tenant and collection scoped.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: Snapshot deletion preserves page boundaries and concurrent replacement.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: Owned resources are closed and reclaimed.
+    steps: [6]
+    expected_results: [4]
+    forbidden_side_effects: [1]
+  - id: AC-05
+    description: Runtime ingestion uses Model.invoke and stable physical chunk keys through the real VectorStore.
+    steps: [4]
+    expected_results: [5]
+    forbidden_side_effects: [1]
+  - id: AC-06
+    description: Weighted lexical retrieval preserves ranking, scores, explicit title fields and plain matched terms without extra model or data-process calls.
+    steps: [5]
+    expected_results: [6]
+    forbidden_side_effects: [1]

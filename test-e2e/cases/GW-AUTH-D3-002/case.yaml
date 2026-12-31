@@ -24,14 +24,16 @@ case:
       authenticated signatures.
   steps:
   - order: 1
-    action: Start Gateway and separate Management/Runtime recording servers; invoke
-      declared ordinary Management HTTP/SSE APIs plus declared Northbound
-      API. Exercise precise Web role, creator history, creation confirmation, target
+    action: Start Gateway and separate Management/Runtime/Ops recording servers; invoke
+      declared ordinary Management HTTP and Runtime SSE APIs plus declared Northbound
+      API. Call the canonical-only Ops monitoring summary through both /nb and /api/nb.
+      Exercise precise Web role, creator history, creation confirmation, target
       binding, conversation branching and preference operations, together with NL2Agent
       knowledge recommendation and resource installation/link operations.
     expected: Each request reaches the intended upstream with body and repeated query
-      preserved; Management SSE arrives incrementally. Registered Web and NL2Agent card
+      preserved; Runtime SSE arrives incrementally. Registered Web and NL2Agent card
       operations reach Management while voice WebSocket traffic reaches Runtime.
+      Both monitoring prefixes reach the same canonical Ops path with repeated encoded query values preserved.
   - order: 2
     action: Call unknown route, method mismatch, reserved internal endpoint and unregistered
       WebSocket; then exercise a declared Runtime WebSocket.
@@ -49,7 +51,7 @@ case:
   - Unlisted or reserved requests must not invoke downstream business handlers.
   - Verification must not touch production credentials/storage or leak server threads.
   integration_boundary:
-  - Actual Gateway -> actual loopback Management/Runtime recording HTTP/SSE/WS servers;
+  - Actual Gateway -> actual loopback Management/Runtime/Ops recording HTTP/SSE/WS servers;
     business/model execution excluded.
   observations:
   - HTTP status, target origin, exact invocation list, request body/query, streamed
@@ -88,3 +90,8 @@ case:
     - 3
     forbidden_side_effects:
     - 2
+  - id: AC-04
+    description: Both northbound prefixes reach the canonical-only Ops monitoring route; unknown aliases and wrong methods remain denied without upstream work.
+    steps: [1, 2, 3]
+    expected_results: [1, 2, 3]
+    forbidden_side_effects: [1, 2]

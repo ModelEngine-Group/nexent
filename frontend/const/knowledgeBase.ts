@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 // Knowledge base related constants
 
 // Document status constants
@@ -37,6 +39,8 @@ export const DOCUMENT_ACTION_TYPES = {
 // Knowledge base action type constants
 export const KNOWLEDGE_BASE_ACTION_TYPES = {
   FETCH_SUCCESS: "FETCH_SUCCESS",
+  APPEND_PAGE: "APPEND_PAGE",
+  MERGE_STATISTICS: "MERGE_STATISTICS",
   SELECT_KNOWLEDGE_BASE: "SELECT_KNOWLEDGE_BASE",
   SET_ACTIVE: "SET_ACTIVE",
   SET_MODEL: "SET_MODEL",
@@ -165,10 +169,47 @@ export const EXTENSION_TO_TYPE_MAP = {
   [FILE_EXTENSIONS.EPUB]: FILE_TYPES.EPUB,
 } as const;
 
-const parsePositiveIntegerEnv = (value: string | undefined, fallback: number) => {
+const parsePositiveIntegerEnv = (
+  value: string | undefined,
+  fallback: number
+) => {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 };
+
+export const KNOWLEDGE_BASE_UPLOAD_FORMAT_GROUPS = [
+  {
+    key: "documents",
+    formats: [
+      { label: "PDF", extensions: [".pdf"] },
+      { label: "Word", extensions: [".doc", ".docx"] },
+      { label: "PPT", extensions: [".ppt", ".pptx"] },
+      { label: "EPUB", extensions: [".epub"] },
+    ],
+  },
+  {
+    key: "spreadsheets",
+    formats: [
+      { label: "Excel", extensions: [".xlsx", ".xls"] },
+      { label: "CSV", extensions: [".csv"] },
+    ],
+  },
+  {
+    key: "text",
+    formats: [
+      { label: "plainText", extensions: [".txt"] },
+      { label: "Markdown", extensions: [".md"] },
+      { label: "JSON", extensions: [".json"] },
+      { label: "HTML", extensions: [".html", ".htm"] },
+      { label: "XML", extensions: [".xml"] },
+    ],
+  },
+] as const;
+
+export const KNOWLEDGE_BASE_UPLOAD_EXTENSIONS =
+  KNOWLEDGE_BASE_UPLOAD_FORMAT_GROUPS.flatMap(({ formats }) =>
+    formats.flatMap<string>(({ extensions }) => extensions)
+  );
 
 export const KNOWLEDGE_BASE_MAX_FILE_SIZE_MB = parsePositiveIntegerEnv(
   process.env.NEXT_PUBLIC_KNOWLEDGE_BASE_MAX_FILE_SIZE_MB,

@@ -1,0 +1,47 @@
+schema_version: '1.0'
+change:
+  change_id: JIUWEN-PROMPT-CAPABILITIES-20261218
+  change_type: bugfix
+  bug_id: JIUWEN-PROMPT-CAPABILITIES-20261218
+  title: Match Jiuwen prompts to the actual execution capabilities
+  description: Consolidate response rules, skill guidance, execution constraints and model protocol injection without changing saved Agent definitions or tool authorization.
+  observed_behavior: The Jiuwen Skill rail advertises an unregistered skill_tool, local Python constraints are dropped, generic resource and retrieval instructions reach unrelated runs, and execution facts can appear twice.
+  expected_behavior: Jiuwen names registered tools, renders verified executor restrictions and capability-specific rules once, and preserves the existing chat, delegation, tool and creator outcomes.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Existing model-request checks verify Core protocol and resource execution but do not reject irrelevant guidance or the upstream skill_tool instruction.
+  feature_contract_changed: false
+  affected_features:
+    existing: [JIUWEN-RESOURCES, JIUWEN-OUTPUT, F-045, F-078]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-RESOURCES-D3-002, JIUWEN-OUTPUT-D3-001, JIUWEN-RESOURCES-D5-001, NL2A-COMPLETION-D3-001, NL2S-ARTIFACT-D3-001]
+    added: []
+    modified: [AGENT-CORE-PROMPTS-D3-001, JIUWEN-RESOURCES-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Local executor instructions use actual allowed imports; read-only children do not receive Python execution instructions.
+    - Skill prompts advertise only registered Nexent tool names; capability-specific response rules use current authorized resources and tool evidence.
+    - NL2Agent text instructions are injected once; the native creator does not receive generic file or retrieval instructions.
+    - Execution records remain associated with the matching tool call without duplicating the same fact in the system prompt.
+    reason: UT isolates capability selection and error boundaries; existing D3 assertions prove actual provider requests plus normal chat, tool, skill, child and creator outcomes. No new D1 is needed.
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_native_files.py
+    - test/sdk/core/agents/test_jiuwen_context_terminal_guard.py
+    - test/sdk/core/agents/test_jiuwen_adapter_preflight.py
+    - test/sdk/core/agents/test_jiuwen_model_service.py
+    - test/sdk/core/agents/test_jiuwen_adapter_wiring.py
+    - test/backend/agents/test_global_agent_core.py
+    - test/sdk/core/agents/test_shared_agent_policy.py
+  notes: >-
+    Reuses nexent-doc/docs/Developing/runtime-agent-core-factory/changes/runtime-core-prompt-portability/design.md.
+    Existing D3 assets own their isolated provider, storage and runtime lifecycles. The change preserves
+    their preparation declarations and business-rule obligations; no shared preparation families are added.
+    The UT follow-up covers both isolated executor workspace branches, duplicate and distinct duties,
+    empty Skill sections, hidden Skill tools, and artifact responses without chat-specific rules.
+    The existing D3 contracts remain sufficient for runtime integration; these additional isolated variants need no new formal Cases.

@@ -1,8 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Isolated password compatibility and source mapping regressions."""
-
-from datetime import datetime
-from uuid import uuid4
+"""Isolated password compatibility regressions."""
 
 import bcrypt
 import pytest
@@ -12,19 +9,6 @@ from management.utils.account_passwords import (
     password_scheme,
     verify_password,
 )
-from deploy.sql.tools.supabase_to_postgres.migrate_docker import MigrationConflict, map_source_user
-
-
-def source_user(**overrides):
-    return dict(
-        id=str(uuid4()),
-        email="User@Example.com",
-        encrypted_password=hash_password("OldPassword123"),
-        created_at="2020-01-02T03:04:05Z",
-        updated_at="2021-02-03T04:05:06Z",
-        email_confirmed_at="2020-01-02T03:04:05Z",
-        **overrides,
-    )
 
 
 def test_scrypt_salted_and_full_password_verified():
@@ -67,53 +51,3 @@ def test_malformed_or_unbounded_hashes_rejected(encoded):
     assert not verify_password("Password123", encoded)
     with pytest.raises(ValueError):
         password_scheme(encoded)
-
-
-def test_source_mapping_preserves_identity_hash_times_and_separates_roles():
-    row = source_user(raw_app_meta_data={"role": "admin"})
-    mapped = map_source_user(row)
-    assert mapped["user_id"] == row["id"]
-    assert mapped["password_hash"] == row["encrypted_password"]
-    assert mapped["email"] == "user@example.com"
-    assert mapped["create_time"] == datetime(2020, 1, 2, 3, 4, 5)
-    assert "user_role" not in mapped
-    assert mapped["source_metadata"]["raw_app_meta_data"] == {"role": "admin"}
-
-
-@pytest.mark.parametrize(
-    "extra",
-    [
-        {"deleted_at": "2025-01-01T00:00:00Z"},
-        {"banned_until": "2999-01-01T00:00:00Z"},
-        {"is_anonymous": True},
-    ],
-)
-def test_inactive_source_users_stay_disabled(extra):
-    assert map_source_user(source_user(**extra))["delete_flag"] == "Y"
-
-
-@pytest.mark.parametrize("provider", ["cas", "github"])
-@pytest.mark.parametrize("has_password", [False, True])
-def test_provider_binding_does_not_override_actual_password_credential(provider, has_password):
-    row = source_user(raw_user_meta_data={"provider": provider})
-    if not has_password:
-        row["encrypted_password"] = None
-    assert map_source_user(row)["password_login_enabled"] is has_password
-
-
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("id", "bad-id"),
-        ("encrypted_password", "secret-plaintext"),
-        ("email", ""),
-        ("created_at", "yesterday"),
-    ],
-)
-def test_source_validation_errors_do_not_expose_credentials(field, value):
-    row = source_user()
-    row[field] = value
-    with pytest.raises(MigrationConflict) as error:
-        map_source_user(row)
-    assert "secret-plaintext" not in str(error.value)
-    assert row.get("encrypted_password", "") not in str(error.value)

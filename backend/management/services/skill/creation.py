@@ -5,13 +5,13 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from uuid import uuid4
 
-from contracts.agent import NL2SkillRunRequest
-from contracts.agentos import PreparedSkillCreatorRun
-from management.services.agent.agentos_events import iter_sse_frames
-from management.services.agent.preparation.evaluation_snapshot import build_evaluation_input
-from management.services.agent.runtime_client import forward_creator_run
+from contracts.agent.requests import NL2SkillRunRequest
+from agentos.protocol import PreparedSkillCreatorRun
+from web.server.agentos_events import iter_sse_frames
+from web.server.agent_attachment_input import build_evaluation_input
+from management.services.agent.runtime.client import forward_creator_run
 from management.services.model.creator_snapshot import prepare_creator_model
-from management.services.skill.nl2skill import _extract_target_files, _normalize_draft_snapshot, project_creation_events
+from web.server.skill_creation import _extract_target_files, _normalize_draft_snapshot, project_creation_events
 
 
 def prepare_nl2skill_snapshot(
@@ -31,11 +31,14 @@ def prepare_nl2skill_snapshot(
     )
 
 
-def create_nl2skill_stream(payload: PreparedSkillCreatorRun, user_id: str, tenant_id: str) -> AsyncIterator[str]:
+def create_nl2skill_stream(
+    payload: PreparedSkillCreatorRun, user_id: str, tenant_id: str, *, open_response=None,
+) -> AsyncIterator[str]:
     """Open the private stream only when the public response starts consuming it."""
 
     async def observer_events():
-        response = await forward_creator_run(payload, user_id, tenant_id)
+        dispatch = open_response or forward_creator_run
+        response = await dispatch(payload, user_id, tenant_id)
         async with aclosing(iter_sse_frames(response)) as frames:
             if response.status_code != 200:
                 # Enter the upstream iterator so its finally block closes the HTTP connection.

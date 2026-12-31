@@ -63,7 +63,7 @@ export default function KnowledgesContent() {
   // Local knowledge base branch
   return (
     <>
-      <div className="w-full h-full p-6">
+      <div className="w-full h-full">
         <motion.div
           initial="initial"
           animate="in"

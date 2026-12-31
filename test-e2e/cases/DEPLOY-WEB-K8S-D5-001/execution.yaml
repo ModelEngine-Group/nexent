@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: DEPLOY-WEB-K8S-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: DEPLOY-WEB-K8S-D5-001
+timeout_seconds: 7200
+acceptance_bindings:
+  AC-01: [test_offline_helm_deployment]
+  AC-06: [test_offline_helm_deployment]
+  AC-07: [test_offline_helm_deployment]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The fixture clones an isolated offline Kubernetes guest and removes it after every trial. No shared resource factories are used.

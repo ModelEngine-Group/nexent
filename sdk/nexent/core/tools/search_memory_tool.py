@@ -64,19 +64,7 @@ class SearchMemoryTool(Tool):
     """
 
     name = "search_memory"
-    description = (
-        "Search memory for relevant information from previous interactions. "
-        "Use this when you need context about the user's preferences, past "
-        "decisions, or previously discussed topics that aren't in the current "
-        "conversation. The system already provides some memory context "
-        "automatically -- use this tool when you need to search for specific "
-        "information not already available."
-    )
-    description_zh = (
-        "在记忆中搜索来自之前交互的相关信息。"
-        "当你需要了解用户的偏好、过去的决策或当前对话中未提及的之前讨论过的话题时使用此工具。"
-        "系统已自动提供一些记忆上下文 -- 仅在需要搜索尚未提供的特定信息时使用此工具。"
-    )
+    description = ""
 
     inputs = {
         "query": {
@@ -203,8 +191,7 @@ class SearchMemoryTool(Tool):
                 score = getattr(item, "score", None)
                 score_str = f"{score:.2f}" if isinstance(score, (int, float)) else "n/a"
                 parts.append(
-                    f"[{i}] (score: {score_str}, "
-                    f"source: {getattr(item, 'source', 'n/a')}) "
+                    f"[{i}] (score: {score_str}, source: {getattr(item, 'source', 'n/a')}) "
                     f"{getattr(item, 'content', '')}"
                 )
         return "\n".join(parts)

@@ -9,16 +9,15 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from nexent.core.agents.resources import workspace as workspace_resources
-
 import pytest
-
-from nexent.core.agents.cores.smolagents import agent as agent_module
-from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
+from nexent.core.agents.cores.smolagents import agent as agent_module
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
+from nexent.core.agents.resources import workspace as workspace_resources
+from nexent.core.agents.sandbox import execution as sandbox
 from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
+from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 from nexent.core.utils.observer import MessageObserver
 
 
@@ -30,8 +29,8 @@ def factory_execution(mocker, tmp_path):
         workspace_path=str(tmp_path),
     )
     tool = ReadSkillConfigTool(config_overrides={"demo": {"answer": "rules"}}, authorized_skill_names=["demo"])
-    script_tool = Mock(name="script-tool")
-    script_tool.name = "run_skill_script"
+    script_tool = RunSkillScriptTool(authorized_skill_names=["demo"], workspace_path=str(tmp_path))
+    script_tool.skill_manager = Mock()
     mocker.patch.object(factory, "create_model", side_effect=lambda _: SimpleNamespace())
     mocker.patch.object(factory, "create_tool", side_effect=lambda config: (
         script_tool if config.class_name == "RunSkillScriptTool" else tool
@@ -127,7 +126,7 @@ def test_cleanup_deduplicates_wrapped_and_ordinary_resources_and_preserves_scope
     unused = e.cleanup if scope == sandbox.SandboxScope.SYSTEM else e.release
     assert [call.args[0] for call in lifecycle.call_args_list] == [unwrapped, remote]
     unused.assert_not_called()
-    e.runner.return_value.cleanup.assert_called_once()
+    e.runner.assert_not_called()
     assert e.factory._sandbox_executors == []
     assert e.factory._sandbox_skill_runners == []
     assert e.factory._tool_fastpath_executors == []
@@ -167,63 +166,46 @@ def test_root_and_child_keep_independent_executors_with_shared_session_container
         child.python_executor('import math')
     count = 2 if activate_child else 1
     assert len(e.remotes) == count
-    assert e.build.call_args_list[0].kwargs["session_container_group"] is None
-    if activate_child:
-        assert e.build.call_args_list[1].kwargs["session_container_group"] is e.group
-    assert tree["session_container_group"] is e.group
+    for call in e.build.call_args_list:
+        assert call.kwargs["session"] is tree["run_session"].session
     e.factory._cleanup_sandbox()
     assert e.cleanup.call_count == count
     assert len({id(call.args[0]) for call in e.cleanup.call_args_list}) == count
 
 
-def test_conflicting_session_group_releases_new_lease_before_skill_runner_creation(factory_execution):
-    e = factory_execution
-    tree = {"session_container_group": object()}
-    e.factory.agent = e.factory.create_single_agent(e.config, _sandbox_tree_context=tree)
-    with pytest.raises(RuntimeError, match="multiple session sandbox containers"):
-        e.factory.agent.python_executor('import math')
-    e.cleanup.assert_called_once_with(e.remotes[0], workspace_resources.logger, timeout=5.0)
-    e.runner.assert_not_called()
-    assert e.factory._sandbox_executors == []
-
-
-def test_closed_session_group_is_removed_after_failed_activation(factory_execution):
+@pytest.mark.parametrize("cleanup_error", [None, RuntimeError("secondary cleanup error")])
+def test_failed_workspace_activation_releases_only_the_new_kernel(factory_execution, cleanup_error):
     e = factory_execution
     tree = {}
     e.factory.agent = e.factory.create_single_agent(e.config, _sandbox_tree_context=tree)
+    e.cleanup.side_effect = cleanup_error
     e.initialize.side_effect = RuntimeError("workspace failed")
-    e.cleanup.side_effect = lambda *args, **kwargs: setattr(e.group, "_closed", True)
     with pytest.raises(RuntimeError, match="workspace failed"):
         e.factory.agent.python_executor('import math')
-    assert "session_container_group" not in tree
     e.cleanup.assert_called_once()
     assert e.factory._sandbox_executors == []
     assert e.factory._sandbox_skill_runners == []
 
 
-@pytest.mark.parametrize("phase", ["binding", "workspace"])
-def test_failed_child_activation_retains_shared_skills_until_root_cleanup(factory_execution, phase):
+def test_failed_child_activation_retains_existing_shared_skills_until_root_cleanup(factory_execution):
     e = factory_execution
     root = NexentAgent(observer=Mock(spec=MessageObserver), model_config_list=[], stop_event=Event())
     root_lease = Mock()
     root.agent = SimpleNamespace(python_executor=root_lease)
     root._sandbox_executors.append(root_lease)
     e.factory._sandbox_skill_cleanup_owner = root
-    e.config.tools = [ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin")]
-    if phase == "binding":
-        e.script_tool.bind_execution_backend.side_effect = RuntimeError("child activation failed")
-    else:
-        e.initialize.side_effect = RuntimeError("child activation failed")
+    runner = Mock()
+    e.factory._sandbox_skill_runners.append(runner)
+    e.initialize.side_effect = RuntimeError("child activation failed")
     e.factory.agent = e.factory.create_single_agent(e.config)
     with pytest.raises(RuntimeError, match="child activation failed"):
         e.factory.agent.python_executor('import math')
-    runner = e.runner.return_value
     runner.cleanup.assert_not_called()
-    assert root._sandbox_skill_runners == [runner]
-    assert e.factory._sandbox_skill_runners == []
+    assert root._sandbox_skill_runners == []
     assert e.factory._sandbox_executors == []
     e.cleanup.assert_called_once_with(e.remotes[0], workspace_resources.logger, timeout=5.0)
     e.factory._cleanup_sandbox()
+    assert root._sandbox_skill_runners == [runner]
     runner.cleanup.assert_not_called()
     root._close_subagent_invocations()
     root._cleanup_sandbox()
@@ -234,21 +216,21 @@ def test_failed_child_activation_retains_shared_skills_until_root_cleanup(factor
     assert e.cleanup.call_args.args[0] is root_lease
 
 
+
 @pytest.mark.parametrize("error", [RuntimeError("bind failed"), CancelledError("bind cancelled")])
-def test_skill_binding_failure_releases_executor_even_before_runner_is_registered(factory_execution, error):
+def test_skill_binding_failure_does_not_acquire_any_resources(factory_execution, mocker, error):
     e = factory_execution
     e.config.tools = [ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin")]
-    e.script_tool.bind_execution_backend.side_effect = error
-    e.factory.agent = e.factory.create_single_agent(e.config)
-    wrapper = e.factory.agent.python_executor
+    mocker.patch.object(e.script_tool, "bind_execution_backend", side_effect=error)
+    expected = CancelledError if isinstance(error, CancelledError) else ValueError
+    with pytest.raises(expected, match="bind"):
+        e.factory.create_single_agent(e.config)
     e.build.assert_not_called()
-    with pytest.raises(type(error), match="bind"):
-        wrapper('import math')
-    assert wrapper.remote is None
-    e.runner.return_value.cleanup.assert_called_once()
-    e.cleanup.assert_called_once()
+    e.runner.assert_not_called()
+    e.cleanup.assert_not_called()
     assert e.factory._sandbox_executors == []
     assert e.factory._sandbox_skill_runners == []
+
 
 
 @pytest.mark.parametrize("phase", ["acquire", "workspace"])
@@ -271,17 +253,20 @@ def test_factory_cancellation_after_acquisition_releases_lease(factory_execution
     assert e.factory._sandbox_skill_runners == []
 
 
-def test_skill_backend_is_bound_only_on_activation_and_callback_pulls_outputs(factory_execution):
+def test_simple_skill_invocation_uses_only_the_direct_runner_and_pulls_outputs(factory_execution, mocker):
     e = factory_execution
     e.config.tools = [ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin")]
+    runner = Mock(return_value="sandbox result")
+    get_runner = mocker.patch.object(e.factory, "_get_sandbox_script_runner", return_value=runner)
     e.factory.agent = e.factory.create_single_agent(e.config)
-    e.script_tool.bind_execution_backend.assert_not_called()
-    e.factory.agent.python_executor('import math')
-    binding = e.script_tool.bind_execution_backend.call_args
-    assert binding.args == (e.runner.return_value,)
-    e.pull.reset_mock()
-    binding.kwargs["on_complete"](None)
-    e.pull.assert_called_once_with()
+    wrapper = e.factory.agent.python_executor
+    wrapper.send_tools({"run_skill_script": e.script_tool})
+    get_runner.assert_not_called()
+    output = wrapper('run_skill_script("demo", "script.py")')
+    assert output.output == "sandbox result"
+    runner.assert_called_once()
+    e.build.assert_not_called()
+    e.pull.assert_called_once_with(strict=True)
 
 
 def test_unwrapped_root_is_also_released_when_not_registered(factory_execution):
@@ -293,7 +278,7 @@ def test_unwrapped_root_is_also_released_when_not_registered(factory_execution):
     assert e.factory.agent.python_executor is None
 
 
-def test_local_fallback_without_container_skips_copy_and_retains_actual_backend(factory_execution):
+def test_deferred_python_rejects_local_fallback_without_executing(factory_execution):
     e = factory_execution
     e.factory.sandbox_config.failure_policy = "local"
     acquire = e.build.side_effect
@@ -307,11 +292,10 @@ def test_local_fallback_without_container_skips_copy_and_retains_actual_backend(
     e.build.side_effect = fallback
     e.factory.agent = e.factory.create_single_agent(e.config)
     wrapper = e.factory.agent.python_executor
-    wrapper('import math')
-    assert wrapper._nexent_backend == "local"
-    assert wrapper.container is None
+    with pytest.raises(sandbox.SandboxBackendUnavailableError, match="configured isolated backend"):
+        wrapper('import math')
+    assert wrapper.remote is None
     e.push.assert_not_called()
-    e.initialize.assert_called_once_with(executors=[e.remotes[0]])
-    e.factory.observer.add_message.assert_called_once()
-    wrapper('print("later")')
+    e.initialize.assert_not_called()
+    e.remotes[0].assert_not_called()
     e.build.assert_called_once()

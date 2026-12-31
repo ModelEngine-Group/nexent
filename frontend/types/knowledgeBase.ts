@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 // Knowledge base related type definitions
+import type { GrantPayload, GrantScope } from "./resourceGrant";
 
 import {
   DOCUMENT_ACTION_TYPES,
@@ -10,8 +11,20 @@ import {
 } from "@/const/knowledgeBase";
 import type { TagAssignmentValue } from "@/types/tagManagement";
 
+export type KnowledgeBaseDeletionResult =
+  | { status: "success" }
+  | { status: "pending"; knowledge_id: number };
+
+export interface ActiveKnowledgeDeletion {
+  knowledge_id: number;
+  index_name: string;
+  display_name: string;
+  status: "pending" | "blocked";
+}
+
 // Knowledge base basic type
 export interface KnowledgeBase {
+  ontologyDomainId?: string;
   tags?: string[];
   id: string; // Internal index_name
   knowledge_id?: number | string; // Stable local knowledge base business ID
@@ -28,6 +41,7 @@ export interface KnowledgeBase {
   embeddingModelId?: number | null;
   is_multimodal?: boolean;
   knowledge_sources?: string;
+  grant_scope?: GrantScope;
   ingroup_permission?: string;
   group_ids?: number[];
   store_size?: string;
@@ -44,7 +58,20 @@ export interface KnowledgeBase {
   summaryFrequency?: string | null;
   lastSummaryTime?: string | null;
   preserve_source_file?: boolean;
+  statisticsState?: "pending" | "unavailable";
 }
+
+export type KnowledgeBaseStatistics = Partial<
+  Pick<
+    KnowledgeBase,
+    | "documentCount"
+    | "chunkCount"
+    | "createdAt"
+    | "store_size"
+    | "process_source"
+    | "statisticsState"
+  >
+>;
 
 // Create knowledge base parameter type
 export interface KnowledgeBaseCreateParams {
@@ -55,10 +82,13 @@ export interface KnowledgeBaseCreateParams {
   // Group permission and user groups for new knowledge bases
   ingroup_permission?: string;
   group_ids?: number[];
+  grant?: GrantPayload;
   preserve_source_file?: boolean;
   // Per-KB soft storage quota in bytes (null = unlimited)
   quota_limit_bytes?: number | null;
 }
+
+export type DocumentDeletionStatus = "success" | "pending";
 
 // Document type
 export interface Document {
@@ -93,6 +123,7 @@ export interface DocumentState {
   uploadFiles: File[];
   isUploading: boolean;
   loadingKbIds: Set<string>;
+  loadErrorsByKbId?: Record<string, string>;
   isLoadingDocuments: boolean;
   error: string | null;
 }
@@ -123,8 +154,12 @@ export type DocumentAction =
       type: typeof DOCUMENT_ACTION_TYPES.SET_LOADING_KB_ID;
       payload: { kbId: string; isLoading: boolean };
     }
-  | { type: typeof DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS; payload?: undefined }
-  | { type: typeof DOCUMENT_ACTION_TYPES.ERROR; payload: string };
+  | { type: typeof DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS; kbId?: string }
+  | {
+      type: typeof DOCUMENT_ACTION_TYPES.ERROR;
+      payload: string;
+      kbId?: string;
+    };
 
 // Knowledge base state interface
 export interface KnowledgeBaseState {
@@ -144,6 +179,14 @@ export type KnowledgeBaseAction =
   | {
       type: typeof KNOWLEDGE_BASE_ACTION_TYPES.FETCH_SUCCESS;
       payload: KnowledgeBase[];
+    }
+  | {
+      type: typeof KNOWLEDGE_BASE_ACTION_TYPES.APPEND_PAGE;
+      payload: KnowledgeBase[];
+    }
+  | {
+      type: typeof KNOWLEDGE_BASE_ACTION_TYPES.MERGE_STATISTICS;
+      payload: Map<number, KnowledgeBaseStatistics>;
     }
   | {
       type: typeof KNOWLEDGE_BASE_ACTION_TYPES.SELECT_KNOWLEDGE_BASE;
@@ -251,6 +294,8 @@ export interface KnowledgeBaseListQuery {
   keyword?: string;
   sources?: string[];
   models?: string[];
+  /** Limits the catalog to knowledge bases whose index name matches. */
+  pattern?: string;
 }
 
 export interface KnowledgeBaseDeletionPreview {

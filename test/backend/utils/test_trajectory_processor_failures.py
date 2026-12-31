@@ -11,8 +11,8 @@ import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON, Decision
 
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import CaptureIdentity
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import CaptureIdentity
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_end_serialization_failure_keeps_terminal_outcome_and_releases_active_sp
     provider = TracerProvider(shutdown_on_exit=False)
     provider.add_span_processor(processor)
     mocker.patch(
-        "infrastructure.trace.trajectory_processor.span_request",
+        "nexent.monitor.trajectory.processor.span_request",
         side_effect=ValueError("encoding"),
     )
     try:
@@ -117,7 +117,7 @@ def test_start_failure_and_capacity_limit_do_not_escape_to_agent(
     processor.on_start(span)
     span.set_attributes.assert_not_called()
     mocker.patch(
-        "infrastructure.trace.trajectory_processor.trace.get_current_span",
+        "nexent.monitor.trajectory.processor.trace.get_current_span",
         return_value=SimpleNamespace(attributes={"nexent.local.nexent.trajectory_id": "run"}),
     )
     processor._active = dict.fromkeys(range(10000))
@@ -144,6 +144,34 @@ def test_append_retries_same_batch_and_marks_all_capture_gaps(processor):
     with pytest.raises(OSError, match="persistent"):
         processor._append("run", [payload])
     assert writer.append.call_count == 4
+
+
+def test_mirror_only_submits_confirmed_new_spans_and_isolates_delivery_errors(processor, caplog):
+    writer = processor._writers["run"] = Mock()
+    mirror = processor._mirror = Mock()
+    confirmed = [request(("saved", True))]
+    writer.append.side_effect = [
+        OSError("transient"),
+        {"confirmed_bytes": 24, "export_requests": confirmed},
+        {"confirmed_bytes": 24, "export_requests": []},
+    ]
+    mirror.submit.side_effect = RuntimeError("failed to enqueue")
+    processor._append("run", [request()])
+    processor._append("run", [request()])
+    assert writer.append.call_count == 3
+    assert writer.append.call_args_list[0] == writer.append.call_args_list[1]
+    mirror.submit.assert_called_once_with(confirmed)
+    assert processor._offsets["run"] == 24 and not processor._gaps
+    assert "trajectory.mirror_submit_failed" in caplog.text
+
+
+def test_revoked_archive_authorization_never_enqueues_a_remote_batch(processor):
+    writer = processor._writers["run"] = Mock()
+    mirror = processor._mirror = Mock()
+    writer.append.side_effect = PermissionError("revoked")
+    with pytest.raises(PermissionError):
+        processor._append("run", [request()])
+    mirror.submit.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -226,7 +254,7 @@ def test_worker_recovery_scan_resumes_at_bounded_turn_without_rechecking_old_run
     }
     store.recover.side_effect = RuntimeError("active elsewhere")
     mocker.patch(
-        "infrastructure.trace.trajectory_processor.time.monotonic",
+        "nexent.monitor.trajectory.processor.time.monotonic",
         return_value=100,
     )
     mocker.patch.object(processor._queue, "empty", side_effect=[True, False])

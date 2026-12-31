@@ -10,6 +10,7 @@ import Image from "next/image";
 
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useGlobalConfigStore } from "@/stores/global";
 import { publicAsset } from "@/lib/publicAsset";
 
@@ -35,6 +36,8 @@ export function AuthDialogs() {
     isAuthzPromptModalOpen,
     closeAuthzPromptModal,
   } = useAuthorizationContext();
+
+  const { enableInvitation } = useDeployment();
 
   return (
     <>
@@ -85,19 +88,21 @@ export function AuthDialogs() {
               {t("page.loginPrompt.login")}
             </Button>
 
-            {/* Register button */}
-            <Button
-              onClick={() => {
-                closeAuthPromptModal();
-                openRegisterModal();
-              }}
-              type="default"
-              className="w-full h-12 border border-gray-300 rounded-base font-medium flex items-center justify-center gap-2"
-              size="large"
-            >
-              <UserPlus className="h-5 w-5" />
-              {t("page.loginPrompt.register")}
-            </Button>
+            {/* Register button (hidden when invitation registration is disabled) */}
+            {enableInvitation && (
+              <Button
+                onClick={() => {
+                  closeAuthPromptModal();
+                  openRegisterModal();
+                }}
+                type="default"
+                className="w-full h-12 border border-gray-300 rounded-base font-medium flex items-center justify-center gap-2"
+                size="large"
+              >
+                <UserPlus className="h-5 w-5" />
+                {t("page.loginPrompt.register")}
+              </Button>
+            )}
           </div>
 
           {/* GitHub support */}

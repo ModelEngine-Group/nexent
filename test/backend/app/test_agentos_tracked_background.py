@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, NAMESPACE
+from agentos.protocol import AgentOperation, NAMESPACE
 from contracts.constants import environment
-from infrastructure.agentos_identity import sign_call
-from runtime.agentos import prepared_run
+from permission.identity.agentos import sign_call
+from runtime.agentos.prepared import run as prepared_run
 from test.backend.app.test_agentos_prepared_run import ACTOR, payload, runtime
 
 
@@ -20,7 +20,8 @@ async def test_runtime_uses_prepared_materializer_and_runtime_thread_manager(moc
     thread_manager = SimpleNamespace()
     mocker.patch.object(prepared_run, "runtime_thread_manager", thread_manager)
 
-    async def model_stream(info, *, thread_manager):
+    async def model_stream(info, *, thread_manager, batch_size):
+        assert batch_size == 32
         assert info is runtime.info
         assert thread_manager is prepared_run.runtime_thread_manager
         yield '{"type":"final_answer","content":"done"}'

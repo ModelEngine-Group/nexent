@@ -50,7 +50,9 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
         await expect(page.getByRole("button", {name:label,exact:true})).toHaveAttribute("aria-pressed","true");
         await page.getByRole("button", {name:label,exact:true}).click();
         await expect(page.getByRole("button", {name:"返回普通对话",exact:true})).toHaveCount(0);
-        await expect(page.getByRole("button", {name:"执行模式",exact:true})).toBeVisible();
+        await expect(page.getByRole("button", {name:label,exact:true})).toHaveAttribute("aria-pressed","false");
+        await expect(page.getByRole("button", {name:"智能体",exact:true})).toBeVisible();
+        await expect(page.getByRole("button", {name:"执行模式",exact:true})).toHaveCount(0);
         await page.getByRole("button", {name:label,exact:true}).click();
         await expect(page.getByRole("button", {name:label,exact:true})).toHaveAttribute("aria-pressed","true");
       }
@@ -104,7 +106,11 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
       await send(page, state, "Delayed fixture request");
       await expect(trigger(page)).toBeDisabled();
       const release = state.release;
+      const stop = entry === "chat" || entry === "workbench"
+        ? page.waitForRequest(`**/api/agent/stop/${state.delayedRunId}`)
+        : undefined;
       await composer(page).getByRole("button", { name: "停止生成", exact: true }).click();
+      await stop;
       state.delayed = false;
       await expect(trigger(page)).toBeEnabled();
       await chooseModel(page, "Default A"); await send(page, state, "Retry on selected A");
@@ -122,12 +128,12 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await expect(page.getByText("所选模型出口已不可用，请检查配置或手动重新选择模型。", { exact: true }).first()).toBeVisible();
     state.unavailable = false; await chooseModel(page, "Default A"); await send(page, state, "Reselected valid model");
     for (const [permission, label] of [["agent:create", "智能体创建"], ["skill:create", "技能创建"]]) {
-      state.authorization.permissions = [permission === "agent:create" ? "skill:create" : "agent:create"];
+      state.authorization.permissions = ["skill:view", permission === "agent:create" ? "skill:create" : "agent:create"];
       await enter(page, "workbench"); await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0);
       await enter(page, permission === "agent:create" ? "nl2agent" : "nl2skill");
       await expect(trigger(page)).toBeDisabled();
     }
-    state.authorization.permissions = ["agent:create", "skill:create"];
+    state.authorization.permissions = ["agent:create", "skill:create", "skill:view"];
     state.authorization.tenantId = "another-fixture-tenant"; state.authorization.userId = "another-fixture-user";
     await enter(page, "workbench"); await expect(trigger(page)).toContainText("Default A");
   });

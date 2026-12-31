@@ -4,9 +4,11 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-2B3A078E3CD1B151
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Owns an isolated PostgreSQL database per phase and drops it on exit.
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01: [test_delete_fences_inflight_work]

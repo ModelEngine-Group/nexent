@@ -23,7 +23,8 @@ class OwnershipTests(unittest.TestCase):
             '知识库配置': '@曹杰', '模型管理': '@李佳阳', '配置管理': '@武兆福', '安全护栏': '@武兆福',
             'AIDP对接': '@曹杰', '北向生态能力': '@夏一辰', 'A2A & ACP': '@徐雅琦',
             '记忆管理': '@王靖泷', 'Agent Loop': '@潘业宏', '上下文工程': '@夏一辰',
-            '定时任务': '@董济宝', 'NL2Agent': '@徐雅琦', '容器沙箱': '@杜宇骁',
+            '定时任务': '@董济宝', '智能体创建与配置': '@徐雅琦',
+            '智能体对话页面交互': '@徐雅琦', '智能体工作台': '@董济宝', '容器沙箱': '@杜宇骁',
             '多智能体协作': '@潘业宏', '人在回路&A2UI': '@潘业宏', '智能体评估': '@丁驰',
             '安装部署/升级': '@贺思聪', '智能体可观测': '@贺思聪', '资源管理': '@丁驰',
             '用户与权限管理': '@夏一辰', '运维看板': '@苏明明', '系统配置与告警': '@马群',
@@ -83,10 +84,31 @@ class OwnershipTests(unittest.TestCase):
         for cid, fid, expected in [('CHAT-MODEL-CONTROLS-D3-001', 'CHAT-MODEL-CONTROLS', '@潘业宏'),
                                    ('CHAT-MODEL-CONTROLS-D4-001', 'CHAT-MODEL-CONTROLS', '@徐雅琦'),
                                    ('USER-MODEL-READ-D5-001', 'CHAT-MODEL-CONTROLS', '@李佳阳'),
-                                   ('WB-CONTROLS-D4-004', 'WB-CONTROLS', '@曹杰'),
+                                   ('WB-CONTROLS-D4-004', 'WB-CONTROLS', '@董济宝'),
                                    ('SAI-D3-001', 'SAI-001', '@杜宇骁'), ('SAI-D1-001', 'SAI-001', '@潘业宏')]:
             with self.subTest(cid=cid):
                 self.assertEqual(route({'case_id': cid, 'feature_id': fid}, {}, rules)['owner'], expected)
+
+    def test_agent_page_and_workbench_ownership_boundaries(self):
+        rules = load_rules(REPO)
+        for cid, fid, owner in [
+            ("PW-NL2AGENT-01", "V5-PW-NL2AGENT-01", "@徐雅琦"),
+            ("NL2A-HISTORY-D4-001", "SYS-AGENT-LIFECYCLE", "@徐雅琦"),
+            ("PW-CHAT-01", "V5-PW-CHAT-01", "@徐雅琦"),
+            ("AGENT-LIST-EMPTY-IMPORT-D4-001", "AGENT-LIST-VIEWS", "@徐雅琦"),
+            ("TFP-D4-001", "TFP-001", "@徐雅琦"),
+            ("CHAT-TRAJECTORY-ID-D4-001", "CHAT-TRAJECTORY", "@徐雅琦"),
+            ("CHAT-TRAJECTORY-JOURNEY-D4-001", "CHAT-TRAJECTORY", "@贺思聪"),
+            ("JIUWEN-WORKBENCH-HITL-D4-001", "JIUWEN-MODEL-BRIDGE", "@董济宝"),
+            ("JIUWEN-SKILL-CREATOR-D4-001", "JIUWEN-OUTPUT", "@董济宝"),
+            ("CHAT-DETAIL-D4-001", "CHAT-SIDEBAR", "@徐雅琦"),
+            ("CHAT-ROUTE-D4-001", "CHAT-SIDEBAR", "@董济宝"),
+            ("WB-SESSION-RECOVERY-D2-001", "SYS-AGENT-LIFECYCLE", "@董济宝"),
+            ("WB-CONTROLS-D4-001", "WB-CONTROLS", "@董济宝"),
+            ("CHAT-SIDEBAR-D3-002", "CHAT-SIDEBAR", "@潘业宏"),
+        ]:
+            with self.subTest(cid=cid):
+                self.assertEqual(route({"case_id": cid, "feature_id": fid}, {}, rules)["owner"], owner)
 
     def test_git_uses_pinned_case_assets_not_shared_helper_or_current_head(self):
         with tempfile.TemporaryDirectory() as root:

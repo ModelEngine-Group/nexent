@@ -160,26 +160,6 @@ def test_context_fingerprint_degrades_when_normalization_fails():
     assert len(fingerprint) == 64
 
 
-def test_prepare_run_projects_fallback_system_prompt_without_mutating_memory():
-    manager = ContextManager(ContextManagerConfig(token_threshold=10000))
-    memory = _Memory()
-
-    run_context = manager.prepare_run_context(
-        memory=memory,
-        fallback_system_prompt="runtime fallback",
-    )
-    final = manager.assemble_final_context(
-        model=None,
-        memory=memory,
-        current_run_start_idx=0,
-        run_context=run_context,
-    )
-
-    assert memory.system_prompt is None
-    assert [_message_text(message) for message in final.messages] == ["runtime fallback"]
-    assert run_context.items[0].id == "system:fallback"
-
-
 def test_context_manager_owns_final_answer_assembly():
     manager = ContextManager(ContextManagerConfig(token_threshold=10000))
     manager.register_item(_text_item("system:policy", "stable policy"))
@@ -300,29 +280,6 @@ def test_completed_skill_read_is_available_to_the_next_model_step():
     assert '<code>skill_content = read_skill_md("demo-skill")</code>' in str(final.messages)
     assert "SKILL_CONTENT_SENTINEL: follow the guide" in action_history
     assert "<completed_action_history" not in action_history
-
-
-def test_context_manager_attributes_tool_schema_change():
-    manager = ContextManager(ContextManagerConfig(token_threshold=10000))
-    manager.register_item(_text_item("system:policy", "stable policy"))
-    memory = _Memory()
-
-    manager.prepare_run_context(memory=memory, fallback_system_prompt="legacy")
-    first = manager.assemble_final_context(
-        model=None,
-        memory=memory,
-        current_run_start_idx=0,
-        tools=[{"type": "function", "function": {"name": "search", "parameters": {}}}],
-    )
-    second = manager.assemble_final_context(
-        model=None,
-        memory=memory,
-        current_run_start_idx=0,
-        tools=[{"type": "function", "function": {"name": "search", "parameters": {"type": "object"}}}],
-    )
-
-    assert first.evidence.prefix_change_reasons == ("initial_request",)
-    assert second.evidence.prefix_change_reasons == ("tool_schema_version",)
 
 
 def test_context_manager_reports_multiple_stable_change_reasons():

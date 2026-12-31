@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: SBL-CORE-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_python_binding_is_cold_and_first_call_leases_one_kernel
+    profiles: [mock]
+timeout_seconds: 300
+notes: The fixture owns a Docker client, prefixed containers and a dedicated tool worker, and needs only a preloaded sandbox image.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_python_binding_is_cold_and_first_call_leases_one_kernel]
+  AC-02: [test_unavailable_docker_cannot_execute_through_local_fallback, test_python_binding_is_cold_and_first_call_leases_one_kernel, test_lazy_system_conflict_preserves_live_owner]
+  AC-03: [test_authorized_skill_script_uses_environment_without_kernel]
+  AC-04: [test_children_lease_separate_kernels_in_one_session]
+  AC-05: [test_smolagents_promotes_trusted_results_without_replaying]

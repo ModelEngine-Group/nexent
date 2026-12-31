@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: KB-SEARCH-RUNTIME-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: KB-SEARCH-RUNTIME-D3-001
+acceptance_bindings:
+  AC-01: [test_canonical_scope_reaches_provider]
+  AC-02: [test_refreshed_skill_scope_reaches_provider]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  The fixture owns a loopback provider and shuts down the server and joins the
+  worker thread after each variant. Scope IDs and tool credentials are fixture
+  values. Runtime materialization does not create persistent resources.

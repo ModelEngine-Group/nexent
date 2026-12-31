@@ -3,21 +3,26 @@
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from contracts.agent import AgentUnavailableReason
+from contracts.agent.requests import AgentUnavailableReason
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
     STATUS_ARCHIVED,
     STATUS_DISABLED,
     STATUS_RELEASED,
 )
 from contracts.errors.exceptions import ValidationError
-from contracts.roles import has_any_role, roles_from_record
+from contracts.access.roles import roles_from_record
+from permission.authorization.agent_debug import (
+    agent_permission_from_grant,
+    resolve_agent_grants,
+)
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
 from management.db.agent.repository import (
     is_system_agent,
     query_agent_info_by_ids,
+    query_agent_list_candidates_by_tenant_id,
     query_all_agent_info_by_tenant_id,
     query_published_discovery_candidates,
 )
@@ -43,7 +48,6 @@ from management.db.agent.version import (
     query_published_discovery_cards,
     query_published_discovery_snapshots,
     query_version_lists,
-    query_current_version_no,
     query_version_list,
     restore_agent_draft,
     search_version_by_version_no,
@@ -51,26 +55,26 @@ from management.db.agent.version import (
     update_version,
     update_version_status,
 )
-from management.db.identity.conversation_agent_history_db import list_recent_conversation_agent_ids
+from infrastructure.rdb.conversation_agent_history import list_recent_conversation_agent_ids
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.db.model.repository import get_model_by_model_id, get_valid_model_ids
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.model_records import get_model_by_model_id, get_valid_model_ids
 from management.db.skill import repository as skill_db_module
-from management.services.agent.a2a.validation import validate_a2a_agent_name
+from management.services.a2a.validation import validate_a2a_agent_name
 from management.services.agent.read import (
     apply_duplicate_name_availability_rules,
     check_agent_availability,
     load_agent_list_context,
 )
 from management.services.model.resolver import is_model_configured
-from management.services.permission.asset_owner import (
+from permission.authorization.agent_debug import (
     resolve_agent_list_permission,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 from management.services.tag.projection import (
     project_authorized_resource_tags,
 )
-from management.utils.serialization import convert_string_to_list
+from infrastructure.rdb.serialization import convert_string_to_list
 from nexent.core.agent_names import validate_agent_name
 
 logger = logging.getLogger("agent_version_service")
@@ -147,6 +151,14 @@ def publish_version_impl(
         if agent_draft.get("name"):
             validate_agent_name(agent_draft["name"])
 
+        skills_draft = skill_db_module.query_skill_instances_by_agent_id(
+            agent_id=agent_id, tenant_id=tenant_id, version_no=0, db_session=session,
+        )
+        if skills_draft:
+            from management.services.skill.shared_tool import validate_publication
+
+            validate_publication(session, tenant_id, agent_id, skills_draft)
+
         # Calculate new version number
         new_version_no = get_next_version_no(agent_id, tenant_id, db_session=session)
 
@@ -178,14 +190,6 @@ def publish_version_impl(
             rel_snapshot['updated_by'] = user_id
             _remove_audit_fields_for_insert(rel_snapshot)
             insert_relation_snapshot(rel_snapshot, db_session=session)
-
-        # Get skill instances from draft (version_no=0)
-        skills_draft = skill_db_module.query_skill_instances_by_agent_id(
-            agent_id=agent_id,
-            tenant_id=tenant_id,
-            version_no=0,
-            db_session=session,
-        )
 
         # Insert skill instance snapshots
         for skill in skills_draft:
@@ -414,6 +418,32 @@ def get_version_detail_impl(
         email_fields={"author_cas_username": "author"},
     )
 
+    return result
+
+
+def list_agent_monitoring_statuses(tenant_id: str) -> list[dict]:
+    """Return status for an authorized tenant without exposing snapshot contents."""
+    agents = query_agent_list_candidates_by_tenant_id(tenant_id, include_disabled=True)
+    versions = {
+        agent["agent_id"]: agent["current_version_no"]
+        for agent in agents
+        if agent["enabled"] and agent["current_version_no"] is not None
+    }
+    snapshots = query_agent_snapshots(versions, tenant_id, include_shared=False)
+    model_ids = {model_id for snapshot, _, _ in snapshots.values() for model_id in (snapshot.get("model_ids") or [])}
+    valid_model_ids = set(get_valid_model_ids(sorted(model_ids), tenant_id))
+    result = []
+    for agent in agents:
+        agent_id = agent["agent_id"]
+        available = None
+        snapshot = snapshots.get(agent_id)
+        if snapshot is not None:
+            agent_info, tools, _ = snapshot
+            filtered_model_ids = [model_id for model_id in (agent_info.get("model_ids") or []) if model_id in valid_model_ids]
+            available, _ = _check_version_snapshot_availability(
+                agent_id, tenant_id, {**agent_info, "model_ids": filtered_model_ids}, tools
+            )
+        result.append({"agent_id": agent_id, "enabled": agent["enabled"], "is_available": available})
     return result
 
 
@@ -935,56 +965,31 @@ def _discovery_candidates(
 def _collect_published_agents(
     tenant_id: str, user_id: str, *, discovery: bool = False, agent_id: int | None = None,
     matching_ids: set[int] | None = None, search: str = "",
-) -> tuple[list[dict], dict, tuple[str, ...], bool]:
+    collaborator_candidates: bool = False,
+) -> tuple[list[dict], dict, dict]:
     """Apply the same visibility and availability rules before projection."""
-    # Get user role for permission check
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
-    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
-
-    # Get user's group IDs for filtering
-    user_group_ids: set[int] = set()
-    if not can_edit_all:
-        try:
-            user_group_ids = set(query_group_ids_by_user(user_id) or [])
-        except Exception as e:
-            logger.warning(
-                f"Failed to query user group ids for filtering: user_id={user_id}, err={str(e)}"
-            )
-            user_group_ids = set()
 
     if agent_id is not None:
         agent_list = query_agent_info_by_ids(tenant_id, [agent_id])
-    elif discovery:
+    elif discovery or collaborator_candidates:
         agent_list = query_published_discovery_candidates(tenant_id)
     else:
         agent_list = query_all_agent_info_by_tenant_id(tenant_id=tenant_id)
 
     enriched_agents: list[dict] = []
 
-    visible_agents = []
-    for agent in agent_list:
-        if agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"):
-            continue
-        # Filter out disabled agents
-        if not agent.get("enabled"):
-            continue
-
-        # Apply visibility filter for DEV/USER based on group overlap
-        if not can_edit_all:
-            agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
-            is_creator = str(agent.get("created_by")) == str(user_id)
-            if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
-                continue
-
-        agent_id = agent.get("agent_id")
-        current_version_no = agent.get("current_version_no")
-
+    candidates = [
+        agent for agent in agent_list
+        if not (agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"))
+        and agent.get("enabled")
         # Only include agents that have a published version (current_version_no > 0)
-        if not current_version_no or current_version_no <= 0:
-            continue
-
-        visible_agents.append(agent)
+        and (agent.get("current_version_no") or 0) > 0
+    ]
+    # Only Agents the unified grant table makes visible are listed.
+    grants = resolve_agent_grants(candidates, user_id=user_id, user_role=user_role)
+    visible_agents = [agent for agent in candidates if grants.get(agent["agent_id"]) is not None]
 
     visible_ids = [agent["agent_id"] for agent in visible_agents]
     version_lists = (
@@ -999,11 +1004,12 @@ def _collect_published_agents(
             selected_versions[agent["agent_id"]] = (
                 current if any(v["version_no"] == current for v in versions) else versions[0]["version_no"]
             )
-    if discovery:
+    if discovery or collaborator_candidates:
         snapshots = query_published_discovery_snapshots(
-            selected_versions, tenant_id, include_search_fields=bool(search),
+            selected_versions, tenant_id, include_search_fields=bool(search) or collaborator_candidates,
         )
-        snapshots = _discovery_candidates(snapshots, visible_agents, matching_ids, search)
+        if discovery:
+            snapshots = _discovery_candidates(snapshots, visible_agents, matching_ids, search)
         full_snapshots = {}
     else:
         full_snapshots = query_agent_snapshots(selected_versions, tenant_id)
@@ -1047,7 +1053,7 @@ def _collect_published_agents(
                 None,
             ),
         }
-        if not discovery:
+        if not (discovery or collaborator_candidates):
             _, tools_snapshot, relations_snapshot = full_snapshots[agent_id]
             agent_info["tools"] = tools_snapshot
             agent_info["sub_agent_id_list"] = [relation["selected_agent_id"] for relation in relations_snapshot]
@@ -1087,15 +1093,72 @@ def _collect_published_agents(
     if not discovery:
         apply_duplicate_name_availability_rules(enriched_agents)
 
-    return enriched_agents, model_cache, user_role, can_edit_all
+    return enriched_agents, model_cache, grants
+
+
+def _project_published_agent_tags(rows: list[dict], tenant_id: str) -> list[dict]:
+    if not rows:
+        return rows
+    try:
+        return project_authorized_resource_tags(
+            rows, resource_type="agent", id_field="agent_id", default_tenant_id=tenant_id,
+        )
+    except Exception as error:  # noqa: BLE001 - tags are display-only list metadata
+        logger.warning("Failed to project published Agent tags: %s", error)
+        return [{**agent, "tags": []} for agent in rows]
+
+
+def _list_collaborator_candidates_sync(tenant_ids: list[str], user_id: str) -> list[dict]:
+    candidates = []
+    for tenant_id in tenant_ids:
+        entries, _, _ = _collect_published_agents(
+            tenant_id, user_id, collaborator_candidates=True,
+        )
+        rows = []
+        for entry in entries:
+            if entry["unavailable_reasons"]:
+                continue
+            agent = entry["raw_agent"]
+            rows.append({
+                "agent_id": agent["agent_id"],
+                "name": agent.get("name") or agent.get("display_name"),
+                "display_name": agent.get("display_name") or agent.get("name"),
+                "description": agent.get("description") or "",
+                "current_version_no": agent["current_version_no"],
+                "version_name": agent.get("version_name"),
+            })
+        candidates.extend(_project_published_agent_tags(rows, tenant_id))
+    return candidates
+
+
+async def list_collaborator_candidates(tenant_ids: list[str], user_id: str) -> list[dict]:
+    """Load eligible local collaborators and their current published versions."""
+    from management.utils.managed_read import run_management_read
+
+    return await run_management_read(
+        "agent-collaborator-candidates", _list_collaborator_candidates_sync, tenant_ids, user_id,
+    )
 
 
 def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | None = None) -> list[dict]:
     """Project the full published configuration for existing consumers."""
     try:
-        enriched_agents, model_cache, user_role, can_edit_all = _collect_published_agents(
+        enriched_agents, model_cache, grants = _collect_published_agents(
             tenant_id, user_id, agent_id=agent_id,
         )
+        published_versions = {
+            entry["raw_agent"]["agent_id"]: entry["raw_agent"]["current_version_no"]
+            for entry in enriched_agents
+        }
+        if agent_id is None:
+            from management.services.knowledge_base.scope import get_published_knowledge_sources
+
+            knowledge_sources = get_published_knowledge_sources(published_versions, tenant_id)
+        else:
+            knowledge_sources = {
+                aid: _published_knowledge_sources(aid, tenant_id, version_no)
+                for aid, version_no in published_versions.items()
+            }
         # Build the final simple agent list
         simple_agent_list: list[dict] = []
         enrich_cas_usernames(
@@ -1122,12 +1185,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                     else:
                         model_names_list.append(str(mid))
 
-            permission = resolve_agent_list_permission(
-                user_role=user_role,
-                agent=agent,
-                user_id=user_id,
-                can_edit_all=can_edit_all,
-            )
+            permission = agent_permission_from_grant(grants.get(agent.get("agent_id")))
 
             simple_agent_list.append({
                 "agent_id": agent.get("agent_id"),
@@ -1147,9 +1205,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                 "group_ids": agent.get("group_ids", []),
                 "permission": permission,
                 "current_version_no": agent.get("current_version_no"),
-                "knowledge_sources": _published_knowledge_sources(
-                    agent["agent_id"], tenant_id, agent["current_version_no"],
-                ),
+                "knowledge_sources": knowledge_sources[agent["agent_id"]],
                 "version_name": agent.get("version_name"),
                 "greeting_message": agent.get("greeting_message"),
                 "example_questions": agent.get("example_questions"),
@@ -1162,17 +1218,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                 "enable_protocol_repair_retry": agent.get("enable_protocol_repair_retry") is True,
             })
 
-        try:
-
-            return project_authorized_resource_tags(
-                simple_agent_list,
-                resource_type="agent",
-                id_field="agent_id",
-                default_tenant_id=tenant_id,
-            )
-        except Exception as error:  # noqa: BLE001 - tags are display-only list metadata
-            logger.warning("Failed to project published Agent tags: %s", error)
-            return [{**agent, "tags": []} for agent in simple_agent_list]
+        return _project_published_agent_tags(simple_agent_list, tenant_id)
 
     except Exception as e:
         logger.error(f"Failed to list published agents: {str(e)}")
@@ -1216,7 +1262,7 @@ def _list_published_discovery_page_sync(
     }[tab]
     matching = []
     for tenant_id in tenant_ids:
-        entries, _, _, _ = _collect_published_agents(
+        entries, _, _ = _collect_published_agents(
             tenant_id, user_id, discovery=True, matching_ids=matching_ids, search=term,
         )
         matching.extend(

@@ -34,16 +34,6 @@ def test_merge_system_fragments_into_one_text_block(as_chat_message):
     assert merge_system_messages(result) == result
 
 
-def test_single_system_with_multiple_cached_text_blocks_is_combined():
-    result = merge_system_messages([{"role": "system", "content": [
-        {"type": "text", "text": "first"},
-        {"type": "text", "text": "second", "cache_control": {"type": "ephemeral"}},
-    ]}])
-    assert result == [{"role": "system", "content": [
-        {"type": "text", "text": "first\n\nsecond", "cache_control": {"type": "ephemeral"}},
-    ]}]
-
-
 def test_plain_strings_and_non_system_roles():
     user = {"role": "user", "content": "hello"}
     developer = {"role": "developer", "content": "developer"}

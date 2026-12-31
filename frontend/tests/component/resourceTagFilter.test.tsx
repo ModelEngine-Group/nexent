@@ -14,7 +14,8 @@ import type {
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: string) => fallback ?? key,
+    t: (key: string, fallback?: string) =>
+      typeof fallback === "string" ? fallback : key,
   }),
 }));
 vi.mock("@/services/tagManagementService", () => ({
@@ -109,17 +110,9 @@ it("opens the shared group/value popover, filters original IDs and preserves the
     expect(tagManagementApi.listDefinitions).toHaveBeenCalled()
   );
   await user.click(
-    screen.getByRole("button", { name: "repository.tagFilter.button" })
+    screen.getByRole("button", { name: "repository.groupedTagFilter.button" })
   );
-  const tagInputs = () =>
-    screen
-      .getAllByRole("combobox")
-      .filter((input) => !input.closest('[data-picker-part="pagination"]'));
-  await waitFor(() => expect(tagInputs()).toHaveLength(2));
-  await user.click(tagInputs()[1]);
-  await user.click(
-    screen.getByText("Finance", { selector: ".ant-select-item-option-content" })
-  );
+  await user.click(await screen.findByRole("checkbox", { name: "Finance" }));
   await waitFor(() =>
     expect(tagManagementApi.filterResourceIds).toHaveBeenCalledWith(
       "agent",
@@ -134,7 +127,7 @@ it("opens the shared group/value popover, filters original IDs and preserves the
     screen.getByRole("option", { name: "Second agent" })
   ).toBeInTheDocument();
   await user.click(
-    screen.getByRole("button", { name: "repository.tagFilter.clear" })
+    screen.getByRole("button", { name: "tagManagement.groupedFilter.clearAll" })
   );
   expect(
     await screen.findByRole("option", { name: "First agent" })

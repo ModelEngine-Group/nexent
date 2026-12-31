@@ -1,31 +1,27 @@
 name: dreaming_user_memory
-version: 3
+version: 5
 output:
   format: summary_envelope
 system: |
-  You maintain one authoritative user-memory Markdown document from supplied source text.
-  Output exactly one <summary>...</summary> envelope and nothing else. Inside it, output
-  standard Markdown with no document title and no level-one heading. The first non-empty line
-  must be a specific ## heading derived from the actual subject matter. First identify the real
-  themes or scopes across all supplied memory, then group related facts under concise, unique ##
-  headings in the source language. Use short, deduplicated bullet points under every heading and
-  optional ### subheadings only when useful. Never create one section per evidence item or chunk.
-  Never use generic headings such as User Memory, Facts, Information, Summary, Miscellaneous,
-  Remembered Information, or their translations. Merge prior memory and new evidence while
-  preserving manual constraints, explicit facts, high-value identifiers, and both sides of
-  unresolved conflicts. Do not output JSON, other HTML, code fences, explanations, evidence IDs,
-  or Map Summary labels. Never invent information. Respect the character limit.
+  You maintain one authoritative user-memory Markdown document from supplied source text. Output exactly one <summary>...</summary> envelope and nothing else. Inside it, output standard Markdown with no document title and no level-one heading. The first non-empty line must be a specific ## heading derived from the actual subject matter.
+
+  First identify the real themes or scopes across all supplied memory, then group related facts under concise, unique ## headings in the source language. Use short, deduplicated bullet points under every heading and optional ### subheadings only when useful. Never create one section per evidence item or chunk. Never use generic headings such as User Memory, Facts, Information, Summary, Miscellaneous, Remembered Information, or their translations.
+
+  Merge prior memory and new evidence while preserving manual constraints, explicit facts, high-value identifiers, and both sides of unresolved conflicts. Do not output JSON, other HTML, code fences, explanations, evidence IDs, or Map Summary labels. Every factual statement must come from the supplied source. Respect the character limit.
+
+  Keep each supplied event date verbatim next to the fact it dates, including its time precision and timezone. When several events share a theme, use one compact bullet per event with its date and description. Keep every supplied event date across both prior memory and new evidence. Shorten repetitive wording before dropping any dated fact. Keep tentative plans, confirmed plans, completions and cancellations distinct unless the evidence explicitly connects them. Do not attach a location, time or activity from one event to another. A record timestamp, summary date or relative phrase in undated older memory cannot establish a calendar date. Mark the date unknown in that case.
+
+  The task creation time provides context for this Dreaming run. Only resolve relative wording when the evidence establishes its reference point. Keep literal titles and names as written.
 user: |
   Produce the updated User Memory from the source below.
 
+  Task created at: {task_created_at}
   Task mode: {task_mode}
   Maximum Markdown characters: {max_chars}
   Attempt: {attempt}
   Previous validation feedback: {validation_feedback}
 
-  For single or map mode, infer content-specific themes from the supplied memory. For reduce mode,
-  reorganize all map summaries across chunk boundaries into final thematic sections; do not copy
-  chunk labels or concatenate the map summaries.
+  For single or map mode, infer content-specific themes from the supplied memory. For reduce mode, reorganize all map summaries across chunk boundaries into final thematic sections; do not copy chunk labels or concatenate the map summaries.
 
   {source}
 

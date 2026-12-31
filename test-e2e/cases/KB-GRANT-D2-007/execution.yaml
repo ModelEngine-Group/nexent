@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: KB-GRANT-D2-007
+required_mock_services:
+- knowledge-provider
+implementations:
+- framework: pytest
+  file: test_api.py
+  selector: KB-GRANT-D2-007
+acceptance_bindings:
+  AC-01: [test_grant_field_decides_access]
+  AC-02: [test_legacy_fields_yield_to_the_grant_field]
+  AC-03: [test_update_and_delete_keep_their_status_codes]
+  AC-04: [test_update_and_delete_keep_their_status_codes]
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []
+notes: Requires the running Gateway, Management and an AIDP endpoint. Each test creates its own temporary tenants and
+  accounts, creates case-owned groups through the group API and removes knowledge bases and groups before the temporary
+  tenants are deleted. Not executed in the development environment, which has no running stack.

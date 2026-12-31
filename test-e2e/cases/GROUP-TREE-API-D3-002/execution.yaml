@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: GROUP-TREE-API-D3-002
+implementations:
+- framework: pytest
+  file: test_create_transaction.py
+  selector: test_create_with_invalid_member_leaves_no_group
+timeout_seconds: 120
+acceptance_bindings:
+  AC-01: [test_create_with_invalid_member_leaves_no_group]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained. The rejected creation persists nothing, so cleanup is a no-op beyond confirming
+  zero rows; the unique name is never reused. The mid-transaction rollback mechanism (member insert
+  failing after the group insert) is proven by traditional UT test_group_tree_service.py
+  test_create_group_member_failure_rolls_back; this Case proves the observable real-DB contract that an
+  invalid member list leaves no group. Blocked because the deployed stack/PostgreSQL is unavailable and
+  the 021 hierarchy migration is missing.

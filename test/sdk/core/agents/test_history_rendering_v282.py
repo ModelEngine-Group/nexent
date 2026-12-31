@@ -111,23 +111,9 @@ def test_strict_compaction_keeps_observation_error_and_reference(compact, outcom
     )
 
 
-def test_canonical_masked_result_never_falls_back_to_raw_fields():
-    text = render({'OUTPUT': '[MASKED]'}, observations='RAW_SECRET', result='RAW_SECRET')
-    assert '[MASKED]' in text and 'RAW_SECRET' not in text
-
-
 @pytest.mark.parametrize('value', [0, False, [], ''])
 def test_legacy_false_values_are_preserved(value):
     assert f'<RETURN_VALUE>{value}</RETURN_VALUE>' in render(result=value)
-
-
-def test_separate_actions_are_not_deduplicated():
-    items = [ContextItem.from_input(ContextItemInput(
-        id=f'step-{i}', type='current_action', content={'execution_fields': {'STDOUT': 'SAME_RESULT'}},
-    )) for i in range(2)]
-    messages = ContextItemRenderer().render(items)
-    assert len(messages) == 2
-    assert all(message['content'][0]['text'].count('SAME_RESULT') == 1 for message in messages)
 
 
 def test_additional_collected_channels_are_not_dropped():

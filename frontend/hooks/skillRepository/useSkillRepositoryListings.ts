@@ -1,5 +1,6 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import {
-  keepPreviousData,
   useMutation,
   useQuery,
   useQueryClient,
@@ -14,7 +15,6 @@ import type {
 } from "@/types/skillRepository";
 
 export const SKILL_REPOSITORY_LISTINGS_QUERY_KEY = "skillRepositoryListings";
-export const SKILL_REPOSITORY_TAG_STATS_QUERY_KEY = "skillRepositoryTagStats";
 export const SKILL_REPOSITORY_DETAIL_QUERY_KEY = "skillRepositoryListingDetail";
 export const MY_EDITABLE_SKILLS_QUERY_KEY = "myEditableSkills";
 export const MY_EDITABLE_SKILL_COUNTS_QUERY_KEY = "myEditableSkillCounts";
@@ -42,18 +42,13 @@ export function useSkillRepositoryListings(
   return useQuery({
     queryKey: [SKILL_REPOSITORY_LISTINGS_QUERY_KEY, params],
     queryFn: () => skillRepositoryService.fetchSkillRepositoryListings(params),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      (query?.queryKey[1] as SkillRepositoryListingListParams | undefined)
+        ?.ownership === params?.ownership
+        ? previous
+        : undefined,
     staleTime: 60_000,
     refetchOnMount: "always",
-    enabled,
-  });
-}
-
-export function useSkillRepositoryTagStats(enabled = true) {
-  return useQuery({
-    queryKey: [SKILL_REPOSITORY_TAG_STATS_QUERY_KEY],
-    queryFn: () => skillRepositoryService.fetchSkillRepositoryTagStats(),
-    staleTime: 60_000,
     enabled,
   });
 }
@@ -65,7 +60,11 @@ export function useMyEditableSkills(
   return useQuery({
     queryKey: [MY_EDITABLE_SKILLS_QUERY_KEY, params],
     queryFn: () => skillRepositoryService.fetchMyEditableSkills(params),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) =>
+      (query?.queryKey[1] as MyEditableSkillListParams | undefined)
+        ?.ownership === params?.ownership
+        ? previous
+        : undefined,
     staleTime: 60_000,
     refetchOnMount: "always",
     enabled,
@@ -91,7 +90,7 @@ export function useSkillRepositoryListingDetail(
       skillRepositoryService.fetchSkillRepositoryListingDetail(
         skillRepositoryId as number
       ),
-    staleTime: 60_000,
+    staleTime: 0,
     enabled: enabled && skillRepositoryId != null,
   });
 }

@@ -110,15 +110,38 @@ export async function fetchLongTermVersion(scope: LongTermScope, id: number) {
     headers: getAuthHeaders(),
   }) as Promise<LongTermMemoryVersion>;
 }
-export async function saveLongTermVersion(
+export interface LongTermMemoryDraft {
+  content: string;
+  revision: string;
+  parent_version_id: number | null;
+}
+
+export function fetchLongTermDraft(scope: LongTermScope) {
+  return requestJson(API_ENDPOINTS.memory.longTerm.draft(scope), {
+    method: "GET",
+    cache: "no-store",
+    headers: getAuthHeaders(),
+  }) as Promise<LongTermMemoryDraft | null>;
+}
+
+export function saveLongTermDraft(
   scope: LongTermScope,
   content: string,
-  expected: number | null
+  revision: string | null,
+  parentVersionId: number | null
 ) {
-  return requestJson(API_ENDPOINTS.memory.longTerm.versions(scope), {
+  return requestJson(API_ENDPOINTS.memory.longTerm.draft(scope), {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ content, expected_revision: revision, parent_version_id: parentVersionId }),
+  }) as Promise<LongTermMemoryDraft>;
+}
+
+export function publishLongTermDraft(scope: LongTermScope, revision: string, expected: number | null) {
+  return requestJson(API_ENDPOINTS.memory.longTerm.publishDraft(scope), {
     method: "POST",
     headers: getAuthHeaders(),
-    body: JSON.stringify({ content, expected_active_version_id: expected }),
+    body: JSON.stringify({ revision, expected_active_version_id: expected }),
   }) as Promise<LongTermMemoryVersion>;
 }
 export async function activateLongTermVersion(

@@ -1,0 +1,48 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+/*
+ * Header polish scoped to the member table only. antd injects its component
+ * styles through cssinjs without a cascade layer, so Tailwind utilities
+ * cannot override them; these selectors carry enough specificity to beat the
+ * injected rules while the .membersTable scope keeps every other table in
+ * the application untouched.
+ */
+
+/* Keep the filter trigger beside the title instead of at the column's far
+   edge: antd stretches .ant-table-column-title with flex:1 and spreads the
+   filter column with justify-content: space-between, which pushes the icon
+   half a screen away on wide columns. */
+.membersTable :global(.ant-table-thead .ant-table-filter-column) {
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.membersTable :global(.ant-table-thead .ant-table-column-title) {
+  flex: 0 1 auto;
+}
+
+.membersTable :global(.ant-table-thead .ant-table-filter-trigger) {
+  margin-inline-start: 0;
+}
+
+/* Sort controls, should a column ever gain them, follow the same rule. */
+.membersTable :global(.ant-table-thead .ant-table-column-sorters) {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+/* Recolor antd's native header split line (th::before, 1px wide, 1.6em tall,
+   already excluded on the last, selection and expand cells). The color comes
+   from the Table's inline --gm-header-split-color, set from token.colorSplit
+   so the line follows the central theme instead of a hardcoded value. */
+.membersTable:global(.ant-table-wrapper)
+  :global(
+    .ant-table-thead
+      > tr
+      > th:not(:last-child):not(.ant-table-selection-column):not(
+        .ant-table-row-expand-icon-cell
+      ):not([colspan])
+  )::before {
+  background-color: var(--gm-header-split-color);
+}

@@ -2,6 +2,8 @@
 
 ## Environment Setup
 
+To use AIDP, [check the required versions and create an access key](./aidp-setup.md#versions) before deployment. Nexent enables the built-in knowledge base by default. The two modes are mutually exclusive.
+
 ### 🎯 Prerequisites
 
 | Resource | Minimum | Recommended |
@@ -34,6 +36,7 @@ docker compose version
 
 - [Online Deployment](#online-deployment)
 - [Offline Deployment](#offline-deployment)
+- [Upgrade an existing instance](./upgrade-guide) · [Roll back to the previous version](./rollback-guide)
 
 ### Online Deployment
 
@@ -44,7 +47,9 @@ git clone https://github.com/ModelEngine-Group/nexent.git
 cd nexent
 ```
 
-Docker and Kubernetes share `deploy/env/.env`. The deployment script keeps existing values and adds any new variables from the template. If the file is missing, the installer uses the legacy `docker/.env` if available, or creates the file from `deploy/env/.env.example`. To set the administrator password or persistent data path before a fresh installation, copy the template to `deploy/env/.env` and edit the settings there.
+To customize a new installation, copy `deploy/env/.env.example` to `deploy/env/.env`. If `deploy/env/.env` already exists, edit it directly. For AIDP, [enter the connection settings](./aidp-setup.md#configure) in this file.
+
+You can also set the administrator password and persistent data path here. The installer keeps existing values and adds new variables from the template. If `deploy/env/.env` is missing, it uses the legacy `docker/.env` if available or creates the file from the template.
 
 #### 2. Deployment Options
 
@@ -54,9 +59,21 @@ Run the following command to start deployment:
 bash deploy.sh docker
 ```
 
+If neither `nexent-management` nor the legacy `nexent-config` container exists and the project has no named volumes, the installer can **reuse a nonempty `ROOT_DIR`**. The default is `~/nexent-data`. If installation stopped after starting the infrastructure, fix the problem and rerun the command above. You can leave the other containers in place. Keep the original credentials in `deploy/env/.env` when redeploying. Installation runs pending database migrations without creating an automatic backup.
+
+If the `nexent` project has exactly one management container in the `running` state, the wrapper starts an upgrade and reuses saved settings by default. The existing container's health status does not affect upgrade detection. The command stops if an existing management container is stopped, ownership conflicts, or a Docker query fails. Normal upgrades save a backup under `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination.
+
+**If the current Management image (Config on older releases) is tagged `latest`, the wrapper treats this as a local development upgrade. It skips automatic backup and creates no recovery point for one-command rollback.** Pause writes and review the backup options in the [upgrade guide](./upgrade-guide.md).
+
+The installer selects `deploy/docker/compose/docker-compose.yml` for development or `docker-compose.prod.yml` for production. Both files include Gateway and Ops. Optional external monitoring services still use `docker-compose-monitoring.yml`.
+
+The installer runs a temporary container from the target Management image to apply pending SQL, initialize Workbench and publish it before starting or updating the application. The container is removed on exit. Its output stays in the deployment log. The long-running `nexent-management` and `nexent-runtime` containers wait for migrations. Running `docker compose up` directly cannot initialize an empty database or apply new migrations.
+
+If your previous deployment is in another directory, run `bash deploy.sh docker --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
+
 The installer prints the path to the deployment log when it starts. By default it writes to `logs/deploy/deploy-YYYYMMDD-HHMMSS.log` under the repository or offline package root. If deployment fails, open the file shown in the terminal to find the error from image loading, image pulls, or Compose startup. The installer saves the generated Elasticsearch API key in `deploy/env/.env` as `ELASTICSEARCH_API_KEY`.
 
-The Bash menu prompts you for deployment options. Use the arrow keys or `j/k` to move, Space to toggle selections, Enter to confirm, `b` or Backspace to go back, and `q` to quit.
+For a fresh online installation, the Bash menu prompts you for deployment options. Use the arrow keys or `j/k` to move, Space to toggle selections, Enter to confirm, `b` or Backspace to go back, and `q` to quit.
 
 **Deployment components**
 
@@ -64,7 +81,6 @@ The Bash menu prompts you for deployment options. Use the arrow keys or `j/k` to
 | --- | --- | --- |
 | `infrastructure` | Required | Provides Elasticsearch, PostgreSQL, Redis, and MinIO. |
 | `application` | Yes | Starts Web, Gateway, Management, Runtime, MCP, and Ops. Keep this selected to use the web interface, run agents, or inspect execution traces. |
-| `data-process` | Yes | Starts the service that parses and imports files for knowledge bases. |
 | `terminal` | No | Provides OpenSSH for the agent terminal tool. |
 | `monitoring` | No | Sends telemetry to the selected OpenTelemetry backend. |
 
@@ -80,11 +96,11 @@ Use `--defaults` to skip the configuration menu and override individual options 
 # Use saved deploy.options or built-in defaults without opening the TUI
 bash deploy.sh docker --defaults
 
-# Default components and development ports
-bash deploy.sh docker --defaults --components infrastructure,application,data-process --port-policy development --image-source general
+# Default component set, development port policy, standard image source
+bash deploy.sh docker --defaults --components infrastructure,application --port-policy development --image-source general
 
-# Include the OpenSSH service
-bash deploy.sh docker --defaults --components infrastructure,application,data-process,terminal
+# Add the terminal tool to the default component set
+bash deploy.sh docker --components infrastructure,application,terminal
 
 # Use a mainland registry
 bash deploy.sh docker --defaults --image-source mainland
@@ -95,7 +111,7 @@ bash deploy.sh docker --defaults --image-source local-latest
 
 #### HTTPS (Optional)
 
-Docker serves the web interface over HTTP on port 3000 by default. When you enable HTTPS, Nginx accepts encrypted connections on port 3100 and forwards requests to Web. Set `NEXENT_WEB_PORT` in `deploy/env/.env` to change the HTTP port. With the `production` port policy, set `NEXENT_HTTPS_PORT` to change the HTTPS port.
+The Web container runs Nginx on port 3000. Each deployment serves one protocol on that port. Select HTTP with `--https-mode disabled`. For HTTPS, select a certificate source below. Switching protocols briefly interrupts active connections.
 
 The interactive installer prompts you to choose an HTTPS mode. To enable it non-interactively, use one of these commands.
 
@@ -109,11 +125,34 @@ bash deploy.sh docker --defaults --https-mode custom --https-cert-file /path/to/
 
 - **self-signed**: the installer generates a 99-year certificate with an unencrypted private key under `<ROOT_DIR>/nginx/ssl/` and reuses it on redeployment. SAN entries are auto-detected from the host network interfaces (loopback and Docker bridges excluded); preset `NEXENT_HTTPS_SAN` in `deploy/env/.env` to override (for example `NEXENT_HTTPS_SAN=10.0.0.5,example.com`). Browsers show an untrusted-certificate warning; import the certificate into your trust store to silence it.
 - **custom**: point `NEXENT_HTTPS_CERT_FILE` and `NEXENT_HTTPS_KEY_FILE` at your PEM files. The installer validates the pair (PEM format, key/cert match, expiry) before deploying. Encrypted private keys are supported: provide the passphrase via `NEXENT_HTTPS_KEY_PASSPHRASE` or `--https-key-passphrase`; like other deployment credentials, it is stored in plain text in `deploy/env/.env`.
-- If you use OAuth or CAS, set `OAUTH_CALLBACK_BASE_URL` or `CAS_CALLBACK_BASE_URL` to the address users open in their browsers, for example `https://nexent.example.com:3100`. If you configured a fixed address for shared conversations, also update `SHARE_BASE_URL`.
+- If you use OAuth or CAS, set `OAUTH_CALLBACK_BASE_URL` or `CAS_CALLBACK_BASE_URL` to the address users open in their browsers, for example `https://nexent.example.com:3000`. If you configured a fixed address for shared conversations, also update `SHARE_BASE_URL`.
 
-- Disabling HTTPS again (`--https-mode disabled`) removes the Nginx container; the certificate files are kept and can be reused later.
+- To switch back to HTTP on port 3000, redeploy with `--https-mode disabled`. The installer retains the certificate files for later use.
 
 After a successful deployment, non-sensitive choices are saved to `deploy/docker/deploy.options`. `--defaults` reuses that file when it exists, otherwise it uses built-in defaults. The next interactive deployment can reuse the local config or run a full reconfiguration.
+
+#### Custom Web routes
+
+Deploy with a Web image and Compose file that support custom routes. Place Nginx `.conf` fragments in `${ROOT_DIR}/nginx/routes.d/` on the host. The Web container mounts the directory read-only and includes the files in its existing `server` block. The deployment script creates the directory. Create it on the host when using Compose directly.
+
+Save this example as `reports.conf`.
+
+```nginx
+location /reports/ {
+    proxy_pass http://reports:8080/;
+    proxy_set_header Host $proxy_host;
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+}
+```
+
+The Web container must be able to resolve and reach `reports`. Nginx forwards `/reports/summary?year=2026` as `/summary?year=2026`. With a deployment prefix of `/team/web`, clients use `/team/web/reports/` and the fragment still uses `/reports/`. Nginx applies its standard `location` precedence to overlapping routes.
+
+Validate the configuration before reloading it. A failed validation leaves the loaded rules active.
+
+```bash
+docker exec nexent-web nginx -t && docker exec nexent-web nginx -s reload
+```
 
 #### Administrator password for a fresh installation
 
@@ -134,16 +173,21 @@ Copy the archive to the offline host. Replace the filename in the example with t
 ```bash
 unzip 'nexent-<version>-amd64.zip' -d nexent
 cd nexent
+```
+
+For AIDP, [enter the connection settings](./aidp-setup.md#configure) in `deploy/env/.env` in the extracted directory before running the deployment command.
+
+```bash
 bash deploy.sh --load-images docker
 ```
 
-The offline package skips the configuration menu by default. Its `manifest.yaml` lists the components and images selected when the package was built. The official workflow includes images for infrastructure, the application, data processing, and the terminal tool. Use `--config` to enable the terminal tool or change the component selection. The images required by your selected components and sandbox mode must be in the package or already loaded on the server.
+The offline package skips the configuration menu by default. Its `manifest.yaml` lists the components and images selected when the package was built. The official workflow includes images for infrastructure, the application and the terminal tool. Use `--config` to enable the terminal tool or change the component selection. The images required by your selected components and sandbox mode must be in the package or already loaded on the server.
 
 ```bash
 bash deploy.sh --load-images --config docker
 ```
 
-If the host still has a previously deployed offline package, use `--reuse-from` to reuse its environment configuration and deployment options:
+If the host still has the previous deployment directory, use `--reuse-from` to reuse its environment configuration and deployment options:
 
 ```bash
 bash deploy.sh \
@@ -152,7 +196,7 @@ bash deploy.sh \
   docker
 ```
 
-The specified directory must be the root of an extracted previous package and contain `deploy/env/.env`. This option imports the old `.env`, preserves its values, and immediately appends variables newly introduced by the current package's `.env.example`. It also reuses `monitoring.env` and Docker `deploy.options` when present; the new scripts regenerate Docker-derived configuration. `--reuse-from` can be combined with `--config`, `--defaults`, or `--push-images`.
+The specified directory must be the root of the previous source checkout or extracted deployment package and contain `deploy/env/.env`. This option imports the old `.env`, preserves its values, and immediately appends variables newly introduced by the current package's `.env.example`. It also reuses `monitoring.env` and Docker `deploy.options` when present; the new scripts regenerate Docker-derived configuration. `--reuse-from` can be combined with `--config`, `--defaults`, or `--push-images`.
 
 To push the packaged images to an internal registry accessible from the target environment, run the following command.
 
@@ -167,24 +211,28 @@ When the prefix is omitted, the wrapper prompts for it. `push-images.sh` then pr
 
 ### Access Your Installation
 
-1. On the deployment host, open `http://localhost:3000`. From another device, use the host's domain name or IP address. If you enabled built-in HTTPS, the default URL is `https://<deployment-host>:3100`.
+1. Open `http://<deployment-host>:3000` for HTTP or `https://<deployment-host>:3000` for HTTPS. Use the hostname on the certificate for HTTPS.
 2. Sign in as `suadmin@nexent.com` with the password set during installation. In **Tenant Resources**, create a tenant and invite a tenant administrator.
 3. Sign in as the tenant administrator to configure models and resources. See the [User Guide](../user-guide/home-page).
 
-Authentication cookies have the `Secure` attribute by default. Use HTTPS when connecting from other devices, including through an external reverse proxy. If an isolated test environment can reach the remote host only over HTTP, set `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env` and redeploy with the same options. Set it back to `true` when you enable HTTPS.
+The Docker installer sets the login cookie according to the Web HTTPS mode. It enables `Secure` for HTTPS and sets `NEXENT_AUTH_COOKIE_SECURE=false` with `--https-mode disabled`.
 
-On the deployment host, check the container status and the readiness of Gateway and Ops. These commands use the default ports.
+Configure the reverse proxy to preserve the browser's `Host` header. When Web serves HTTPS, session refresh supports the standard port 443 by default. If the proxy terminates TLS and forwards HTTP to Web, or the browser uses a custom port, set `NEXENT_WEB_PUBLIC_ORIGIN` in `deploy/env/.env` or `global.webPublicOrigin` for a direct Helm installation. Use the scheme, host, and optional port the browser sees, for example `https://chat.example.com:8443`. Configure the deployment prefix separately with `NEXT_PUBLIC_BASE_PATH`.
+
+Check containers, Web, Gateway and Ops on the deployment host. The example uses HTTP and default ports. For Web HTTPS, check `/healthz` using the HTTPS address covered by your certificate. Replace 5016 if you changed `OPS_PORT`.
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=nexent
+curl --fail http://localhost:3000/healthz
 curl --fail http://localhost:5013/health/ready
 curl --fail http://localhost:5016/health/ready
 ```
 
-If Web opens but management API calls fail, run the Gateway image's built-in `curl` to check Management readiness from inside the container. This also works with the production port policy, where Management is reachable only on the container network.
+If Web opens but management API calls fail, run the Gateway image's built-in `curl` to check Management and Runtime readiness from inside the container. This also works with the production port policy, where Management is reachable only on the container network.
 
 ```bash
-docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-config:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-management:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-runtime:5014/health/ready
 ```
 
 For legacy account migration, administrator account issues, and data recovery, see the [migration and troubleshooting guide](https://github.com/ModelEngine-Group/nexent/blob/develop/deploy/sql/tools/supabase_to_postgres/README.md).
@@ -199,7 +247,7 @@ Nexent uses a microservice architecture deployed with Docker Compose.
 | --- | --- | --- |
 | nexent-web | Web interface. Browser requests reach the backend through Gateway. | 3000 |
 | nexent-gateway | Common API entry point. Authenticates requests and forwards them to Management, Runtime, and Ops. | 5013 |
-| nexent-config | Management service for configuration, resource management, and Northbound APIs | 5010 |
+| nexent-management | Management service for configuration, resource management, and Northbound APIs | 5010 |
 | nexent-runtime | Agent runtime API | 5014 |
 | nexent-mcp | MCP management and tool service | 5011/5015 |
 | nexent-ops | Operations metrics and historical trace queries | 5016 |
@@ -217,7 +265,6 @@ Nexent uses a microservice architecture deployed with Docker Compose.
 
 | Service or component | Description |
 | --- | --- |
-| nexent-data-process | Data processing API (port 5012) and background processing jobs |
 | nexent-openssh-server | SSH terminal for agents |
 | monitoring | Installs the OpenTelemetry Collector and starts the monitoring services for the selected backend |
 
@@ -238,8 +285,26 @@ Docker deployments store database files, objects, and raw traces in host directo
 | Redis | Host directory `${ROOT_DIR}/redis` |
 | MinIO | Host directory `${ROOT_DIR}/minio/data` |
 | Conversation traces | Host directory `${ROOT_DIR}/trajectory`, mounted by default at `/mnt/nexent-data/trajectory` in Management, Runtime, and Ops |
-| Service logs | Host directory `${ROOT_DIR}/logs` |
-| Agent workspace | Docker named volume `nexent-agent-workspace`, configurable with `NEXENT_SANDBOX_WORKSPACE_VOLUME` |
+| Skills and project configuration | `${ROOT_DIR}/skills` and `${ROOT_DIR}/project-config` |
+| Web certificates and custom routes | `${ROOT_DIR}/nginx/ssl` and `${ROOT_DIR}/nginx/routes.d` |
+| Service logs | `${ROOT_DIR}/logs` on the host, mounted at `/mnt/nexent-data/logs` in containers |
+| Official Skill archives | `${ROOT_DIR}/official-skills-zip`, mounted read-only by Management at `/mnt/nexent/official-skills-zip` |
+| Official agents | `${ROOT_DIR}/official-agents`, mounted read-write by Management at `/mnt/nexent/official-agents` |
+| Agent workspace | `${ROOT_DIR}/agent-workspace`, mounted by Runtime at `/mnt/nexent/workdir` and shared with the sandbox |
+
+Nginx writes access logs to standard output and errors at `crit` or higher to standard error. Compose stores `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log` under `${ROOT_DIR}/logs/web/` on the host. The crond log contains scheduler diagnostics and rotation task output and is available only in the file. Each file rotates independently. Container recreation preserves the files, archives, and rotation state.
+
+The Web access log starts with local time in `YYYY/MM/DD HH:MM:SS` format, followed by the request path relative to the site. Share tokens and invitation codes in paths are replaced with placeholders, such as `/api/share/{share_token}/assets/123/download`. Conversation IDs, asset IDs, and attachment names are recorded as requested, as are static files that return HTTP 304 and unknown paths that return 404. The log omits query parameters. The error log also records HTTP 4xx and 5xx requests in the same format.
+
+Web and Gateway share the file rotation settings in `deploy/env/.env`. Redeploy after changing them.
+
+| Environment variable | Default | Meaning |
+| --- | --- | --- |
+| `LOG_ROTATION_INTERVAL` | `1` | Rotation interval in days. Use a positive integer. |
+| `LOG_MAX_BYTES` | `52428800` (50 MiB) | File size threshold in bytes for early rotation. Set to `0` to rotate by time only. |
+| `LOG_BACKUP_COUNT` | `30` | Number of archives to retain. Set to `0` to keep all archives. |
+
+The interval counts local midnights. With a three-day interval, a nonempty file rotated on Monday afternoon is due again at midnight on Thursday. It can rotate sooner if its size reaches the threshold. Web checks every minute. Gateway checks when it writes a log entry.
 
 ### Uninstall Docker Deployment
 
@@ -259,22 +324,20 @@ bash uninstall.sh docker --delete-volumes true
 bash uninstall.sh docker delete-all
 ```
 
-Choose to keep the volumes if you plan to reuse the data. If you choose to delete the data, the script removes the database, object storage, Skill, and other service directories. The host retains `${ROOT_DIR}/trajectory` and `${ROOT_DIR}/logs`.
+Use `--keep-volumes` to reuse existing data. Choosing to delete data removes the database, object storage, skills and other service directories under `${ROOT_DIR}`, including `logs`, `trajectory`, `memory-provider-plugins` and `nginx` (including certificates and private keys). Back up any files you need first. The root directory and unrelated directories remain in place.
 
 ## 🔌 Port Mapping
 
-The table shows common host port mappings under the `development` policy. The `production` policy publishes Web, Gateway, and Ops ports by default, plus the Nginx port when HTTPS is enabled.
+The table shows common host port mappings under the `development` policy. The `production` policy publishes Web, Gateway, and Ops by default.
 
 | Service | Internal Port | External Port | Description |
 |---------|---------------|---------------|-------------|
-| Web Interface | 3000 | 3000 (`NEXENT_WEB_PORT`) | Main application access |
-| HTTPS Entry | 3100 | 3100 | Optional encrypted entry via Nginx (when HTTPS is enabled) |
+| Web interface | 3000 | 3000 | HTTP or HTTPS, as selected at deployment |
 | Gateway API | 5013 | 5013 | Entry point for Web and Northbound APIs |
 | Ops API | 5016 | 5016 | Operations and historical traces |
 | Management API | 5010 | 5010 | Configuration and management service |
 | Runtime API | 5014 | 5014 | Agent runtime service |
 | MCP API | 5011/5015 | 5011/5015 | MCP management and tool service |
-| Data Processing | 5012 | 5012 | Data processing API |
 | PostgreSQL | 5432 | 5434 | Database connection |
 | Elasticsearch | 9200 | 9210 | Search engine API |
 | MinIO API | 9000 | 9010 | Object storage API |
@@ -286,7 +349,7 @@ For port forwarding when using a development container, see the [Dev Container G
 
 ## 🔧 Advanced Configuration
 
-The Docker deployment template uses a system-scoped sandbox by default, allowing Runtime to reuse containers across runs. The Runtime service exchanges uploaded and generated files through a dedicated workspace volume. Artifacts that must be retained are synchronized to MinIO after a run.
+The Docker deployment template uses a system-scoped sandbox by default, allowing Runtime to reuse containers across runs. The Runtime service exchanges uploaded and generated files through the shared workspace directory. Artifacts that must be retained are synchronized to MinIO after a run.
 
 Common settings are defined in `deploy/env/.env`:
 
@@ -295,7 +358,7 @@ Common settings are defined in `deploy/env/.env`:
 | `NEXENT_SANDBOX_DEFAULT_LEVEL` | `docker` | Isolation level: `local`, `docker`, or `wasm` |
 | `NEXENT_SANDBOX_DEFAULT_SCOPE` | `system` | Container lifecycle: `session` or `system` |
 | `NEXENT_SANDBOX_DOCKER_IMAGE` | `nexent/nexent-sandbox:latest` | Docker sandbox image |
-| `NEXENT_SANDBOX_WORKSPACE_VOLUME` | `nexent-agent-workspace` | Docker volume shared by the Runtime service and sandboxes |
+| `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` | `${ROOT_DIR}/agent-workspace` | Host path set by Compose |
 | `NEXENT_SANDBOX_MEMORY_LIMIT_MB` | `2048` | Sandbox memory limit in MiB |
 | `NEXENT_SANDBOX_CPU_QUOTA` | `1.0` | Sandbox CPU quota |
 | `NEXENT_SANDBOX_TIMEOUT_S` | `30` | Per-step execution timeout in seconds |
@@ -303,6 +366,17 @@ Common settings are defined in `deploy/env/.env`:
 | `NEXENT_SANDBOX_SHELL_POLICY` | `disabled` | Shell invocation policy: `disabled`, `restricted`, or `boxed` |
 | `NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS` | `true` | Whether output files are automatically synchronized to MinIO |
 | `AGENT_WORKSPACE_ROOT` | `/mnt/nexent/workdir` | Temporary file workspace for each run |
+
+#### Optional workspace commands
+
+Use a dedicated published agent without delegation or unrelated tools. Leave the grant list empty to keep commands off. Both sandbox images must include the matching launcher and task guard. Verify offline networking and the run workspace before enabling access. For Docker SYSTEM or SESSION set `NEXENT_SANDBOX_WORKSPACE_MODE=bind`, `NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT=/mnt/nexent/workdir`, `NEXENT_SANDBOX_FAILURE_POLICY=error` and `NEXENT_SANDBOX_NETWORK=disabled`. Set `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` to the Docker host path backing Runtime's workdir. Keep control records outside this path. Check outbound restrictions on the target host, including SESSION when the Jupyter control channel uses a bridge.
+
+```dotenv
+NEXENT_SANDBOX_SHELL_POLICY=restricted
+NEXENT_SANDBOX_SHELL_GRANTS=[{"tenant_id":"team","agent_id":7,"version_no":2,"access":"read"}]
+```
+
+Replace the example with the exact publication. `read` allows bounded queries, `write` adds controlled changes in `outputs` and `tmp`, and `python` also permits the existing sandbox kernel. An explicit agent policy must allow restricted commands and set `shell_write_enabled` to true for writes. Inputs are read-only copies of authorized files. Only completed runs publish outputs. For rollback, drain active runs, clear the list, disable the policy and restart Runtime. Preserve unresolved runs for recovery.
 
 Do not change the isolation level to `local` in production. Redeploy the Runtime service after changing resource, network, or shell policies.
 
@@ -315,7 +389,7 @@ The Operations Dashboard uses `OPS_MONITORING_TIMEZONE` to determine the date fo
 When you deploy `application` with the default options, Runtime captures agent conversation traces and Ops serves historical queries. The default component selection is sufficient for the built-in Observability Center.
 
 1. Confirm that `LOCAL_FILE_MONITORING_ENABLED=true` in `deploy/env/.env` (the default). The installer copies this setting to `deploy/env/monitoring.env` and sets `TRAJECTORY_READ_ENABLED=true` there to enable historical queries.
-2. After deployment, run the following command to check the Ops container. A ready container reports `healthy`. By default, Config, Runtime, and Ops all mount the host's `${ROOT_DIR}/trajectory` at `/mnt/nexent-data/trajectory` and must be able to access the same files.
+2. After deployment, run the following command to check the Ops container. A ready container reports `healthy`. By default, Management, Runtime, and Ops all mount the host's `${ROOT_DIR}/trajectory` at `/mnt/nexent-data/trajectory` and must be able to access the same files.
 
    ```bash
    docker inspect --format '{{.State.Health.Status}}' nexent-ops
@@ -330,7 +404,7 @@ To stop capturing new conversations while keeping historical traces available du
 To also send telemetry to another platform, select `monitoring` in the deployment menu and choose a destination. Local capture has its own setting. The following command adds Phoenix to the default component set.
 
 ```bash
-bash deploy.sh docker --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
+bash deploy.sh docker --components infrastructure,application,monitoring --monitoring-provider phoenix
 ```
 
 | Destination | Access after deployment |
@@ -395,7 +469,7 @@ Provider enablement rules:
 | Link App | `LINK_APP_URL`, `LINK_APP_OAUTH_CLIENT_ID`, `LINK_APP_OAUTH_CLIENT_SECRET` | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=link_app` |
 | WeChat | `ENABLE_WECHAT_OAUTH=true`, `WECHAT_OAUTH_APP_ID`, `WECHAT_OAUTH_APP_SECRET` | `{OAUTH_CALLBACK_BASE_URL}/api/user/oauth/callback?provider=wechat` |
 
-For local Docker, a GitHub callback example is `http://localhost:3000/api/user/oauth/callback?provider=github`. In production, use a public HTTPS domain such as `https://nexent.example.com/api/user/oauth/callback?provider=github` and register the exact same URL in the OAuth provider console.
+For local Docker, a GitHub callback example is `http://localhost:3000/api/user/oauth/callback?provider=github`. In production, use a public HTTPS domain such as `https://nexent.example.com:3000/api/user/oauth/callback?provider=github` and register the exact same URL in the OAuth provider console.
 
 `OAUTH_LOGIN_MODE` supports `disabled`, `button`, and `force`, and defaults to `button`. In `force` mode, unauthenticated users are redirected when exactly one provider is enabled. OAuth is disabled when no provider is available, while multiple providers fall back to login buttons. CAS `force` mode takes precedence when both are configured.
 
@@ -462,7 +536,7 @@ For Apereo CAS JSON Service Registry, create a service registration file such as
 ```json
 {
   "@class": "org.apereo.cas.services.RegexRegisteredService",
-  "serviceId": "http://localhost:3000.*",
+  "serviceId": "http://localhost:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 10001,
   "description": "Nexent CAS SSO client",
@@ -509,7 +583,7 @@ Save the following JSON as `Nexent-10000001.json`, replacing `<Nexent IP>` with 
 ```json
 {
   "@class": "org.apereo.cas.services.CasRegisteredService",
-  "serviceId": "http://<Nexent IP>:3000.*",
+  "serviceId": "http://<Nexent IP>:3000(/.*)?",
   "name": "Nexent CAS Client",
   "id": 1000001,
   "description": "Nexent CAS SSO client",
@@ -528,11 +602,17 @@ kubectl exec -i -n model-engine $(kubectl get pods -n model-engine -l app=oms --
 
 ### Northbound Interface Configuration (NORTHBOUND_EXTERNAL_URL)
 
-Gateway serves the Northbound APIs on port `5013` by default. Nexent uses `NORTHBOUND_EXTERNAL_URL` to generate A2A agent addresses and external file links. The default is `http://localhost:5013/api`. If a third-party system connects from another host, set this variable in `deploy/env/.env` to a Gateway or reverse proxy address that system can reach. Keep the trailing `/api`, as in the following HTTPS example.
+The Northbound API and A2A examples in the Web interface use the current browser origin and deployment prefix. For example, opening `https://example.com/team/web/en/` yields `https://example.com/team/web/nb/v1/chat/run` in the API example.
+
+When `NORTHBOUND_EXTERNAL_URL` is unset or empty, a published Agent Card advertises the address used to fetch it. A request through Web preserves the Web protocol, host, port, and deployment prefix. A request sent directly to Gateway uses the Gateway address. For example, fetching a card through `https://example.com/team/web/` yields protocol URLs under `https://example.com/team/web/nb/a2a/`.
+
+To publish a fixed address, set `NORTHBOUND_EXTERNAL_URL` in `deploy/env/.env` to the public base URL including its path prefix. Use this setting when a reverse proxy terminates HTTPS or rewrites the public path before forwarding to Web. The backend appends `/nb/...` to this value. Refresh existing discovery records to pick up the new URLs. External file links also use this setting and retain their default base of `http://localhost:5013/api` when it is unset.
 
 ```dotenv
-NORTHBOUND_EXTERNAL_URL=https://api.yourdomain.com/api
+NORTHBOUND_EXTERNAL_URL=https://example.com/team/web
 ```
+
+For direct Helm installs, set `nexent-common.config.services.northboundExternalUrl` to the same URL.
 
 ## 🤖 Official Agent Deployment
 
@@ -543,7 +623,7 @@ After Nexent is deployed, you can install official agents from the official agen
 Before deployment, make sure that:
 
 1. Nexent has been deployed with Docker or Kubernetes;
-2. The `nexent-config` service is running and database initialization is complete;
+2. The `nexent-management` service is running and database initialization is complete;
 3. The deployment package contains `deploy/official-agents`;
 4. Docker deployments use Git Bash or WSL to run the script; Kubernetes deployments use a terminal with access to the target cluster.
 
@@ -559,9 +639,9 @@ bash deploy/deploy-official-agents.sh
 
 The script scans the actual first-level directories under `deploy/official-agents` and presents them as the available profiles. You can enter one profile, multiple profiles such as `2,3`, or `all` to install every profile. The script validates the directories and `agent.json` files. Invalid selections stop before any copy or synchronization operation.
 
-For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-config` container and then synchronized to the official agent repository.
+For Docker deployments, the selected profiles are copied to `/mnt/nexent/official-agents/` in the `nexent-management` container and then synchronized to the official agent repository.
 
-For Kubernetes deployments, run:
+Kubernetes deployments require `tar` on the local host and in the Config Pod. The script streams the selected profiles directly to the workspace PVC through `kubectl exec`.
 
 ```bash
 bash deploy/deploy-official-agents.sh --kubernetes
@@ -586,7 +666,7 @@ The deployment stage only publishes templates. It does not create knowledge base
 For Docker deployments, inspect the copied resources with:
 
 ```bash
-docker exec nexent-config find /mnt/nexent/official-agents -name agent.json -print
+docker exec nexent-management find /mnt/nexent/official-agents -name agent.json -print
 ```
 
 Then sign in to Nexent, open the **Agent Repository**, switch to the official agent list, and confirm that the selected profiles are available.

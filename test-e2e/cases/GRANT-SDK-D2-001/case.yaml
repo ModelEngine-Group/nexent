@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: GRANT-SDK-D2-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-002, GRANT-SDK-RULE-003]
+  title: Authenticated grant configuration through Gateway
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify the actual Gateway-to-Management route and resource-specific configuration response.
+  preconditions: [Gateway and Management are running with a configured ordinary test user session.]
+  test_data: {resource_types: [kb, aidp_kb, agent, mcp, skill, model, unknown]}
+  steps:
+  - order: 1
+    action: Request configuration for each supported resource with the ordinary user session.
+    expected: Return the documented envelope, option metadata and defaults for each resource.
+  - order: 2
+    action: Request configuration without credentials, then request an unknown or missing resource type with the session.
+    expected: Return 401 for missing credentials and 422 for invalid query parameters.
+  expected_results:
+  - Each resource returns only its supported options and the correct defaults.
+  - Authentication and query validation reject invalid calls before returning configuration.
+  forbidden_side_effects: [No grant or user group records are created or modified.]
+  contract:
+    protocol: HTTP JSON
+    method: GET
+    endpoint: /api/grant/config
+    request_expectations: [Session authentication, Required resource_type query parameter]
+    response_expectations: [200 with resource-specific form metadata, 401 without authentication, 422 for invalid input]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Supported resource options and defaults are available through Gateway to an ordinary user.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Unauthenticated requests and invalid resource types receive the specified errors.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

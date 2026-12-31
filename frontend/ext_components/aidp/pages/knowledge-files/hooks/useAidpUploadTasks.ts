@@ -9,10 +9,6 @@ import log from "@/lib/logger";
  * Upload-task history is separate from the ingested file list: it keeps rows
  * AIDP has not finished processing (or has failed), which is what makes the
  * status column and the retry action possible.
- *
- * Polling keeps running only while the tasks tab is visible and the upstream
- * stats report work still in flight (extracting or queued), so a settled
- * knowledge base stops polling after one idle refresh.
  */
 export const useAidpUploadTasks = (
   id: string,
@@ -54,12 +50,7 @@ export const useAidpUploadTasks = (
     enabled: scope.enabled && !!id,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
-    refetchInterval: (query) => {
-      if (!active) return false;
-      const stats = query.state.data?.stats;
-      if (!stats) return 10_000;
-      return stats.extracting + stats.queued > 0 ? 10_000 : false;
-    },
+    refetchInterval: active ? 10_000 : false,
     refetchIntervalInBackground: false,
     retry: false,
   });

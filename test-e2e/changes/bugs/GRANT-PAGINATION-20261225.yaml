@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: GRANT-PAGINATION-20261225
+  change_type: bugfix
+  bug_id: GRANT-PAGINATION-20261225
+  title: 修复授权表格跨页全选、连选和搜索定位
+  description: 表头全选和取消全选覆盖所有匹配用户组。用户组列表变化时重置 Shift 连选起点，搜索时从第一页展示，保留已选用户组及其权限。
+  observed_behavior: 共 13 个用户组时，点击全选只勾选第一页的 5 组。翻页后 Shift 点击可能额外授权，跨页搜索可能漏看第一页结果。
+  expected_behavior: 全选包含所有可选组及折叠的子组，搜索时只切换匹配组，不影响其他组的权限。连选只使用当前可见行的起点，翻页、搜索或折叠改变行后首次 Shift 点击只切换目标组。修改或清空搜索词回到第一页，保留各页选择。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 已有组件测试只验证当前页全选和批量操作，未覆盖跨页全选、换页后的连续选择及搜索结果超过一页的情况。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [GRANT-UI-D4-001], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/resourceGrant.test.tsx
+    behaviors:
+    - 核对表头全选、半选和取消全选，覆盖跨页、折叠、搜索和无匹配结果，确认原有权限不被覆盖。
+    - 校验跨页和折叠后的 Shift 点击不会额外授权，同页连续选择仍然可用。
+    - 在第二页搜索及清空搜索，核对第一页结果和保存请求中的用户组及权限。
+    reason: 使用真实授权弹窗与表格核对提交内容，覆盖前端分页行为，不改变后端授权契约。
+  notes: 对照交接包 sdd/resource-grant/management-grant-ui/design.md D-005 和 GRANT-SDK-RULE-014。复用 GRANT-UI-D4-001 的用户组独立勾选和跨页操作场景，新增边界在组件测试中验证。

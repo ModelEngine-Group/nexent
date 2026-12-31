@@ -12,4 +12,4 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
-notes: The Case renders both checked-in Compose models with temporary environment files and an unavailable Docker endpoint. It creates no Docker resources and verifies removal of its own temporary directory.
+notes: The Case renders both checked-in Compose models with temporary environment files and an unavailable Docker endpoint. It checks the resolved service settings and verifies removal of its own temporary directory. It creates no Docker resources.

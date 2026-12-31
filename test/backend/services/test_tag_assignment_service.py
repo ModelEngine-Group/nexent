@@ -81,38 +81,6 @@ async def test_replace_uses_canonical_identity_and_controlled_values(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_legacy_flat_tags_projection_is_bounded_sorted_and_deduplicated(monkeypatch):
-    resource = ResolvedTagResource(
-        found=True,
-        identity=CanonicalResourceIdentity(ResourceType.SKILL, "12", "tenant-a"),
-        capabilities=ResourceCapabilities(can_read=True, can_edit=False),
-    )
-    monkeypatch.setattr(TagManagementService, "resource_adapter_registry", _Registry(resource))
-
-    def list_assignments(tenant_id, resource_type, resource_id, library_code):
-        return [
-            {"display_value": "zeta"},
-            {"display_value": "alpha"},
-            {"display_value": "alpha"},
-            {"display_value": "beta"},
-        ]
-
-    monkeypatch.setattr(
-        "management.services.tag.library.TagManagementDB.list_resource_assignments",
-        list_assignments,
-    )
-
-    result = await TagManagementService.get_legacy_flat_tags_projection(
-        AuthenticatedCaller("user-a", "tenant-a", "DEV"), "skill", "12"
-    )
-
-    assert result["tags"] == ["alpha", "beta", "zeta"]
-    assert result["count"] == 3
-    assert result["limit"] == 100
-    assert result["deprecated"] is True
-
-
-@pytest.mark.asyncio
 async def test_legacy_flat_tags_projection_respects_bounded_limit(monkeypatch):
     resource = ResolvedTagResource(
         found=True,

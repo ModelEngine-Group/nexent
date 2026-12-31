@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from gateway.configuration import GatewaySettings, load_settings
-from gateway.identity.protocol import IdentityError, derive_signing_key, sign_identity, verify_identity
+from gateway.utils.configuration import GatewaySettings, load_settings
+from permission.identity.protocol import IdentityError, derive_signing_key, sign_identity, verify_identity
 
 
 BACKEND = Path(__file__).resolve().parents[3] / "backend"
@@ -60,9 +60,45 @@ def test_invalid_configuration_fails_before_startup(name, value):
         load_settings({name: value})
 
 
+def test_root_web_prefix_and_empty_https_mode_use_http_defaults():
+    settings = load_settings({"NEXT_PUBLIC_BASE_PATH": " / ", "NEXENT_HTTPS_MODE": ""})
+
+    assert settings.web_base_path == ""
+    assert settings.web_scheme == "http"
+    assert settings.auth_cookie_secure is True
+
+
+@pytest.mark.parametrize("origin", [
+    "portal.test", "ftp://portal.test", "https://user@portal.test",
+    "https://portal.test:65536", "https://portal.test:0", "https://portal.test:",
+    "https://portal.test/", "https://portal.test/team", "https://portal.test?", "https://portal.test#",
+])
+def test_invalid_public_origin_is_rejected_before_gateway_startup(origin):
+    with pytest.raises(ValueError):
+        load_settings({"NEXENT_WEB_PUBLIC_ORIGIN": origin})
+
+
+@pytest.mark.parametrize("prefix,message", [
+    ("team/web", "normalized URL path prefix"),
+    ("/team/web/", "normalized URL path prefix"),
+    ("/team/../web", "cannot contain dot segments"),
+    ("/team/./web", "cannot contain dot segments"),
+])
+def test_invalid_web_prefix_is_rejected_before_gateway_startup(prefix, message):
+    with pytest.raises(ValueError, match=message):
+        load_settings({"NEXT_PUBLIC_BASE_PATH": prefix})
+
+
+def test_unknown_https_mode_and_non_http_scheme_are_rejected():
+    with pytest.raises(ValueError, match="Invalid NEXENT_HTTPS_MODE"):
+        load_settings({"NEXENT_HTTPS_MODE": "auto"})
+    with pytest.raises(ValueError, match="Browser entry scheme must be HTTP or HTTPS"):
+        GatewaySettings(web_scheme="ftp")
+
+
 def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monkeypatch):
     from contracts.constants import environment
-    from gateway.identity.downstream import sign_identity as backend_sign, signing_key
+    from permission.identity.downstream import sign_identity as backend_sign, signing_key
 
     identity = {"user_id": "u1", "tenant_id": "t1", "kind": "session"}
     key = derive_signing_key("master-fixture")
@@ -78,20 +114,23 @@ def test_pure_protocol_has_no_implicit_key_and_derived_key_matches_backend(monke
 
 
 def test_gateway_imports_only_its_package_and_declared_runtime_libraries():
-    allowed = set(sys.stdlib_module_names) | {"gateway", "fastapi", "starlette", "httpx", "jwt", "websockets", "infrastructure"}
+    allowed = set(sys.stdlib_module_names) | {
+        "gateway", "permission", "fastapi", "starlette", "httpx", "jwt", "uvicorn", "websockets",
+    }
     downstream_modules = {"downstream", "internal_tokens", "middleware"}
-    for path in (BACKEND / "gateway").rglob("*.py"):
-        if path.parent.name == "identity" and path.stem in downstream_modules:
-            continue
+    shared = [BACKEND / "permission/identity" / name for name in ("__init__.py", "policy.py", "protocol.py", "token_codec.py")]
+    for path in [*(BACKEND / "gateway").rglob("*.py"), *shared]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             modules = [node.module] if isinstance(node, ast.ImportFrom) else [item.name for item in node.names] if isinstance(node, ast.Import) else []
             for module in modules:
-                assert module and module.split(".")[0] in allowed, (path, module)
-                if module.startswith("infrastructure"):
-                    assert module == "infrastructure.rdb.identity", (path, module)
-                assert module not in {f"gateway.identity.{name}" for name in downstream_modules}, (path, module)
-            if isinstance(node, ast.ImportFrom) and node.module == "gateway.identity":
+                assert module and (
+                    module.split(".")[0] in allowed
+                    or module == "infrastructure.rdb.identity"
+                    or module == "web.rotating_file_handler" and path == BACKEND / "gateway/launcher.py"
+                ), (path, module)
+                assert module not in {f"permission.identity.{name}" for name in downstream_modules}, (path, module)
+            if isinstance(node, ast.ImportFrom) and node.module == "permission.identity":
                 assert not downstream_modules.intersection(item.name for item in node.names), path
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr in {"environ", "getenv"}:
                 assert path.name == "configuration.py", path
@@ -117,18 +156,18 @@ def test_only_gateway_sources_can_import_launcher_in_an_isolated_directory(tmp_p
                     output.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(entry, output)
     backend = tmp_path / "backend"
-    assert (backend / "gateway/identity/protocol.py").is_file()
+    assert (backend / "permission/identity/protocol.py").is_file()
     code = """import json,sys
 sys.path[:0] = sys.argv[1:3]
 sys.modules["bcrypt"] = None
 import http.client
 import logging.handlers
-from backend.http import gateway_service
-from gateway.configuration import load_settings
+from gateway import launcher as gateway_service
+from gateway.utils.configuration import load_settings
 from gateway.application import create_gateway_app
 app=create_gateway_app(settings=load_settings({'GATEWAY_AUTH_ENABLED':'false'}))
-assert not {'management','runtime','contracts','infrastructure.rdb.client','gateway.identity.downstream',
-            'gateway.identity.middleware','gateway.identity.internal_tokens','nexent','dotenv','sqlalchemy'} & sys.modules.keys()
+assert not {'management','runtime','contracts','infrastructure.rdb.client','permission.identity.downstream',
+            'permission.identity.middleware','permission.identity.internal_tokens','nexent','dotenv','sqlalchemy'} & sys.modules.keys()
 print(json.dumps({'imported':True,'routes':len(app.routes)}))
 """
     env = os.environ.copy()
@@ -140,7 +179,7 @@ print(json.dumps({'imported':True,'routes':len(app.routes)}))
 
 
 def test_launcher_uses_injected_settings_and_does_not_trust_forwarded_headers(monkeypatch):
-    from backend.http import gateway_service
+    from gateway import launcher as gateway_service
 
     settings = GatewaySettings(host="127.0.0.1", port=5099, jwt_secret="launcher-fixture", log_dir="/gateway-logs")
     calls = []

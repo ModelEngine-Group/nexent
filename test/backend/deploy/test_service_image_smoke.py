@@ -19,7 +19,7 @@ def smoke(tmp_path):
     for role in ("management", "runtime"):
         base = images / role / "opt"
         for relative in (
-            "infrastructure/monitoring/runtime.py",
+            "web/server/monitoring/producer.py",
             "nexent/scripts/run-sql-migrations.sh",
         ):
             target = base / relative
@@ -28,12 +28,15 @@ def smoke(tmp_path):
                               encoding="utf-8", newline="\n")
             target.chmod(0o755)
     for relative in (
-        "backend/configs/model_catalog.json", "backend/configs/models_dev_catalog.json",
-        "nexent/litellm_models.json", "backend/tool_collection/langchain/compute_tool.py",
+        "backend/management/services/model/configs/model_catalog.json", "backend/management/services/model/configs/models_dev_catalog.json",
+        "nexent/litellm_models.json", "backend/tools/langchain/compute_tool.py",
     ):
         target = images / "mcp/opt" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("fixture", encoding="utf-8")
+    backfill = images / "ops/opt/deploy/sql/tools/ops/backfill_trajectory_summaries.py"
+    backfill.parent.mkdir(parents=True, exist_ok=True)
+    backfill.touch()
     binary = tmp_path / "bin"
     binary.mkdir()
     docker = binary / "docker"
@@ -97,10 +100,13 @@ def test_smoke_retains_monitoring_and_prepares_its_dependencies(smoke, full):
     result, calls = run(full=full)
     assert result.returncode == 0, result.stdout + result.stderr
     runs = [call for call in calls if call[0] == "run"]
-    mcp, = [call for call in runs if "backend.http.mcp_service" in call]
+    backend_runs = [call for call in runs if "POSTGRES_HOST=postgres" in call]
+    assert len(backend_runs) == (5 if full else 4)
+    assert all("POSTGRES_PORT=5432" in call for call in backend_runs)
+    mcp, = [call for call in runs if "backend.mcp.launcher" in call]
     assert "management-image" in mcp and "OPS_MONITORING_ENABLED=false" in mcp
     assert all("OPS_MONITORING_ENABLED=false" not in call for call in runs if call != mcp)
-    capture, read_only = [call for call in runs if "backend.http.runtime_service" in call]
+    capture, read_only = [call for call in runs if "runtime.launcher" in call]
     assert {
         "MONITORING_PROVIDER=otlp", "ENABLE_TELEMETRY=false",
         "LOCAL_FILE_MONITORING_ENABLED=true", "TRAJECTORY_READ_ENABLED=false",

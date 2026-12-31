@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyMetric } from "@/types/latencyMonitoring";
 import { fetchWithAuth } from "@/lib/auth";
 import { API_ENDPOINTS } from "@/services/api";
 import type {
@@ -7,9 +8,29 @@ import type {
   AgentMonitoringMetric,
   AgentMonitoringRankings,
   AgentMonitoringSelection,
+  AgentMonitoringStatus,
   AgentMonitoringSummary,
   AgentMonitoringTrends,
 } from "@/types/agentMonitoring";
+
+export async function getAgentMonitoringStatuses(
+  tenantId: string,
+  signal: AbortSignal
+): Promise<AgentMonitoringStatus[]> {
+  const params = new URLSearchParams({
+    tenant_id: tenantId,
+    monitoring_status_only: "true",
+  });
+  const response = await fetchWithAuth(
+    `${API_ENDPOINTS.agent.list}?${params}`,
+    { signal }
+  );
+  const payload = await response.json();
+  if (!Array.isArray(payload?.data)) {
+    throw new Error("Agent monitoring statuses are unavailable");
+  }
+  return payload.data;
+}
 
 async function readAgentMonitoring<T>(
   endpoint: string,
@@ -36,13 +57,15 @@ async function readAgentMonitoring<T>(
 export function getAgentMonitoringList(
   selection: AgentMonitoringSelection,
   list: AgentListRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  latencyMetric?: LatencyMetric
 ) {
   return readAgentMonitoring<AgentMonitoringList>(
     API_ENDPOINTS.operations.agentMonitoringList,
     selection,
     signal,
     {
+      ...(latencyMetric ? { latency_metric: latencyMetric } : {}),
       page: String(list.page),
       page_size: String(list.pageSize),
       sort_by: list.sortBy,

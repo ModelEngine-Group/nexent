@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: AUTH-ORDERED-SQL-20261222
+  change_type: bugfix
+  bug_id: AUTH-ORDERED-SQL-20261222
+  title: Import Supabase accounts in application migration order
+  description: Docker and Kubernetes prepare the legacy source before applying SQL and import credentials at the account sections of the immutable v2.9.0 bundle.
+  observed_behavior: Early account DDL removes membership email before the v2.5.0 migration builds its index on an upgrade from v2.4.0.
+  expected_behavior: Apply earlier files with the original columns present, stream accounts into the target transaction at v2.9.0 and run subsequent files before source cleanup.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: The automatic upgrade fixture ran the account sections without an earlier migration that requires the legacy columns.
+  feature_contract_changed: false
+  affected_features:
+    existing: [AUTH-LOCAL, F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AUTH-LOCAL-D5-001, DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - The six-stage upgrade invokes account handling once during initialization. Both adapters use the same psql worker and defer account DDL to the ordered bundle.
+    - In-place settings are restored on initialization failure and retained once activation has started.
+    - Ordered execution validates the account bundle boundaries and rejects missing completion evidence or unsuccessful source reads.
+    reason: Shell tests cover orchestration and plan construction. The existing D5 case proves ordering, transaction rollback and original credentials with real PostgreSQL.
+    test_selectors:
+    - test/backend/services/test_auth_migration_container_worker.py
+    - test/backend/services/test_auth_migration_automatic.py
+    - test/backend/deploy/test_online_upgrade.py
+  notes: AUTH-LOCAL-RULE-02 owns the data contract. Disposable PostgreSQL databases and labelled local Docker resources are provisioned and reclaimed in the D5 fixture. No shared test data families are needed. F-173-RULE-15 and manual DEPLOY-UPGRADE-D5-001 cover real Docker and Kubernetes cutover. The automatic selection is AUTH-LOCAL-D5-001.

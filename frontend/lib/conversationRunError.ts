@@ -2,6 +2,30 @@
 
 import i18next from "i18next";
 
+const firstTurnReasons = new Map([
+  ["model_capacity_not_configured", "modelProfile.capacityNotConfigured"],
+  ["model_not_available", "modelProfile.modelUnavailable"],
+  ["model_unavailable", "modelProfile.modelUnavailable"],
+  ["model_type_invalid", "modelProfile.modelUnavailable"],
+  ["model_controls_invalid", "chat.runError.invalidModelParameters"],
+  ["RUNTIME_SKILL_FORBIDDEN", "workbench.controls.skillsUnavailable"],
+  [
+    "RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE",
+    "chat.runError.skillDependencyUnavailable",
+  ],
+  [
+    "WORKBENCH_KNOWLEDGE_UNAVAILABLE",
+    "nl2agent.resourceBinding.knowledgeUnavailable",
+  ],
+  ["WORKBENCH_CONFIG_VERSION_CONFLICT", "chat.runError.configurationChanged"],
+  ["CHAT_METADATA_VERSION_CONFLICT", "chat.runError.configurationChanged"],
+]);
+
+export function firstTurnErrorMessage(code?: string) {
+  const key = code && firstTurnReasons.get(code);
+  return key ? i18next.t(key) : undefined;
+}
+
 interface RunErrorEvent {
   content?: string;
   error_code?: string;

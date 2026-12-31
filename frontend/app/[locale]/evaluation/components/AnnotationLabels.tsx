@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Typography,
   Table,
@@ -36,6 +36,10 @@ export default function AnnotationLabels({
   const [schemas, setSchemas] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [modal, setModal] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // Synchronous mutex: a state variable alone cannot stop rapid re-clicks in
+  // the same tick (every click still sees the stale closure value).
+  const savingRef = useRef(false);
   const [editing, setEditing] = useState<any>(null);
   const [f, setF] = useState({
     name: "",
@@ -45,7 +49,10 @@ export default function AnnotationLabels({
   });
 
   const TYPE_OPTIONS = [
-    { value: "classification", label: t("分类") },
+    {
+      value: "classification",
+      label: t("agentEvaluation.classificationLabel"),
+    },
     { value: "boolean", label: t("agentEvaluation.booleanLabel") },
     { value: "number", label: t("agentEvaluation.numberLabel") },
     { value: "text", label: t("agentEvaluation.textLabel") },
@@ -86,8 +93,15 @@ export default function AnnotationLabels({
   };
 
   const save = async () => {
+    if (savingRef.current) {
+      return; // double-click guard (synchronous, works within one tick)
+    }
+    savingRef.current = true;
+    setSaving(true);
     if (!f.name.trim()) {
       message.warning(t("agentEvaluation.labelNameRequired"));
+      setSaving(false);
+      savingRef.current = false;
       return;
     }
     const options =
@@ -109,18 +123,25 @@ export default function AnnotationLabels({
       ? API_ENDPOINTS.evaluationAnnotations.schema(editing.schema_id)
       : API_ENDPOINTS.evaluationAnnotations.schemas;
     const method = editing ? "PUT" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}));
-      message.error(getI18nErrorMessage(d.code, t));
-      return;
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        message.error(getI18nErrorMessage(d.code, t));
+        return;
+      }
+      setModal(false);
+      fetchSchemas();
+    } catch {
+      message.error(t("agentEvaluation.saveFailed"));
+    } finally {
+      setSaving(false);
+      savingRef.current = false;
     }
-    setModal(false);
-    fetchSchemas();
   };
 
   const cols = [
@@ -237,6 +258,7 @@ export default function AnnotationLabels({
         }
         open={modal}
         onOk={save}
+        confirmLoading={saving}
         onCancel={() => setModal(false)}
         width={500}
       >

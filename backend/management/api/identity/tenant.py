@@ -3,7 +3,15 @@
 Tenant management API endpoints
 """
 
-from contracts.errors.exceptions import ForbiddenError, NotFoundException, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
+from contracts.errors.exceptions import (
+    ForbiddenError,
+    NotFoundException,
+    TenantResourceLimitError,
+    UnauthorizedError,
+    ValidationError,
+    tenant_resource_limit_error_payload,
+)
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 import logging
 from typing import Optional
 
@@ -11,18 +19,19 @@ from fastapi import APIRouter, Body, Header, HTTPException, Request
 from http import HTTPStatus
 from starlette.responses import JSONResponse
 
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
+from permission.authorization.roles import is_super_admin
 from contracts.constants.constants import SU_ROLES
-from contracts.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
-from management.services.monitor.audit import record_security_event
-from management.services.permission.identity.tenants import (
+from contracts.access.identity import PaginationRequest, TenantCreateRequest, TenantUpdateRequest
+from web.server.security_audit import record_security_event
+from management.services.identity.tenants import (
     create_tenant,
     get_tenant_info_for_user,
     get_tenants_paginated_for_user,
     update_tenant_info_for_user,
     delete_tenant,
 )
-from management.services.permission.identity.session import get_current_user_context
+from permission.authentication.session import get_current_user_context
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tenants", tags=["tenants"])
@@ -45,7 +54,7 @@ async def create_tenant_endpoint(
     try:
         # Get verified identity; only super administrators may create tenants
         user_id, operator_tenant_id, role = get_current_user_context(authorization)
-        if not has_any_role(role, SU_ROLES):
+        if not is_super_admin(role):
             raise ForbiddenError("Only super administrators can create tenants")
 
         # Create tenant
@@ -254,7 +263,7 @@ async def delete_tenant_endpoint(
     """
     try:
         user_id, operator_tenant_id, role = get_current_user_context(authorization)
-        if not has_any_role(role, SU_ROLES):
+        if not is_super_admin(role):
             raise ForbiddenError("Only super administrators can delete tenants")
 
         # Perform tenant deletion with all associated resources

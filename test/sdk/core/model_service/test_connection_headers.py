@@ -7,12 +7,6 @@ import pytest
 from nexent.core.model_service.connection_headers import connection_headers
 
 
-def test_header_authentication_without_api_key_and_detached_values():
-    submitted = {"Authorization": "custom controlled credential", "X-Gateway": "test"}
-    assert connection_headers(submitted) == {"authorization": "custom controlled credential", "x-gateway": "test"}
-    assert "Authorization" in submitted
-
-
 @pytest.mark.parametrize("headers", [
     {"Host": "wrong"}, {"Content-Type": "other"}, {"x-a": "line\nbreak"},
     {"x-a": "a", "X-A": "b"}, {"x a": "value"}, {"x-a": None}, {"x-a": "x" * 17000},

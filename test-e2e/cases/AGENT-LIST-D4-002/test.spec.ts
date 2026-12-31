@@ -119,8 +119,8 @@ async function mockList(page, rows = agentRows()) {
           user_role: "SPEED",
           auth_provider: "local",
           group_ids: [],
-          permissions: [],
-          accessibleRoutes: ["/agents", "/evaluation"],
+          permissions: ["agent_market:view"],
+          accessiblePages: ["/agents", "/evaluation", "/resource-space"],
         },
       },
     }),
@@ -486,9 +486,9 @@ scenario("[AGENT-LIST-D4-002] measured desktop guide/card geometry and complete 
   });
   await expect(configure).toHaveCount(0);
   await expect(publish).toHaveCount(0);
-  await expect(page.getByRole("menuitem").nth(0)).toHaveText(label("zh", "agentConfig.list.listing"));
+  await expect(page.getByRole("menuitem").nth(0)).toHaveText(label("zh", "agentRepository.mine.menu.apply"));
   await expect(page.getByRole("menuitem").nth(1)).toHaveText(label("zh", "agentRepository.mine.evaluate"));
-  await page.getByRole("menuitem", { name: label("zh", "agentConfig.list.listing"), exact: true }).click();
+  await page.getByRole("menuitem", { name: label("zh", "agentRepository.mine.menu.apply"), exact: true }).click();
   const listingDialog = page.getByRole("dialog", { name: label("zh", "agentRepository.mine.applyModal.title"), exact: true });
   await expect(listingDialog).toBeVisible();
   await expect(listingDialog).toContainText("健康小助手");
@@ -517,7 +517,7 @@ scenario("[AGENT-LIST-D4-002] measured desktop guide/card geometry and complete 
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("menuitem", {
-      name: label("zh", "agentConfig.list.listing"),
+      name: label("zh", "agentRepository.mine.menu.apply"),
       exact: true,
     }),
   ).toBeVisible();
@@ -670,7 +670,7 @@ scenario("[AGENT-LIST-D4-002] empty guide height and narrow card/toolbar reachab
   await narrowMore.click();
   await expect(page.getByRole("menu")).toBeVisible();
   const narrowListing = page.getByRole("menuitem", {
-    name: label("zh", "agentConfig.list.listing"),
+    name: label("zh", "agentRepository.mine.menu.apply"),
     exact: true,
   });
   await expect(narrowListing).toBeVisible();
@@ -724,7 +724,7 @@ scenario("[AGENT-LIST-D4-002] empty guide height and narrow card/toolbar reachab
     })
     .click();
   const narrowCardListing = page.getByRole("menuitem", {
-    name: label("zh", "agentConfig.list.listing"),
+    name: label("zh", "agentRepository.mine.menu.apply"),
     exact: true,
   });
   await expect(narrowCardListing).toBeVisible();
@@ -810,7 +810,7 @@ scenario("[AGENT-LIST-D4-002] English step growth and 1280px hover/focus actions
   });
   await expect(configure).toHaveCount(0);
   await expect(publish).toHaveCount(0);
-  await expect(page.getByRole("menuitem").nth(0)).toHaveText(label("en", "agentConfig.list.listing"));
+  await expect(page.getByRole("menuitem").nth(0)).toHaveText(label("en", "agentRepository.mine.menu.apply"));
   await expect(page.getByRole("menuitem").nth(1)).toHaveText(label("en", "agentRepository.mine.evaluate"));
   noPresentationMutation(fixture);
   await page.keyboard.press("Escape");

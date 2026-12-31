@@ -61,7 +61,7 @@ journey("AGENT-PUBLICATION-D4-001", async (context) => {
         await expect(page.getByTestId("agent-publication-empty")).toBeVisible();
         await expect(publication.content).toHaveCount(0);
         await expect(
-          page.getByRole("link", { name: "体验", exact: true }),
+          page.getByRole("button", { name: "体验", exact: true }),
         ).toHaveCount(0);
         return "draft exposes only the empty publication state";
       },
@@ -109,14 +109,15 @@ journey("AGENT-PUBLICATION-D4-001", async (context) => {
           "open",
           "",
         );
-        await expect(publication.content.locator("pre")).toContainText("curl");
+        const runUrl = await page.evaluate(() => new URL("nb/v1/chat/run", document.baseURI).href);
+        await expect(publication.content.locator("pre")).toContainText(`curl -N -X POST '${runUrl}'`);
         return "same-route publication opens all sections and the curl example";
       },
       async () => {
         for (const [title, child] of [
           [
             "体验与分享",
-            publication.content.getByRole("link", {
+            publication.content.getByRole("button", {
               name: "体验",
               exact: true,
             }),

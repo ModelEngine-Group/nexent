@@ -1,0 +1,58 @@
+schema_version: '1.0'
+change:
+  change_id: SYSTEM-CONFIGURATION-20261215
+  change_type: requirement
+  requirement_id: SYSTEM-CONFIGURATION-20261215
+  title: Extend hot-updatable system configuration to 38 settings
+  description: Add 19 scheduler, automation, northbound, memory-retrieval, dreaming, visibility, projection and A2A settings; 11 are management-only and 8 are shared with runtime, with snapshot-driven cache rebuilds and no service restart.
+  affected_features:
+    existing: []
+    added: []
+    modified: [SYSTEM-CONFIGURATION]
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001, SYS-CONFIG-ENV-IMPORT-D3-001]
+    added: []
+    modified: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001, SYS-CONFIG-ENV-IMPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/configuration/test_catalog.py
+    - test/backend/configuration/test_migration.py
+    - test/backend/configuration/test_group_member_limit_migration.py
+    - test/backend/configuration/test_repository.py
+    - test/backend/configuration/test_runtime.py
+    - test/backend/configuration/test_env_import.py
+    - test/backend/ops/test_system_configurations.py
+    - test/backend/ops/test_system_configuration_service.py
+    - test/backend/services/test_agent_automation_scheduler.py
+    - test/backend/services/test_memory_context_service.py
+    - test/backend/services/test_memory_dreaming_scheduler.py
+    - test/backend/services/test_memory_dreaming_service.py
+    - test/backend/services/test_northbound_service.py
+    - test/backend/services/test_tag_document_projection.py
+    - test/backend/utils/test_a2a_http_client.py
+    - test/backend/runtime/test_memory_preparation.py
+    - test/backend/runtime/test_public_automation_ingress.py
+    - test/backend/runtime/test_automation_models.py
+    - test/backend/app/test_tenant_config_app.py
+    - test/backend/app/test_parallel_executor_binding.py
+    - frontend/tests/component/systemConfiguration.test.tsx
+    behaviors:
+    - Freeze exactly 38 catalog keys with per-key minimum and maximum validation, including 0-1 thresholds and final MMR top-k not exceeding candidate top-k.
+    - Seed all 19 new keys once under the writer lock without overwriting active saved values or reviving soft-deleted keys.
+    - Load only catalog keys so an old image tolerates rows written by the newer migration while still rejecting missing managed keys.
+    - Resolve the A2A constructor timeout from the current snapshot and use current automation defaults and minimum intervals in management and runtime.
+    - Accept fractional RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS values consistently in the environment constant and the stored snapshot.
+    - Replace scheduler configs on changed snapshots without stop or start calls, and rebuild management and runtime retrieval pipelines from one immutable value tuple.
+    - Expose the 19 new labels, descriptions, types, ranges, effects and management/runtime scope in both locales and the parameter table.
+    reason: The catalog, migration, env import, management/runtime hot-update paths and browser table changed across layers; existing configuration UT and D2/D3/D4 Cases are strengthened without duplicating unit proof as D1.
+  notes: >-
+    The 19 new settings preserve the first batch protocol and use the PR #4616 one-time upgrade import. D2 proves the 38-key HTTP catalog and atomic validation, D3 proves real PostgreSQL/Redis refresh across management, runtime and northbound including the eight shared settings, and D4 proves the 38-row localized workspace. SYS-CONFIG-ENV-IMPORT-D3-001 runs the real import CLI and deploy/common/run-sql-migrations.sh, builds the exact v2.9.0 tag baseline before upgrading through the post-release v2.9.0_020 migration and cascade replay, proves all 19 new keys, page-value precedence, MMR cross-field convergence, SQL seed fallback, soft-delete non-resurrection, real deployment .env preparation, the docker deploy publication path and launcher ordering. D2, D3, D4 and SYS-CONFIG-ENV-IMPORT-D3-001 passed locally.
+    SYS-CONFIG-ENV-IMPORT-D3-001 also runs the real deploy/docker/deploy.sh
+    publish_shared_workbench path inside an isolated Docker Compose project with
+    the built management image and a real PostgreSQL container, proving the
+    v2.9.0 upgrade, page precedence, MMR convergence, fractional parallel
+    timeout handling, all-migration skip on the second publication and complete
+    container/network/directory cleanup.

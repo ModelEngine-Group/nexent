@@ -173,6 +173,7 @@ def build_legacy_outlet_snapshot(row, *, legacy_capability, migrated_at, from_ve
         data["provenance"]["provider_metadata"]["migration"] = {
             "origin": "legacy_model_record", "from_version": from_version, "version": MIGRATION_VERSION,
             "migrated_at": migrated_at, "reviewed_revision": None, "defaulted_fields": defaults,
+            "migrated_revision": data["config_revision"],
             "unmatched_atoms": [kind for kind, key in (("model", profile.model_profile_key),
                                                       ("provider", profile.provider_key)) if key is None],
             "unbound_legacy_parameters": unbound,

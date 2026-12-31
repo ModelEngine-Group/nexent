@@ -1,10 +1,8 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Exponential backoff retry primitives for model invocations.
 
-This module is intentionally dependency-free (it imports neither the OpenAI
-SDK nor any ``nexent`` submodule) so it can be reused by both the SDK model
-layer (:class:`nexent.core.models.openai_llm.OpenAIModel`) and the backend
-direct LLM client path (:func:`management.services.model.invocation.call_llm_for_system_prompt`)
-without coupling ``core.models`` to ``memory`` or to any specific provider SDK.
+These primitives have no SDK or provider dependencies.
 
 Design notes (decision record):
 * Retry parameters are **global constants only** for the initial rollout.

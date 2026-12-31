@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-QUESTION-HISTORY-SYNC-20261211
+  change_type: bugfix
+  bug_id: CHAT-QUESTION-HISTORY-SYNC-20261211
+  title: Synchronize the question directory with paged conversation history
+  description: Reuse the questions loaded by body paging and keep the corresponding tick in view.
+  observed_behavior: After scrolling past the latest 40 turns, the body shows earlier questions missing from the directory, so the current question cannot be highlighted.
+  expected_behavior: Both surfaces merge newly loaded questions by message ID, highlight the current question and reuse its local reply. Leaving an independent history review resumes the live body without starting a history read.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Body paging was tested independently of the question directory cutoff and highlighted question.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR]
+    retired: []
+  affected_cases:
+    existing: [CHAT-QUESTIONS-D4-001]
+    added: []
+    modified: [CHAT-HISTORY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Merge the ordered summary and loaded message ranges without duplicate IDs and reuse local replies beyond the summary range.
+    reason: The pure merge is covered in Vitest. A real browser proves scroll tracking and request boundaries on both surfaces.
+    test_selectors:
+    - frontend/tests/component/questionDirectory.test.tsx
+  notes: The D4 cases use an isolated browser and controlled API routes. Playwright owns and closes the browser context.

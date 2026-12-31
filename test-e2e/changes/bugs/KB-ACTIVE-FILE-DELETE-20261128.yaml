@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: KB-ACTIVE-FILE-DELETE-20261128
+  change_type: bugfix
+  bug_id: KB-ACTIVE-FILE-DELETE-20261128
+  title: Cancel active files when deleting their knowledge base
+  description: Persist the target knowledge base deletion intent and advance its existing full cleanup independently of file ingestion dispatch.
+  observed_behavior: A FORWARDING file caused the public deletion request to roll back before the deletion coordinator could cancel that file.
+  expected_behavior: Accept deletion despite active target files, cancel their processing, and finalize after confirmed cleanup. Active files in another knowledge base neither change state nor delay deletion dispatch.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: Existing signed file deletion exercises Runtime cancellation but starts with a file tombstone already set. It does not cover public knowledge base admission or scheduling while another knowledge base is active.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-098, DPR-KNOWLEDGE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DPR-KB-HTTP-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Accept and fence the target knowledge base with uploads or ingestion in progress.
+    - Cancel target cleansing before submitting Runtime deletion and require confirmed file cleanup before collection deletion.
+    - Dispatch knowledge base deletion while unrelated ingestion is still pending and leave other knowledge base files untouched.
+    reason: The regression needs the real Management admission transaction and parent coordination with controlled worker and Runtime boundaries.
+    test_selectors:
+    - test/backend/services/test_knowledge_upload_admission.py
+    - test/backend/services/test_knowledge_base_deletion_parent.py
+    - test/backend/services/test_knowledge_deletion_coordinator.py
+    - test/backend/services/test_knowledge_ingestion_dispatch.py
+    - test/backend/services/test_knowledge_deletion_selection.py
+  notes: The D3 fixture needs the existing legacy identity schema for live Runtime cleanup authorization. Its acceptance scope stays at the signed file boundary. The retired guard implementation referenced by historical case UT-BE-AUTO-BDBC2EA00EAF645E is absent in this checkout.

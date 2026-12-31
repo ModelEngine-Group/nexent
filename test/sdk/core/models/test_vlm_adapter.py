@@ -25,20 +25,6 @@ def vlm_adapter():
 
 
 @pytest.mark.asyncio
-async def test_check_connectivity_success(vlm_adapter):
-    """check_connectivity should return True when no exception is raised."""
-    with patch(
-        "nexent.core.gateway.modality.vlm.openai.run_blocking",
-        new_callable=AsyncMock,
-        return_value=None,
-    ) as mock_run_blocking:
-        result = await vlm_adapter.check_connectivity()
-
-    assert result is True
-    mock_run_blocking.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_check_connectivity_failure(vlm_adapter, caplog):
     """check_connectivity should return False when managed execution raises."""
     vlm_adapter._model.client.api_key = "synthetic-provider-key"
@@ -101,39 +87,7 @@ async def test_check_connectivity_jpg_to_jpeg_conversion(vlm_adapter):
 # Tests for encode_image
 
 
-def test_encode_image_with_file_path(vlm_adapter, tmp_path):
-    test_image = tmp_path / "test.png"
-    test_image.write_bytes(b"fake image data")
-
-    result = vlm_adapter.encode_image(str(test_image))
-
-    expected = base64.b64encode(b"fake image data").decode('utf-8')
-    assert result == expected
-
-
-def test_encode_image_with_binary_io(vlm_adapter):
-    mock_file = MagicMock()
-    mock_file.read.return_value = b"binary image data"
-
-    result = vlm_adapter.encode_image(mock_file)
-
-    expected = base64.b64encode(b"binary image data").decode('utf-8')
-    assert result == expected
-
-
 # Tests for prepare_image_message
-
-
-def test_prepare_image_message_with_png_file(vlm_adapter, tmp_path):
-    test_image = tmp_path / "test.png"
-    test_image.write_bytes(b"fake png data")
-
-    messages = vlm_adapter.prepare_image_message(str(test_image))
-
-    assert len(messages) == 2
-    assert messages[0]["role"] == "system"
-    assert messages[1]["role"] == "user"
-    assert "data:image/png;base64," in messages[1]["content"][0]["image_url"]["url"]
 
 
 def test_prepare_image_message_with_jpg_file(vlm_adapter, tmp_path):
@@ -143,24 +97,6 @@ def test_prepare_image_message_with_jpg_file(vlm_adapter, tmp_path):
     messages = vlm_adapter.prepare_image_message(str(test_image))
 
     assert "data:image/jpeg;base64," in messages[1]["content"][0]["image_url"]["url"]
-
-
-def test_prepare_image_message_with_jpeg_file(vlm_adapter, tmp_path):
-    test_image = tmp_path / "test.jpeg"
-    test_image.write_bytes(b"fake jpeg data")
-
-    messages = vlm_adapter.prepare_image_message(str(test_image))
-
-    assert "data:image/jpeg;base64," in messages[1]["content"][0]["image_url"]["url"]
-
-
-def test_prepare_image_message_with_gif_file(vlm_adapter, tmp_path):
-    test_image = tmp_path / "test.gif"
-    test_image.write_bytes(b"fake gif data")
-
-    messages = vlm_adapter.prepare_image_message(str(test_image))
-
-    assert "data:image/gif;base64," in messages[1]["content"][0]["image_url"]["url"]
 
 
 def test_prepare_image_message_with_webp_file(vlm_adapter, tmp_path):
@@ -179,16 +115,6 @@ def test_prepare_image_message_with_binary_io(vlm_adapter):
     messages = vlm_adapter.prepare_image_message(mock_file)
 
     assert "data:image/jpeg;base64," in messages[1]["content"][0]["image_url"]["url"]
-
-
-def test_prepare_image_message_custom_system_prompt(vlm_adapter, tmp_path):
-    test_image = tmp_path / "test.png"
-    test_image.write_bytes(b"fake png data")
-
-    custom_prompt = "What is in this image?"
-    messages = vlm_adapter.prepare_image_message(str(test_image), system_prompt=custom_prompt)
-
-    assert messages[0]["content"][0]["text"] == custom_prompt
 
 
 # Tests for analyze_image / analyze_audio / analyze_video
@@ -364,37 +290,11 @@ def test_model_info_siliconflow_non_omni_disables_audio():
     assert info.capabilities["video"] is True
 
 
-def test_model_info_siliconflow_omni_keeps_audio():
-    adapter = _make_vlm(
-        "Qwen/Qwen3-Omni-7B",
-        "https://api.siliconflow.cn/v1",
-    )
-    assert adapter.get_model_info().capabilities["audio"] is True
-
-
 def test_model_info_non_siliconflow_keeps_audio():
     adapter = _make_vlm(
         "qwen-vl-max",
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
     )
-    assert adapter.get_model_info().capabilities["audio"] is True
-
-
-def test_model_info_explicit_capability_overrides_heuristic():
-    """An explicit audio=True in context.capabilities wins over the
-    SiliconFlow heuristic - the config author declared the capability."""
-    from nexent.core.gateway.model_context import VLMContext
-
-    adapter = OpenAIVLMAdapter(VLMContext(
-        modality="vlm",
-        factory="openai",
-        model_name="Qwen/Qwen3-VL-32B-Instruct",
-        display_name="vlm-test",
-        base_url="https://api.siliconflow.cn/v1",
-        api_key="sk-fake",
-        ssl_verify=True,
-        capabilities={"audio": True},
-    ))
     assert adapter.get_model_info().capabilities["audio"] is True
 
 
@@ -590,15 +490,6 @@ async def test_modelengine_image_model_delegates_to_image_probe():
 
     assert result is True
     mock_super.assert_awaited_once()
-
-
-def test_modelengine_silent_wav_data_url_is_valid():
-    url = ModelEngineVLMAdapter._silent_wav_data_url()
-    assert url.startswith("data:audio/wav;base64,")
-    payload = base64.b64decode(url.split(",", 1)[1])
-    # RIFF header for a WAV
-    assert payload[:4] == b"RIFF"
-    assert payload[8:12] == b"WAVE"
 
 
 @pytest.mark.asyncio

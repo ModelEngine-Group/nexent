@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Actual Gateway and two upstream listeners; business execution is recorded."""
+"""Actual Gateway and service listeners; business execution is recorded."""
 
 import asyncio
 from contextlib import contextmanager
@@ -44,7 +44,7 @@ def serve(app):
 @pytest.mark.case_id("GW-AUTH-D3-002")
 @pytest.mark.asyncio
 async def test_gateway_exposure_network_boundary():
-    management, runtime = FastAPI(), FastAPI()
+    management, runtime, ops = FastAPI(), FastAPI(), FastAPI()
     reached, closed = [], []
     card_paths = [f"/api/agent/nl2agent/{operation}" for operation in (
         "knowledge_recommendations", "resource_installations", "resource_installation_attempts", "resource_links")]
@@ -80,10 +80,15 @@ async def test_gateway_exposure_network_boundary():
         reached.append(("northbound", "/nb/v1/agents", b""))
         return {"service": "northbound"}
 
-    @management.post("/api/agent/run")
+    @ops.get("/nb/v1/monitoring/agents/summary")
+    async def summary(request: Request):
+        reached.append(("ops", request.url.path, request.scope["query_string"]))
+        return {"service": "ops", "path": request.url.path}
+
+    @runtime.post("/api/agent/run")
     async def execute(request: Request):
         assert await request.body() == b'{"input":"fixture"}'
-        reached.append(("management", request.url.path, request.scope["query_string"]))
+        reached.append(("runtime", request.url.path, request.scope["query_string"]))
 
         async def stream():
             try:
@@ -104,9 +109,9 @@ async def test_gateway_exposure_network_boundary():
         finally:
             closed.append("ws")
 
-    with serve(management) as management_url, serve(runtime) as runtime_url:
+    with serve(management) as management_url, serve(runtime) as runtime_url, serve(ops) as ops_url:
         edge = create_gateway_app(authentication=False, upstreams={
-            "management": management_url, "runtime": runtime_url, "northbound": management_url})
+            "management": management_url, "runtime": runtime_url, "ops": ops_url})
         with serve(edge) as gateway_url:
             async with httpx.AsyncClient(trust_env=False, timeout=5) as client:
                 response = await client.get(gateway_url + "/api/model/list?q=a%2Fb&q=2")
@@ -129,6 +134,13 @@ async def test_gateway_exposure_network_boundary():
                     assert reached[-1] == (target, path, b"check=a%2Fb&check=2")
                 response = await client.get(gateway_url + "/nb/v1/agents")
                 assert response.status_code == 200 and response.json() == {"service": "northbound"}
+                summary_path = "/nb/v1/monitoring/agents/summary"
+                summary_query = b"start_date=2026-12-23&end_date=2026-12-23&check=a%2Fb&check=2"
+                for prefix in ("", "/api"):
+                    response = await client.get(gateway_url + prefix + summary_path + "?" + summary_query.decode())
+                    assert response.status_code == 200
+                    assert response.json() == {"service": "ops", "path": summary_path}
+                    assert reached[-1] == ("ops", summary_path, summary_query)
                 for path in card_paths:
                     response = await client.post(gateway_url + path, json={
                         "agent_id": 7, "conversation_id": 8, "card_id": "fixture", "state_version": 1})
@@ -139,6 +151,8 @@ async def test_gateway_exposure_network_boundary():
                     assert await anext(response.aiter_bytes()) == b"data: first\n\n"
                 baseline = list(reached)
                 for method, path in [("GET", "/api/newly-added-backend-route"),
+                                     ("GET", "/api/nb/v1/not-registered"), ("POST", summary_path),
+                                     ("POST", "/api" + summary_path),
                                      ("GET", card_paths[0]),
                                      ("POST", "/api/model/list"), ("GET", "/nb/v1/chat/run"),
                                      ("POST", "/api/agent/internal/northbound/run"),
@@ -164,6 +178,7 @@ async def test_gateway_exposure_network_boundary():
     assert reached == [("management", "/api/model/list", b"q=a%2Fb&q=2"),
                        *((target, path, b"check=a%2Fb&check=2") for _, path, target, _ in operations),
                        ("northbound", "/nb/v1/agents", b""),
+                       *[("ops", summary_path, summary_query)] * 2,
                        *[("management", path, b"") for path in card_paths],
-                       ("management", "/api/agent/run", b"q=x%2Fy&q=2"),
+                       ("runtime", "/api/agent/run", b"q=x%2Fy&q=2"),
                        ("runtime", "/api/voice/stt/ws", b"")]

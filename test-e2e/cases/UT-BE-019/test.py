@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from infrastructure.rdb import automation_execution
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -29,7 +30,7 @@ STAGE = pytest.mark.stage("D1")
 @pytest.mark.case_id("UT-BE-019")
 def test_automation_fifth_failure_auto_pauses_and_releases_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     from management.services.automation import runner as runner
-    from contracts.automation import AutomationRunStatus
+    from contracts.agent.automation import AutomationRunStatus
 
     now = datetime.now(timezone.utc)
     task = {
@@ -66,10 +67,10 @@ def test_automation_fifth_failure_auto_pauses_and_releases_lock(monkeypatch: pyt
         return expires_at > now
 
     monkeypatch.setattr(runner, "_utcnow", lambda: now)
-    monkeypatch.setattr(runner.agent_automation_db, "task_run_transaction", task_run_transaction)
-    monkeypatch.setattr(runner.agent_automation_db, "lease_is_unexpired", lease_is_unexpired)
-    monkeypatch.setattr(runner.agent_automation_db, "update_run", update_run)
-    monkeypatch.setattr(runner.agent_automation_db, "update_task", update_task)
+    monkeypatch.setattr(automation_execution, "task_run_transaction", task_run_transaction)
+    monkeypatch.setattr(automation_execution, "lease_is_unexpired", lease_is_unexpired)
+    monkeypatch.setattr(automation_execution, "update_run", update_run)
+    monkeypatch.setattr(automation_execution, "update_task", update_task)
     instance = runner.AgentAutomationRunner()
     monkeypatch.setattr(instance, "_advance_scheduled_task", lambda task, now: (2, now + timedelta(hours=1), "ACTIVE"))
     instance._finish_run(run, task, AutomationRunStatus.FAILED.value, {"error_message": "boom"})

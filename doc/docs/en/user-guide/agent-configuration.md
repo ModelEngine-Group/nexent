@@ -20,6 +20,8 @@ If you already have a template, use the option to create from a template. To reu
 
 ![Create an agent](./assets/agent-configuration/create-agent.png)
 
+To reuse an existing draft, open **More actions** on the agent’s card or table row in **Agent Configuration**, select **Copy**, and confirm. Open **Greeting and example questions** in the copy to see the saved greeting and questions in their original order.
+
 ## 2. Configure with NL2Agent {#configure-with-nl2agent}
 
 NL2Agent is the agent development assistant on the editing page. Use the chat to describe the agent you want to create or the changes you want to make to an existing configuration.
@@ -91,9 +93,33 @@ Use the **Configuration** panel to review a draft generated with NL2Agent or to 
 | Model & Prompt | Select an available model and write a prompt. |
 | Resources | Add knowledge bases, skills, tools, and collaborative agents as needed. |
 | Conversation Guide | Set the greeting and example questions shown when users open a chat. |
-| Permissions | Choose user groups and set their access permissions. |
+| [Permissions](#agent-access) | Choose who can use or edit the agent. |
 | [Guardrail](#guardrails) | Define matching rules and what happens when they match. |
 | Advanced Settings | Adjust options such as the maximum number of execution steps and the run summary. |
+
+### Set agent permissions {#agent-access}
+
+Expand **Permissions** in the agent editor. A new agent grants **View** to each group the creator belongs to at creation time. For example, if you belong only to Engineering, only Engineering is selected. If you belong to no groups, the agent starts as **Private**.
+
+1. Choose **Selected groups** and check the groups that need access. Keep **View** for groups that use the published agent and choose **Edit** for collaborators who maintain the draft.
+2. Choose **Private** for personal testing or **Everyone in this tenant** to share with the whole tenant. Valid changes save automatically. Reopen the section or refresh to check the saved permissions.
+3. To make the agent available in **Agent Chat**, [publish a version](#debug-and-publish) and ask a colleague to start a chat from their account.
+
+The example shows a private agent just after switching to **Selected groups**. Opening the list alone keeps the previous access in place. Select at least one group to save the change.
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/agent-configuration/agent-access.png" alt="Permissions in the agent editor with Selected groups open and no groups checked yet" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="346" y="243" width="295" height="37" rx="3" />
+    <rect x="346" y="282" width="590" height="162" rx="3" />
+  </svg>
+</figure>
+
+**What can colleagues use through the agent?**
+
+- During a chat, the agent can call its bound MCP tools and skills. To select these resources in another agent or change them, check [MCP service and skill access](./resource-repository/overview#access) separately.
+- Retrieval also checks the caller's knowledge base access. If a colleague can chat but cannot retrieve a document, grant their group **View** under [knowledge base access permissions](./knowledge-configuration#set-access-permissions) and try the same question again.
+- When changing the model, an editor can only select a [model they can use](./model-configuration#model-access).
 
 ### Write the prompt
 
@@ -105,10 +131,10 @@ To connect a model to Nexent, see [Model Configuration](./model-configuration.md
 
 ### Choose resources
 
-- **Knowledge bases** provide reference material the agent can retrieve. Upload documents, wait until they are ready, then link the knowledge base to the agent. See [Knowledge Configuration](./knowledge-configuration.md).
+- **Knowledge bases** provide information the agent can use in its answers. Add a knowledge base in **Knowledge base management** and test retrieval. See [Built-in knowledge base configuration](./knowledge-configuration.md) or [Configure AIDP knowledge base retrieval](./agent-configuration/aidp-retrieval.md).
 - **Skills** describe the steps and requirements for carrying out a type of task.
 - **Tools** perform specific actions. Under **Tools**, click **Add a tool** and choose a built-in tool from **Local Tools** or a connected tool from **MCP Service**. Fill in the required parameters and use the tool configuration dialog to test the tool. See [Built-in Tools](./local-tools/index.md) and [MCP Integration](../integration/integration-in/mcp.md).
-- **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-external.md).
+- **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-configuration.md#a2a-client).
 
 ![Agent resources and the Add Tool dialog](./assets/agent-configuration/agent-edit-resource.png)
 
@@ -152,7 +178,7 @@ To compare models, switch to comparison mode, choose a model on each side, and s
 ### Publish a version
 
 1. Confirm that the draft passes debugging and review who can use it.
-2. Click **Publish** in the upper-right corner, fill in the version information, and confirm. To make the agent callable via A2A, enable **Publish as A2A Agent** in the advanced settings.
+2. To make the agent callable via A2A, select **Enable A2A** under **Advanced settings**. Click **Publish** in the upper-right corner, fill in the version information, and confirm.
 3. After publication, open the publishing page to find the link for trying the agent, the API call example, and A2A connection information. You can continue editing and debugging the draft before publishing another version.
 4. Open [Version Management](#version-management) to compare or roll back historical versions.
 
@@ -176,7 +202,7 @@ On the editing page, click the **Version Management** icon next to **Publish** t
 
 After publishing, open the menu in the upper-right corner of the agent's card in **Agent Configuration**.
 
-- To list the current published version, choose the listing action, upload the required icon, add up to five tags and a description if needed, and submit the request. Check its review status in the [Agent Repository](./resource-repository/agent-repository.md).
+- To list the current published version, choose **Apply to list**, upload the required icon, add up to five tags and a description if needed, and submit the request. Check its review status in the [Review center](./resource-management#repository-review).
 - To evaluate the current published version, choose **Evaluate**. For the workflow, see [Agent Evaluation](./evaluation.md).
 
 ## 5. Use the agent {#use-agent}
@@ -210,8 +236,8 @@ The API streams conversation events over SSE. To continue an existing conversati
 
 #### Call through A2A
 
-1. Enable **Publish as A2A Agent** when publishing, then copy the Agent Card URL from the A2A section of the publishing page. If the page shows a relative path, prepend the Northbound service address.
-2. Read the Agent Card to discover the agent's capabilities, supported protocols, and endpoints. You can also [add it as an external A2A agent](./a2a-external.md) in another Nexent deployment and use it as a collaborative agent.
+1. Select **Enable A2A**, publish the agent, then copy the Agent Card URL from **A2A access** on the publishing page. If the page shows a relative path, prepend the Northbound service address.
+2. Read the Agent Card to discover the agent's capabilities, supported protocols, and endpoints. Another Nexent deployment can [discover the agent by its URL](./a2a-configuration.md#discover-by-url).
 3. Include `Authorization: Bearer YOUR_API_KEY` when sending a message. With REST, use `POST /nb/a2a/{endpoint_id}/message:send` or use `message:stream` for a streaming response. With JSON-RPC, use `POST /nb/a2a/{endpoint_id}/v1` and call `SendMessage` or `SendStreamingMessage`.
 
 The following synchronous REST example sends a text message. Replace the hostname and API key, and use the endpoint ID shown on the publishing page.
@@ -223,4 +249,4 @@ curl 'https://nexent.example.com/nb/a2a/YOUR_ENDPOINT_ID/message:send' \
   -d '{"message":{"role":"user","parts":[{"text":"YOUR_QUERY"}]}}'
 ```
 
-For publishing options and additional endpoints, see [Publish as an A2A Agent](../integration/integration-out/agents-publish.md#publish-as-a2a).
+For publishing steps, authentication, and examples for both protocols, see [A2A Configuration](./a2a-configuration.md#a2a-server).

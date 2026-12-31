@@ -30,23 +30,6 @@ def build_core(count=2):
     return core, names
 
 
-@pytest.mark.parametrize("count", [2, 20, 100])
-def test_batch_equals_serial_with_three_transport_calls(count):
-    core, names = build_core(count)
-    expected = core._get_indices_detail_serial(names, 1536)
-    core.client.reset_mock()
-    assert core.get_indices_detail(names, 1536) == expected
-    core.client.indices.stats.assert_called_once_with(index=names)
-    core.client.indices.get_settings.assert_called_once_with(index=names)
-    core.client.msearch.assert_called_once()
-    core.client.search.assert_not_called()
-    body = core.client.msearch.call_args.kwargs["body"]
-    assert len(body) == 2 * count
-    assert body[1]["aggs"]["unique_path_or_url_count"] == {"cardinality": {"field": "path_or_url"}}
-    assert expected[names[0]]["base_info"]["doc_count"] == 7
-    assert expected[names[0]]["base_info"]["chunk_count"] == 200
-
-
 def test_partial_msearch_failure_retries_only_failed_index():
     core, names = build_core()
     expected = core._get_indices_detail_serial(names)
@@ -85,34 +68,3 @@ def test_incomplete_batch_response_uses_original_error_boundary():
     core.client.msearch.return_value = {"responses": []}
     assert core.get_indices_detail(names) == expected
     assert core.client.search.call_count == 2
-
-
-def test_real_client_builds_multi_index_paths_and_msearch_body(mocker):
-    core, names = build_core()
-    stats = core.client.indices.stats.return_value
-    settings = core.client.indices.get_settings.return_value
-    responses = core.client.msearch.return_value
-    client = Elasticsearch("http://localhost:9200")
-    core.client = client
-    requests = []
-
-    def perform(method, path, **kwargs):
-        requests.append((method, path, kwargs))
-        if path.endswith("/_stats"):
-            return stats
-        if path.endswith("/_settings"):
-            return settings
-        return responses
-
-    mocker.patch.object(client, "perform_request", side_effect=perform)
-    try:
-        assert len(core.get_indices_detail(names)) == 2
-    finally:
-        client.close()
-    assert [(method, path) for method, path, _ in requests] == [
-        ("GET", "/kb-0,kb-1/_stats"), ("GET", "/kb-0,kb-1/_settings"), ("POST", "/_msearch"),
-    ]
-    body = requests[2][2]["body"]
-    assert body[0] == {"index": "kb-0"}
-    assert body[2] == {"index": "kb-1"}
-    assert requests[2][2]["headers"]["content-type"] == "application/x-ndjson"

@@ -67,7 +67,7 @@ vi.mock("@/hooks/model/useInferenceFieldSpecs", () => ({
   useInferenceFieldSpecs: () => ({ specs: mocks.specs }),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: null }),
+  useAuthorizationContext: () => ({ user: null, hasPermission: () => true }),
 }));
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({ isSpeedMode: true }),

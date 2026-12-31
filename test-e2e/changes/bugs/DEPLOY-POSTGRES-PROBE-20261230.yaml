@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-POSTGRES-PROBE-20261230
+  change_type: bugfix
+  bug_id: DEPLOY-POSTGRES-PROBE-20261230
+  title: Use the PostgreSQL container's connection settings during Docker upgrades
+  description: Pass the configured role and database to every PostgreSQL readiness probe.
+  observed_behavior: pg_isready can succeed while PostgreSQL logs a failed connection to the default role or database on each retry.
+  expected_behavior: A ready instance with valid container settings accepts repeated probes without connection errors. An unavailable server still triggers retries.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: The wrapper tests replace the platform script. DEPLOY-UPGRADE-D5-001 checks overall upgrade readiness but does not inspect PostgreSQL connection failures.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [DEPLOY-UPGRADE-D5-002]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve the container's role and database as separate arguments even when host settings differ and the database name contains spaces.
+    - Propagate a nonzero readiness result to the upgrade wait loop.
+    reason: Controlled Docker and pg_isready commands expose argument expansion and exit status independently of server logs.
+    test_selectors:
+    - test/backend/deploy/test_workbench_publication.py::test_docker_upgrade_probes_container_database
+  notes: >-
+    nexent-doc/docs/Developing/deploy-unified-upgrade/design.md, F-173-RULE-15, deployment.
+    The isolated probe regression needs only a disposable PostgreSQL container, independent of the
+    exclusive full-stack upgrade and rollback scenario. No SQL, configuration or migration changes.

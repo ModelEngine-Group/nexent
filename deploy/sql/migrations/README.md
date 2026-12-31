@@ -24,9 +24,13 @@ Cascading re-apply:
   tripped until the end of the deployment. A subsequent deployment with no
   changed files starts with a clean cascade flag.
 - Deployment bootstrap runs `deploy/sql/init.sql` before the version migrations.
-  Config startup checks the recorded checksums for the init file and all version
-  migrations under the migration lock. When they are current, Config skips the
-  entire SQL plan. Otherwise it runs init and the applicable version migrations.
+  For legacy Supabase upgrades the Management worker runs this plan and imports
+  accounts at sections 001 through 010 of the v2.9.0 bundle. Earlier migrations
+  still have access to the original membership fields. The execution copy
+  preserves the order and the ledger uses the original bundle checksum.
+  Workbench bootstrap checks the init and version checksums under the migration
+  lock. When they are current it skips the SQL plan. Otherwise it runs init
+  and the applicable version migrations. Config and Runtime wait for completion.
   The init file does not participate in the cascade. Keep its statements idempotent.
 
 Keep migration SQL idempotent because changing an existing file causes it to run
@@ -50,8 +54,54 @@ the released `v2.8.0_001_a2a_ssl_verify.sql` and
 order). Environments that already applied those two hotfixes replay their
 idempotent sections once inside the bundle; the statements are guarded and
 safe to re-run.
-Newer migrations remain separate until their minor-version history is
-consolidated.
+
+`v2.10.0_merged_migrations.sql` consolidates the 54 main-database migrations
+left separate after the v2.9.0 bundle, including the later v2.9.0 knowledge
+migrations, v2.9.1 and v2.9.2 migrations, and
+`v2.10_021_tool_display_text.sql` followed by
+`v2.10_022_tool_description_i18n.sql`. Both are embedded source sections of the
+v2.10.0 bundle; they are not separate migrations to run alongside it. The final
+section moves localized descriptions to the tool catalog and retires the old
+display-text table, in the original deployment order. All 54 standalone source files are
+removed from this directory. Their names in the bundle identify the original
+sources, not additional files required for deployment.
+
+The business SQL statements and the version-aware relative order of the 54
+included sources are preserved, with original filenames and SHA-256 checksums
+recorded at each section. Repeated leading copyright lines are
+omitted. The `\ir v2.9.1_004_review_preflight.sql` directive in the resource
+review submission migration is expanded into the original referenced SQL at
+that exact position, between explicit include markers. This preserves the
+transaction, repository locks, import flag and execution order while removing
+the dependency on the deleted source file. Source SHA-256 values identify the
+original files before this expansion. Removing the superseded source files
+avoids scheduling both the standalone migrations and their consolidated bundle.
+The review preflight ledger predicates additionally accept completed v2.10.0
+bundle receipts and logical stage markers while retaining all legacy migration
+IDs and applied/baselined status checks. `__once_obsolete_skill_listings_retired_v1`
+is recorded after the retirement statements finish; `__once_resource_review_import_v1`
+is recorded inside the review-import transaction before its commit. These markers
+allow retries after a later section fails, before the whole bundle receives its
+receipt, and preserve already settled review decisions. A failed review import
+rolls its completion marker back with its review rows. Neither marker creates
+historical source-file receipts. These ledger-only compatibility additions are
+the other exception to retaining source statements verbatim; the source hashes
+continue to identify the original files.
+
+Earlier release bundles, initialization SQL and the separate
+Ops migration directory remain unchanged.
+
+An existing installation applies the new v2.10.0 bundle once, even if it already
+recorded some or all of the individual source migrations. Historical ledger
+entries remain intact; the new bundle has its own migration ID and checksum.
+An unchanged subsequent deployment skips the bundle under the existing runner
+rules. The runner still renders the legacy permission seed guard inside the
+bundle, preserving its historical ledger checks. Supabase review preflight
+extracts only its original read-only source section from the new bundle.
+
+Migrations added after this v2.10.0 consolidation remain separate until a later
+release consolidation. This does not refer to the 54 sources already embedded
+in the v2.10.0 bundle, including `v2.10_021_tool_display_text.sql`.
 
 For the v2.9.0 release, the resource denylist section in
 `v2.9.0_merged_migrations.sql` follows the runtime replica and system configuration
@@ -87,4 +137,8 @@ take a long time on large merges. Use a new versioned file (for example
 
 The unified Agent prompt migrations are included in `v2.8.0_merged_migrations.sql` in this order: Agent section consolidation, frozen marketplace JSON consolidation, and physical `duty_prompt` to `prompt` rename. Each section is included once, with no separate migration files. The historical `v2.7.0_merged_migrations.sql` remains unchanged.
 
-Before running application SQL against a historical authentication database, follow the [account migration runbook](../tools/supabase_to_postgres/README.md). It owns the Python-before-SQL cutover sequence and troubleshooting.
+For a legacy Supabase database, use the deployment wrapper described in the
+[account migration runbook](../tools/supabase_to_postgres/README.md). It prepares
+the source before running application SQL and imports credentials during the
+v2.9.0 migration. Running the account sections separately on v2.4.0 would drop
+the membership email column before the v2.5.0 index uses it.

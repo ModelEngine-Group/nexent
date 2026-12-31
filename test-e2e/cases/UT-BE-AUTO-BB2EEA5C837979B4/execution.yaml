@@ -4,4 +4,4 @@ implementations:
 - framework: pytest
   file: test.py
   selector: UT-BE-AUTO-BB2EEA5C837979B4
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Rebased on the current persistent KnowledgeDeletionJournal (the Data Process retirement removed the Redis document fence); the case-local pytest uses in-memory SQLite through the real management_knowledge_deletions records port.

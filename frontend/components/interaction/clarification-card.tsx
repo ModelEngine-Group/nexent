@@ -109,6 +109,8 @@ export function ClarificationCard({
   submitted = false,
   rowLayout = false,
   draftKey,
+  onCancel,
+  cancelLabel,
 }: {
   title: string;
   description: string;
@@ -126,6 +128,8 @@ export function ClarificationCard({
   submitted?: boolean;
   rowLayout?: boolean;
   draftKey?: string;
+  onCancel?: () => void;
+  cancelLabel?: string;
 }) {
   const reactId = useId();
   const [draft] = useState(() => {
@@ -276,6 +280,17 @@ export function ClarificationCard({
               <div className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
                 {footerHint}
               </div>
+            ) : null}
+            {onCancel && !isSubmitted ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isLocked || submitDisabled}
+                onClick={onCancel}
+              >
+                {cancelLabel}
+              </Button>
             ) : null}
             <Button
               type="button"

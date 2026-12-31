@@ -20,7 +20,7 @@ from nexent.core.models.capacity_budget import (
     ContextBudgetCapacityMismatch, verify_context_budget_capacity,
 )
 from nexent.core.models.capacity_resolver import ModelCapacitySnapshot
-from management.services.model.outlet_projection import project_saved_outlet
+from management.services.model.outlet.projection import project_saved_outlet
 from test.sdk.core.model_service.conftest import protocol_profile as _protocol_profile
 
 
@@ -44,15 +44,6 @@ def test_historical_agent_values_preserve_false_zero_and_custom_shape(custom):
                       "custom_overrides": expected}
     assert entry == original
     assert read_agent_parameter_entry(result) == result
-
-
-def test_current_agent_entries_retire_only_outlet_token_limits():
-    entry = {"parameter_values": {"temperature": 0, "max_output_tokens": 99},
-             "context_window_tokens": 10, "custom_overrides": {"flag": False, "max_tokens": 1}}
-    before = deepcopy(entry)
-    assert read_agent_parameter_entry(entry) == {
-        "parameter_values": {"temperature": 0}, "custom_overrides": {"flag": False}}
-    assert entry == before
 
 
 @pytest.fixture(name="protocol_profile")

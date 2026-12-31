@@ -76,7 +76,7 @@ def test_run_skill_script_source_auth_and_shell_guard():
     ws_message = no_backend_tool.execute('allowed-skill', 'outputs/analyze.py', None, source='workspace')
     assert ws_message.startswith('[UnexpectedError]')
     assert 'RuntimeError' in ws_message
-    assert 'Workspace scripts require an available Docker sandbox execution backend' in ws_message
+    assert 'Workspace scripts require an available sandbox execution backend' in ws_message
     no_backend_tool.skill_manager.run_skill_script.assert_not_called()
 
     pip_code = '''import subprocess, sys

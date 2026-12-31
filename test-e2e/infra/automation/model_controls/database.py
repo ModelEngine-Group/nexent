@@ -2,6 +2,7 @@
 
 """Disposable PostgreSQL storage with real product queries and configuration."""
 
+import importlib
 import sys
 from contextlib import contextmanager
 from uuid import uuid4
@@ -10,8 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import event
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from infrastructure import agent_model_config
-from management.services.model import run_bindings
+from tools.snapshot import model_bindings as agent_model_config
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb import client
 from infrastructure.system_configuration.models import SystemConfiguration
@@ -20,11 +20,15 @@ from model_controls.api import CAPABILITY, BUDGET
 
 
 @contextmanager
-def database_fixture(monkeypatch, provider):
+def database_fixture(monkeypatch, provider, *, base_engine=None):
     schema = "model_controls_test_" + uuid4().hex
     tenant = "model-controls-" + uuid4().hex
     owner = "model-control-owner-" + uuid4().hex
-    engine = client.db_client.engine.execution_options(schema_translate_map={"nexent": schema})
+    if base_engine is None:
+        base_engine = client.db_client.engine
+    # Register the table used by the lazily imported conversation projection writer.
+    importlib.import_module("infrastructure.rdb.conversation_memory_completion")
+    engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     def rewrite_schema(connection, cursor, statement, parameters, context, executemany):
         # Product text queries need the same isolation as ORM-compiled queries.
         return statement.replace('"nexent".', f'"{schema}".').replace("nexent.", schema + "."), parameters
@@ -52,21 +56,29 @@ def database_fixture(monkeypatch, provider):
         if existing is not None:
             yield existing
             return
-        with Session(engine) as session, session.begin():
+        # Match product sessions, including repositories that commit and then read back rows.
+        with Session(engine) as session:
             yield session
+            session.commit()
 
     original_session = client.get_db_session
     # Conversation DAC resolves this table lazily; load it before session routing.
-    import importlib
-    for module_name in ("management.db.identity.user_tenant", "management.db.model.outlets", "management.db.conversation.model_preferences"):
+    for module_name in ("management.db.identity.user_tenant", "infrastructure.rdb.outlets", "management.db.conversation.model_preferences"):
         importlib.import_module(module_name)
     for name, module in list(sys.modules.items()):
         if name.startswith(("management.db.", "infrastructure.rdb.")) and getattr(module, "get_db_session", None) is original_session:
             monkeypatch.setattr(module, "get_db_session", sessions)
     monkeypatch.setattr(client, "get_db_session", sessions)
-    for module in (agent_model_config, run_bindings):
-        monkeypatch.setattr(module, "_resolve_reasoning_capability",
-                            lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
+    # Record-store consumers own a short-lived engine in production. Borrow the
+    # schema-bound fixture connection pool without disposing it after each call.
+    from infrastructure.rdb import model_invocation, model_metadata
+
+    borrowed = engine.execution_options()
+    monkeypatch.setattr(borrowed, "dispose", lambda: None)
+    for module in (model_invocation, model_metadata):
+        monkeypatch.setattr(module, "record_engine", lambda context: borrowed)
+    monkeypatch.setattr(agent_model_config, "_resolve_reasoning_capability",
+                        lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
 
     models = {}
     try:
@@ -127,7 +139,7 @@ def database_fixture(monkeypatch, provider):
             session.add(db_models.AgentRelation(parent_agent_id=agent_id, selected_agent_id=child.agent_id,
                                                 selected_agent_version_no=0, version_no=0, tenant_id=tenant,
                                                 created_by=owner, updated_by=owner))
-            from management.services.agent.system import system_agent_provider
+            from management.services.agent.system.provider import system_agent_provider
             for offset, system_key in enumerate((system_agent_provider.system_key, "nl2agent_main", "nl2skill_main")):
                 for version in (0, 1):
                     session.add(db_models.AgentInfo(
@@ -150,7 +162,7 @@ def database_fixture(monkeypatch, provider):
                                                  api_key="fixture-key", connect_status="available",
                                                  created_by=owner, updated_by=owner))
         yield {"schema": schema, "tenant": tenant, "owner": owner, "models": models,
-               "agent_id": agent_id, "sessions": sessions, "engine": engine}
+               "agent_id": agent_id, "sessions": sessions, "engine": engine, "borrowed_engine": borrowed}
     finally:
         # Imports performed during a callback must not retain this schema's session factory.
         for name, module in list(sys.modules.items()):

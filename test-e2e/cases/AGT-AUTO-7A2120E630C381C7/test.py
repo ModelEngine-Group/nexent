@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from urllib.parse import quote
 
 import pytest
 import pytest_asyncio
@@ -43,14 +44,22 @@ async def aidp_dev_group(tenant_a_admin, tenant_a_dev):
     assert_status(created, 201)
     group_id = int((created.json().get('data') or {})['group_id'])
     register_owned_http(tenant_a_admin, 'owned_groups', group_id, f'/groups/{group_id}')
+    member_path = f"/groups/{group_id}/members/{quote(str(tenant_a_dev.user_id), safe='')}"
+    member_added = False
     try:
         async with client('config', token=tenant_a_admin.access_token) as api:
             added = await api.post(f'/groups/{group_id}/members', json={'user_id': tenant_a_dev.user_id})
         assert_status(added, 200)
+        member_added = True
+        register_owned_http(tenant_a_admin, 'owned_group_memberships', group_id, member_path)
         register_asset('groups', 'aidp_dev_group', group_id, owner_case_id=CASE_ID)
         yield
     finally:
         async with client('config', token=tenant_a_admin.access_token) as api:
+            if member_added:
+                removed = await api.delete(member_path)
+                assert_status(removed, (200, 404))
+                mark_asset_state('owned_group_memberships', str(group_id), 'DELETED')
             deleted = await api.delete(f'/groups/{group_id}')
         assert_status(deleted, (200, 404))
         mark_asset_state('owned_groups', str(group_id), 'DELETED')

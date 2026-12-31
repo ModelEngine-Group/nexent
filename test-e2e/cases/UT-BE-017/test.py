@@ -23,7 +23,7 @@ STAGE = pytest.mark.stage("D1")
 @STAGE
 @pytest.mark.case_id("UT-BE-017")
 def test_a2a_security_requirement_maps_credentials_to_wire_parts() -> None:
-    from management.services.agent.a2a.catalog import A2AClientService, AgentCallError
+    from management.services.a2a.catalog import A2AClientService, AgentCallError
 
     service = object.__new__(A2AClientService)
     agent = {

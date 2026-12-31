@@ -59,7 +59,7 @@ patch('nexent.storage.storage_client_factory.create_storage_client_from_config',
 patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None).start()
 patch('infrastructure.object_storage.client.MinioClient', return_value=minio_client_mock).start()
 
-from management.services.knowledge_base.summary import summarize_cluster, merge_cluster_summaries
+from management.services.knowledge_base.summary.generate import summarize_cluster, merge_cluster_summaries
 
 
 class TestClusterSummarization:
@@ -73,6 +73,20 @@ class TestClusterSummarization:
         assert summary is not None
         assert isinstance(summary, str)
         assert 'Cluster Summary' in summary or 'Based on' in summary
+
+    def test_summarize_cluster_does_not_return_model_errors_as_content(self):
+        class MockUpstreamError(Exception):
+            pass
+
+        with patch(
+            "management.services.knowledge_base.summary.generate.invoke_chat_prompt_in_worker",
+            side_effect=RuntimeError("model unavailable"),
+        ), patch(
+            "management.services.knowledge_base.summary.generate.RuntimeUpstreamError",
+            MockUpstreamError,
+        ):
+            with pytest.raises(RuntimeError, match="model unavailable"):
+                summarize_cluster(["Summary"], model_id=1, tenant_id="tenant", user_id="user")
     
     def test_merge_cluster_summaries(self):
         """Test merging cluster summaries"""

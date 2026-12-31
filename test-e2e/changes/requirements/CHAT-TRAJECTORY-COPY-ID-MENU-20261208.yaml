@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-COPY-ID-MENU-20261208
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-COPY-ID-MENU-20261208
+  title: 从回复的更多菜单复制会话 ID
+  description: 在普通智能体对话与工作台的回复菜单补充复制当前已保存会话 ID 的入口。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-ID-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 顶部和回复菜单均可复制纯数字 ID，并沿用成功及失败提示。
+    - 菜单复制随已保存会话切换更新，未保存或无效 ID 时不显示菜单项。
+    reason: 组件测试验证共享剪贴板行为及菜单选择，浏览器旅程验证工作台和普通对话的真实回复菜单。
+    test_selectors:
+    - frontend/tests/component/conversationToolbar.test.tsx
+  notes: >-
+    责任域为可观测性，沿用 CHAT-TRAJECTORY-ID-D4-001 的独占浏览器和受控会话响应。
+    两条工作台历史和一条普通智能体历史使用用例自己的完成回复，退出回收上下文、路由及剪贴板权限。

@@ -35,7 +35,7 @@ def test_ops_deployed_start_and_restart(tmp_path, deployment):
     """Execute deployment arguments through the real wrapper, then restart."""
     repo = Path(__file__).resolve().parents[3]
     if deployment == 'compose':
-        source = repo / 'deploy/docker/compose/docker-compose-ops.yml'
+        source = repo / 'deploy/docker/compose/docker-compose.yml'
         command = yaml.safe_load(source.read_text(encoding='utf-8'))['services']['nexent-ops']['entrypoint']
     else:
         helm = shutil.which('helm')
@@ -128,38 +128,24 @@ import sys
 
 class BusinessImportGuard(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        allowed_base_imports = {
-            'management', 'management.db', 'management.utils',
-            'management.utils.exception_handlers', 'management.utils.request_context',
-            'management.utils.account_passwords',
-            'management.utils.serialization',
-            'management.configuration',
-            'management.api', 'management.api.permission',
-            'management.api.permission.ops_access', 'management.services.permission.ops_access',
-            'management.services.configuration', 'management.services.configuration.resource_denylist',
-        }
         allowed_redis_imports = {
             'infrastructure.redis', 'infrastructure.redis.run_state',
             'infrastructure.redis.stream_replay',
         }
-        allowed_shared_import = (
-            fullname in allowed_base_imports
-            or fullname.startswith('management.db.')
-            or fullname.startswith('management.services.permission.identity')
-            or fullname in {'management.services', 'management.services.permission'}
-            or fullname.startswith('infrastructure.system_configuration.')
-            or fullname == 'nexent' or fullname.startswith('nexent.')
-        )
-        if not allowed_shared_import and fullname.split('.')[0] in {
-            'management', 'runtime', 'nexent', 'elasticsearch', 'minio', 'supabase',
+        if fullname.split('.')[0] in {
+            'management', 'runtime', 'elasticsearch', 'minio', 'supabase',
         }:
             raise RuntimeError('Forbidden business import: ' + fullname)
         if (
             fullname.startswith('infrastructure.')
             and fullname not in allowed_redis_imports
+            and fullname not in {
+                'tools.nl2agent.binding_facts', 'tools.nl2agent.installable_catalog',
+                'permission.authorization.tool_access',
+            }
             and not fullname.startswith((
-                'infrastructure.rdb', 'infrastructure.system_configuration', 'infrastructure.trace',
-                'infrastructure.skill_execution',
+                'infrastructure.rdb', 'infrastructure.system_configuration', 'nexent.monitor.trajectory',
+                'tools.skill.execution',
             ))
         ):
             raise RuntimeError('Forbidden business import: ' + fullname)
@@ -183,7 +169,7 @@ if sys.platform == 'win32':
     platform.uname()
 sys.meta_path.insert(0, BusinessImportGuard())
 sys.addaudithook(audit)
-runpy.run_module('backend.http.ops_service', run_name='__main__')
+runpy.run_module('ops.launcher', run_name='__main__')
 '''
     opener = build_opener(ProxyHandler({}))
     for attempt in range(2):
@@ -213,12 +199,15 @@ runpy.run_module('backend.http.ops_service', run_name='__main__')
                     assert response.status == 200
                     schema = json.load(response)
                     assert schema['info']['title'] == 'Nexent Operations API'
-                    assert set(schema['paths']) == {
+                    paths = schema['paths']
+                    assert set(paths) == {
                         '/system_configurations', '/system_configurations/recommendations',
                         '/system_configurations/resource_denylist',
+                        '/system_configurations/sandbox_network_allowlist',
                         '/ops/authorization', '/ops/resources', '/ops/scope',
                         '/trajectory/imports', '/trajectory/imports/{import_id}',
                     }
+                    assert set(paths['/system_configurations/sandbox_network_allowlist']) == {'get', 'put'}
                 try:
                     opener.open(f'http://127.0.0.1:{port}/system_configurations', timeout=2)
                     raise AssertionError('Anonymous configuration query must be rejected')

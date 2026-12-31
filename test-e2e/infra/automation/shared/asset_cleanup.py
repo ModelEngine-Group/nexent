@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from shared.asset_registry import all_registered_assets, mark_asset_state, runtime_dir
 from shared.auth import sign_in
 from shared.config import load_yaml
@@ -79,6 +81,56 @@ async def _delete_partial_evaluation_runs(api: Any, *, assets: dict[str, Any],
     return deleted
 
 
+INDEX_DELETE_TIMEOUT = 180
+INDEX_POLL_INTERVAL = 2
+
+
+async def confirm_index_deletion(api, path, response, record=None):
+    """Confirm a deferred DELETE for the caller's exact owned index."""
+    if record is None:
+        record = {}
+    payload = response.json()
+    knowledge_id = payload.get("knowledge_id")
+    if payload.get("status") != "pending" or type(knowledge_id) is not int or knowledge_id <= 0:
+        raise RuntimeError("Invalid knowledge deletion receipt")
+    record["knowledge_id"] = knowledge_id
+    deadline = time.monotonic() + INDEX_DELETE_TIMEOUT
+    for attempt in range(1 + INDEX_DELETE_TIMEOUT // INDEX_POLL_INTERVAL):
+        if attempt:
+            await asyncio.sleep(min(INDEX_POLL_INTERVAL, max(0, deadline - time.monotonic())))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        record["deletion_polls"] = attempt + 1
+        try:
+            status = await asyncio.wait_for(
+                api.get(f"{path}/deletion", params={"knowledge_id": knowledge_id}), remaining)
+        except (httpx.TransportError, asyncio.TimeoutError) as exc:
+            record["deletion_lookup_error"] = type(exc).__name__
+            continue
+        record["deletion_http_status"] = status.status_code
+        if status.status_code in (502, 503, 504):
+            continue
+        if status.status_code != 200:
+            raise RuntimeError("Knowledge deletion lookup failed")
+        receipt = status.json()
+        state = receipt.get("status")
+        record["deletion_status"] = state
+        if receipt.get("phase"):
+            record["deletion_phase"] = receipt["phase"]
+        if state == "success":
+            return
+        # The worker retries blocked file cleanup every 15s. Poll the original
+        # receipt only, without resubmitting DELETE or accepting an HTTP 403.
+        if state == "blocked" and receipt.get("reason") in {"authorization", "file_cleanup", "reconciliation"}:
+            record["deletion_block_reason"] = receipt["reason"]
+            continue
+        if state != "pending":
+            raise RuntimeError("Knowledge deletion did not succeed")
+    record["deletion_timeout_seconds"] = INDEX_DELETE_TIMEOUT
+    raise TimeoutError(f"Knowledge deletion still {record.get('deletion_status', 'unconfirmed')}")
+
+
 async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     identities: dict[str, Any] = {}
@@ -111,13 +163,17 @@ async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -
             priority = 9
         elif path.startswith("/agent-evaluations/"):
             priority = 0
+        elif _section == 'owned_skill_listings':
+            priority = 1  # Unpublish before the author deletes the source Skill.
+        elif _section == 'agents' and _key == 'relationship_parent_id':
+            priority = 1  # Release pinned child versions before deleting the child agents.
         elif path.startswith("/evaluation-sets/"):
             priority = 1
         elif path.startswith("/evaluators/"):
             priority = 3
         elif '/documents?' in path and path.startswith('/indices/'):
             priority = -1
-        elif _section == 'tag_values':
+        elif _section in {'tag_values', 'owned_groups'}:
             priority = 4
         elif _section == 'tag_definitions':
             priority = 5
@@ -262,6 +318,15 @@ async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -
                 service = str(cleanup["service"])
                 method = str(cleanup.get("method") or "DELETE").upper()
                 path = str(cleanup["path"])
+                deleting_index = (
+                    service == "config" and method == "DELETE"
+                    and section in {"owned_knowledge", "owned_indices", "owned_knowledge_bases", "knowledge"}
+                    and re.fullmatch(r"/indices/[^/?#]+", path)
+                )
+                if deleting_index:
+                    expected = entry["value"] if section == "knowledge" else key
+                    if path != f"/indices/{expected}":
+                        raise RuntimeError("Unexpected knowledge deletion target")
                 async with client(service, token=identity.access_token) as api:
                     request_options = {"json": cleanup.get("json")}
                     if cleanup.get("params") is not None:
@@ -348,8 +413,11 @@ async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -
                                 if response.status_code != 409:
                                     break
                                 await asyncio.sleep(5)
+                    if deleting_index and response.status_code == 202:
+                        record["http_status"] = 202
+                        await confirm_index_deletion(api, path, response, record)
                 allowed = {int(value) for value in cleanup.get("allowed_statuses", [200, 204, 404])}
-                if response.status_code not in allowed:
+                if response.status_code not in allowed and record.get("deletion_status") != "success":
                     record['http_status'] = response.status_code
                     # A test may already have deleted its owned conversation.
                     # The conversation API maps repeated DELETE to 500. Never accept

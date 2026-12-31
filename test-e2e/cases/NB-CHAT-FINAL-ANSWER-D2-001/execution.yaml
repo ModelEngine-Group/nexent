@@ -11,7 +11,7 @@ acceptance_bindings:
   AC-HEADERS: [test_northbound_answer_modes_match_finalized_history]
   AC-PREVIEW: [test_northbound_answer_modes_match_finalized_history]
 preparation:
-  families: []
+  families: [basic_agent]
   anchors: true
   special_assets: false
   d4_groups: []

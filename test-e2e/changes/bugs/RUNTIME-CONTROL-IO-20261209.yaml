@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: RUNTIME-CONTROL-IO-20261209
+  change_type: bugfix
+  bug_id: RUNTIME-CONTROL-IO-20261209
+  title: Isolate AgentOS stream I/O and batch lease checks
+  description: Protect persistent AgentOS runs during bursts of submissions and subscriptions.
+  observed_behavior: At a burst of 60 chats, 32 prepared runs encountered a full control executor during stop checks, preparation or marking the run active.
+  expected_behavior: Waiting readers do not occupy workers, active peers receive stop even during bursts, and verified terminal events remain replayable.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing transport cases did not hold many real run workers and concurrent journal reads while checking admission, stop and replay.
+  feature_contract_changed: false
+  affected_features:
+    existing: [AOS-TRANSPORT, RUNTIME-REPLICAS, F-126, F-096]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [RUNTIME-CAPACITY-D3-001]
+    modified: [AOS-TRANSPORT-D3-001, AUTO-RUN-D3-001, API-AUTO-7CBDF5C068165594]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Separate Redis subscription and command pools, keep cursor and terminal error behavior, and reconcile cancellation and ownership in batches.
+    - Load model shutdown preferences once under concurrent access and retry after initialization failure.
+    - Switch the Elasticsearch single-volume Deployment to Recreate during install and upgrades.
+    test_selectors:
+    - test/backend/app/test_agentos_prepared_run.py
+    - test/backend/app/test_agentos_async_journal.py
+    - test/backend/runtime/test_prepared_stop_monitor.py
+    - test/backend/database/test_prepared_stop_leases.py
+    - test/sdk/core/model_service/test_outlet_controls.py
+    - test/backend/deploy/test_k8s_persistence.py
+    reason: Unit tests cover races and dependency failures. D3 separately crosses signed HTTP, actual SDK execution, streams and recovery.
+  notes: Runtime owns this change. Reuse the existing signed transport regression and add the concurrency proof using the same persisted-run contract. The existing RUNTIME-ADMISSION-D2-001 exercises the separate multi-replica deployment boundary.

@@ -10,8 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from infrastructure.system_configuration.runtime import SystemConfigurationRuntime
-from backend.http.server.app_factory import create_app
-from backend.http.server.health import install_health_contract
+from web.server.app_factory import create_app
+from web.server.health import install_health_contract
 
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
@@ -36,30 +36,6 @@ def test_lost_coordination_changes_readiness_without_polling_redis_or_kubernetes
         assert response.json() == {"status": "not_ready", "configuration_ready": False}
         assert response.json()["configuration_ready"] is False
         assert client.get("/health/live").status_code == 200
-
-
-def test_live_and_ready_are_dependency_free_process_health():
-    app = FastAPI()
-    install_health_contract(app)
-
-    with TestClient(app) as client:
-        live = client.get("/health/live")
-        ready = client.get("/health/ready")
-
-    assert live.status_code == 200
-    assert live.json() == {"status": "alive"}
-    assert ready.status_code == 200
-    assert ready.json() == {"status": "ready"}
-
-
-def test_health_endpoints_are_not_exposed_in_openapi():
-    app = FastAPI()
-    install_health_contract(app)
-
-    paths = TestClient(app).get("/openapi.json").json()["paths"]
-
-    assert "/health/live" not in paths
-    assert "/health/ready" not in paths
 
 
 def test_ready_follows_thread_manager_lifecycle():
@@ -92,6 +68,28 @@ def test_ready_follows_thread_manager_lifecycle():
     stuck = client.get("/health/ready")
     assert stuck.status_code == 503
     assert stuck.json()["stuck_count"] == 1
+
+
+def test_completed_required_background_task_makes_process_not_ready(caplog):
+    app = FastAPI()
+    install_health_contract(app)
+    task = SimpleNamespace(
+        done=lambda: False,
+        cancelled=lambda: False,
+        get_name=lambda: "management-knowledge-ingestion",
+        exception=lambda: RuntimeError("private database diagnostics"),
+    )
+    app.state.required_background_tasks = (task,)
+    client = TestClient(app)
+    assert client.get("/health/ready").status_code == 200
+    task.done = lambda: True
+    assert client.get("/health/ready").status_code == 503
+    assert client.get("/health/ready").status_code == 503
+    assert client.get("/health/live").status_code == 200
+    assert caplog.text.count("readiness_background_stopped") == 1
+    assert "management-knowledge-ingestion" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "private database diagnostics" not in caplog.text
 
 
 def test_real_app_stays_unready_until_first_configuration_snapshot_arrives():

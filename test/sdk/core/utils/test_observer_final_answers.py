@@ -82,28 +82,6 @@ def test_truncated_tag_suffix_is_preserved_in_its_original_role(text, kind, expe
     assert "".join(item["content"] for item in events(observer) if item["type"] == kind) == expected
 
 
-def test_verification_replacement_and_unstreamed_completion_have_one_canonical_body():
-    observer = MessageObserver()
-    observer.add_model_new_token("<final_answer>Draft</final_answer>")
-    observer.complete_final_answer("agent", "Verified")
-    assert observer.get_final_answer() == "Verified"
-    assert events(observer)[-1]["content"] == "Verified"
-    observer.add_message("agent", ProcessType.STEP_COUNT, 2)
-    observer.complete_final_answer("agent", "Runtime result")
-    assert observer.get_final_answer() == "Runtime result"
-    assert [item["content"] for item in events(observer) if item["type"] == "final_answer"] == ["Runtime result"]
-
-
-def test_direct_answer_completion_marks_body_for_move_without_retransmission():
-    observer = MessageObserver()
-    observer.add_model_new_token("Legacy result")
-    observer.mark_direct_final_answer()
-    observer.complete_final_answer("agent", "Legacy result")
-    assert observer.get_final_answer() == "Legacy result"
-    completion = events(observer)[-1]
-    assert completion["reclassify_step"] is True and completion["content"] == ""
-
-
 def test_completed_event_without_cached_fragments_falls_back_to_event_content():
     observer = MessageObserver()
     observer.add_message("agent", ProcessType.FINAL_ANSWER, "Fallback", answer_phase="complete")

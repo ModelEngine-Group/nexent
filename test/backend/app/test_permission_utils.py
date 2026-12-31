@@ -213,3 +213,70 @@ class TestRequireKnowledgeBaseReadPermission:
         # The message must be preserved byte-for-byte in the detail field.
         assert exc_info.value.detail == custom_message
         assert "没有读取权限" in exc_info.value.detail
+
+
+# ===========================================================================
+# require_knowledge_base_delete_permission
+# ===========================================================================
+
+
+class TestRequireKnowledgeBaseDeletePermission:
+    """Tests for the delete-permission FastAPI adapter."""
+
+    def test_delete_happy_path_forwards_arguments_and_edit_or_creator_rule(self, monkeypatch):
+        """Deletion accepts only an edit or creator permission and forwards the caller unchanged."""
+        calls = []
+
+        def resolve(index_name, user_id, tenant_id, **options):
+            calls.append((index_name, user_id, tenant_id, options))
+            return "CREATOR"
+
+        monkeypatch.setattr(permission_utils, "require_knowledge_base_permission", resolve)
+
+        result = permission_utils.require_knowledge_base_delete_permission(
+            index_name="kb-1", user_id="user-1", tenant_id="tenant-1"
+        )
+
+        assert result is None
+        assert calls == [
+            (
+                "kb-1",
+                "user-1",
+                "tenant-1",
+                {
+                    "accepted_permissions": {permission_utils.PERMISSION_EDIT, permission_utils.CREATOR_PERMISSION},
+                    "error_message": "No permission to modify this knowledge base",
+                    "write_permission": "kb:delete",
+                },
+            )
+        ]
+
+    def test_delete_value_error_maps_to_404(self, monkeypatch):
+        """KB missing in DB -> ValueError -> 404 NOT_FOUND."""
+
+        def raise_missing(*_args, **_kwargs):
+            raise ValueError("Knowledge base 'ghost' not found")
+
+        monkeypatch.setattr(permission_utils, "require_knowledge_base_permission", raise_missing)
+
+        with pytest.raises(HTTPException) as exc_info:
+            permission_utils.require_knowledge_base_delete_permission("ghost", "user-1", "tenant-1")
+
+        assert exc_info.value.status_code == HTTPStatus.NOT_FOUND
+        assert exc_info.value.status_code == 404
+        assert exc_info.value.detail == "Knowledge base 'ghost' not found"
+
+    def test_delete_permission_error_maps_to_403(self, monkeypatch):
+        """User may read but not edit -> PermissionError -> 403 FORBIDDEN."""
+
+        def raise_forbidden(*_args, **_kwargs):
+            raise PermissionError("No permission to modify this knowledge base")
+
+        monkeypatch.setattr(permission_utils, "require_knowledge_base_permission", raise_forbidden)
+
+        with pytest.raises(HTTPException) as exc_info:
+            permission_utils.require_knowledge_base_delete_permission("kb-readonly", "user-2", "tenant-2")
+
+        assert exc_info.value.status_code == HTTPStatus.FORBIDDEN
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail == "No permission to modify this knowledge base"

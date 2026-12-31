@@ -49,28 +49,15 @@ def test_user_context_matches_page_language(language, marker, workspace_label):
     assert workspace == "\n\nRun workspace: /run/1"
 
 
-def test_file_context_keeps_dynamic_values_and_separate_locales():
-    values = {"name": "brief.pdf", "s3_url": "s3://bucket/brief.pdf", "presigned_url": "https://example.test/file"}
-    zh = user_context.render_user_context("zh", "file_with_presigned_url", values)
-    en = user_context.render_user_context("en", "file_with_presigned_url", values)
-    assert "文件名" in zh and "File name" in en
-    assert all(value in zh and value in en for value in values.values())
-
-
-def test_missing_runtime_value_is_an_error():
-    with pytest.raises(Exception):
-        user_context.render_user_context("zh", "workspace_note", {})
-
-
 @pytest.mark.parametrize("language", ["en", "zh"])
-@pytest.mark.parametrize("role", ["agent_worker", "agent_manager"])
-def test_workspace_instructions_are_owned_by_system_section(language, role):
-    guidance = package.load_prompt(language, f"agent/{role}")["system_sections"]["sandbox_workspace_guidance"]
+def test_workspace_instructions_are_owned_by_system_section(language):
+    guidance = package.load_prompt(language, "agent/execution_environment")["sandbox_workspace_guidance"]
     assert "Run workspace:" in guidance
     assert "inputs" in guidance and "outputs" in guidance
-    skills = package.load_prompt(language, f"agent/{role}")["system_sections"]["skill_usage"]
-    assert 'run_skill_script(source="workspace")' in skills
-    assert "outputs/<" in skills
+    skills = package.load_prompt(language, "agent/common_system")["system_sections"]["skill_usage"]
+    assert ("workspace source" if language == "en" else "工作区来源") in skills
+    assert "outputs/" in skills
+    assert "run_skill_script(" not in skills
     assert 'subprocess.run([sys.executable, "-m", "pip", "install", "python-docx"], check=True)' in guidance
     assert "shell=True" not in guidance
     delegated = user_context.render_user_context(language, "delegated_workspace", {
@@ -90,7 +77,10 @@ def test_time_follows_request_and_precedes_workspace(language, marker):
 @pytest.mark.parametrize("language", ["en", "zh"])
 @pytest.mark.parametrize("role", ["agent_worker", "agent_manager"])
 def test_updated_execution_and_code_rules(language, role):
-    sections = package.load_prompt(language, f"agent/{role}")["system_sections"]
+    code = package.load_prompt(language, "cores/smolagents/chat")
+    sections = code["system_sections"]
+    if role == "agent_worker":
+        sections.update(code["worker_sections"])
     norms = sections["code_norms"]
     flow = sections["execution_flow"]
     assert "<code>...</code>" in norms and "```python" in norms
@@ -98,9 +88,8 @@ def test_updated_execution_and_code_rules(language, role):
     assert "`print()`" in norms
     assert "simple Python" not in flow and "用简单的Python编写代码" not in flow
     assert "Multiple code blocks" not in norms and "多个代码块" not in norms
-    assert "skill-creator" not in sections["sandbox_workspace_guidance"]
+    workspace = package.load_prompt(language, "agent/execution_environment")["sandbox_workspace_guidance"]
+    assert "skill-creator" not in workspace
     policy = package.load_prompt(language, "agent/automation_tool_policy")["policy"]
-    assert "`final_answer`" not in policy
-    assert "<final_answer>...</final_answer>" in policy
-    assert "<code>" in policy and "</code>" in policy
-    assert "result = create_scheduled_task_proposal(request_text=" in policy
+    assert "create_scheduled_task_proposal" in policy and "request_text" in policy
+    assert not any(token in policy for token in ("<final_answer>", "<code>", "print("))

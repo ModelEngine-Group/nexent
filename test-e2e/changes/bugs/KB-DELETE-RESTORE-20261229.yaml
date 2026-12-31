@@ -1,0 +1,46 @@
+schema_version: '1.0'
+change:
+  change_id: KB-DELETE-RESTORE-20261229
+  change_type: bugfix
+  bug_id: KB-DELETE-RESTORE-20261229
+  title: Leave knowledge base details when deletion is accepted
+  description: Keep deleting resources out of the browsable catalog and handle deletion receipts consistently across detail, resource and batch actions.
+  observed_behavior: Pending deletion kept the detail URL and allowed a later file request against a deleting base. Batch deletion ignored pending receipts.
+  expected_behavior: Acknowledge acceptance immediately, preserve rejected selections and transient retry URLs, and refresh quota after cleanup.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: Existing lifecycle checks do not cover an accepted deletion followed by a stale detail URL or a mixed batch.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-098, DPR-KNOWLEDGE]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [API-099, API-100]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Persist a reconciliation block and the next retry time when Runtime refuses collection cleanup due to a conflict.
+    - Exclude admitted deletions from ordinary catalog reads before physical cleanup.
+    - Only reconcile a finished native setup with a matching owned index. Keep unresolved source uploads blocked.
+    - Treat cancellation before and during parsing separately. Release only a drained attempt and its verified private artifacts.
+    - Return immediately on acceptance and preserve failures without announcing premature success.
+    - Clear stale detail state and keep temporary lookup failures retryable.
+    - Keep rejected batch entries selected and distinguish pending from complete.
+    reason: The existing lifecycle API remains unchanged. Storage and component tests control the deletion, navigation and refresh races.
+    test_selectors:
+    - test/backend/services/test_knowledge_listing_storage.py
+    - test/backend/services/test_knowledge_base_deletion_parent.py
+    - test/backend/services/test_knowledge_cleanse_release.py
+    - test/backend/services/test_runtime_base_deletion_service.py
+    - test/backend/infrastructure/test_native_knowledge.py
+    - frontend/tests/component/knowledgeBaseDeletion.test.tsx
+    - frontend/tests/component/knowledgeDeletionProgress.test.tsx
+    - frontend/tests/component/knowledgeCatalog.test.tsx
+    - frontend/tests/component/knowledgeDetailUrlRestore.test.tsx
+  notes: See management-knowledge-base-deletion/design.md. API-099 and API-100 cover neighboring lifecycle paths. Verify asynchronous UI behavior separately against the deployed stack.

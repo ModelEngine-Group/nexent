@@ -1,0 +1,73 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: KB-GRANT-D2-007
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-015]
+  title: AIDP knowledge base routes accept the grant field and keep their status codes
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the AIDP knowledge base routes through the Gateway, proving that the grant field decides access, that the older fields yield to it, and that the error status codes and bodies are unchanged.
+  preconditions:
+  - Gateway, Management and an AIDP endpoint are running, and the AIDP model catalog holds an embedding model.
+  - The test home configures the shared administrator session that probes the AIDP routes, and temporary accounts can be created.
+  test_data: {profile: mock, identities: [tenant_a_admin, tenant_a_user, tenant_a_dev, tenant_a_user2, tenant_b_admin], groups: [editor group, viewer group, group of another tenant]}
+  steps:
+  - order: 1
+    action: Create a knowledge base with a grant for an editor group and a viewer group, then read its detail and its grants as each group member, as a member without a grant, as an administrator of another tenant and as the creator for an unknown ID.
+    expected: The creator receives 200 and may edit. The editor group member reads EDIT and the viewer group member READ_ONLY. The member without a grant receives 403 with the unchanged error body, and the foreign administrator and the unknown ID receive 404 with the unchanged error body.
+  - order: 2
+    action: Create knowledge bases with the grant field together with the two older fields, with the older fields only, and with neither.
+    expected: Each creation returns 200. Only the grant field is stored when both are present, the older fields are converted to the equivalent grants when they are sent alone, and the knowledge base without any grant field has no grant and denies other members.
+  - order: 3
+    action: Send update, grant update and delete requests as a viewer group member and as an editor group member, then send invalid requests and requests for an unknown knowledge base as the creator.
+    expected: The viewer receives 403 for every change. The editor group member replaces the grants through both update routes and loses the right to change the knowledge base after a downgrade to view. A metadata update that carries only a grant receives 400, a grant update without grant fields receives 422, a grant naming a group of another tenant receives 400, and every request for an unknown knowledge base receives 404.
+  - order: 4
+    action: Delete the knowledge base as the creator, then read its detail and its grants again.
+    expected: The deletion returns 200 with success true, and both later reads receive 404 with the unchanged error body.
+  expected_results:
+  - The grant field is accepted and decides who may edit, who may only view and who is denied.
+  - The older fields yield to the grant field, are converted when sent alone, and are no longer required.
+  - Update, grant update and delete keep their status codes and error bodies, and a rejected request changes nothing.
+  - Deleting a knowledge base also removes its grants.
+  forbidden_side_effects:
+  - A denied or rejected request changes no knowledge base, no grant and no group.
+  - The case leaves no knowledge base in the AIDP endpoint and no group in the temporary tenants.
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - Session authentication on every request.
+    - Create and update requests carry the grant field, the two older fields or none of them.
+    - Grant list requests carry the resource type aidp_kb and the knowledge base ID.
+    response_expectations:
+    - 200 with the unchanged knowledge base fields and the permission of the caller.
+    - 403 with code AIDP_PERMISSION_DENIED and the required permission for a caller without access.
+    - 404 with code AIDP_KB_NOT_FOUND for an unknown knowledge base or a knowledge base of another tenant.
+    - 400 for an invalid grant or a metadata update without a metadata field, and 422 for a grant update without grant fields.
+  execution:
+    profiles: [{name: mock, required_services: [knowledge-provider]}]
+  acceptance:
+  - id: AC-01
+    description: The grant field is accepted and decides access for every kind of caller.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The older fields yield to the grant field and a knowledge base can be created without any grant.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-03
+    description: Update and grant update keep their status codes and error bodies.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: Deleting a knowledge base removes its grants and keeps its status codes.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]

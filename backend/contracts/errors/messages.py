@@ -50,6 +50,7 @@ class ErrorMessage:
         ErrorCode.CHAT_MCP_HEADER_KEY_FORBIDDEN: "Reserved _mcp_headers field contains disallowed header keys (hop-by-hop or non-whitelisted).",
         ErrorCode.CHAT_MCP_HEADER_VALUE_TOO_LARGE: "Reserved _mcp_headers field contains oversized values (>4KB per header or >16KB total).",
         ErrorCode.CHAT_MCP_HEADER_ROUTE_NOT_FOUND: "_mcp_headers_by_server URLs do not match any configured MCP server.",
+        ErrorCode.CHAT_FIRST_TURN_PENDING: "The first turn is still preparing conversation settings.",
         # ==================== 02 QuickConfig / 快速配置 ====================
         ErrorCode.QUICK_CONFIG_INVALID: "Invalid configuration.",
         ErrorCode.QUICK_CONFIG_SYNC_FAILED: "Sync configuration failed.",
@@ -59,6 +60,11 @@ class ErrorMessage:
         ErrorCode.AGENTSPACE_AGENT_RUN_FAILED: "Failed to run agent. Please try again later.",
         ErrorCode.AGENTSPACE_AGENT_NAME_DUPLICATE: "Agent name already exists.",
         ErrorCode.AGENTSPACE_VERSION_NOT_FOUND: "Agent version not found.",
+        ErrorCode.AGENTSPACE_AGENT_SNAPSHOT_CONFLICT: (
+            "The agent's saved configuration conflicts with the current tool or MCP server "
+            "registration. Check the agent's tools and MCP servers (for example remove duplicate "
+            "server registrations), then run the agent again."
+        ),
         # ==================== 04 AgentMarket / 智能体市场 ====================
         ErrorCode.AGENTMARKET_AGENT_NOT_FOUND: "Agent not found in market.",
         # ==================== 05 AgentDev / 智能体开发 ====================
@@ -117,6 +123,7 @@ class ErrorMessage:
         ErrorCode.PROFILE_UPDATE_FAILED: "Profile update failed.",
         ErrorCode.PROFILE_USER_ALREADY_EXISTS: "User already exists.",
         ErrorCode.PROFILE_INVALID_CREDENTIALS: "Invalid username or password.",
+        ErrorCode.PROFILE_RESET_PASSWORD_UNAVAILABLE: "Enterprise sign-in accounts do not have a password to reset.",
         # Profile - Password
         ErrorCode.PROFILE_PASSWORD_WEAK: "Password does not meet security requirements. Please use a stronger password.",
         ErrorCode.PROFILE_PASSWORD_SAME_AS_OLD: "New password cannot be the same as the old password.",
@@ -128,6 +135,10 @@ class ErrorMessage:
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED: "Personal knowledge base quota exceeded.",
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE: "Personal knowledge base quota usage is unavailable.",
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_BELOW_USAGE: "Personal knowledge base quota cannot be lower than current usage.",
+        # Tenant invitation codes
+        ErrorCode.TENANT_INVITE_CODE_EXHAUSTED: "Invitation code usage limit reached. Please contact the administrator for a new invitation code.",
+        ErrorCode.TENANT_INVITE_CODE_INVALID: "Invalid administrator invite code, please check and try again.",
+        ErrorCode.TENANT_INVITE_CODE_EXPIRED: "This invitation code has expired. Please contact the administrator for a new one.",
         # ==================== 13 External / 外部服务 ====================
         ErrorCode.DATAMATE_CONNECTION_FAILED: "Failed to connect to DataMate service.",
         ErrorCode.DIFY_SERVICE_ERROR: "Dify service error.",
@@ -167,6 +178,7 @@ class ErrorMessage:
         ErrorCode.AGENT_EVALUATION_JUDGE_MODEL_REQUIRED: "Judge model ID is required.",
         ErrorCode.AGENT_EVALUATION_ONLY_CREATOR_CAN_DELETE: "Only the creator or a tenant administrator can delete this evaluation run.",
         ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED: "At least one published evaluator is required.",
+        ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID: "The uploaded file is corrupted or has an incorrect format. Please check it and upload again.",
         ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FAILED: "Failed to generate test queries.",
         ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FORMAT: "AI returned invalid format for test queries.",
         ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_EMPTY: "AI generated no valid test queries.",

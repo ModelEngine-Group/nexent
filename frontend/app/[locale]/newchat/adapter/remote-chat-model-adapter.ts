@@ -2,6 +2,16 @@
 
 "use client";
 
+import { attachSandboxExecution } from "@/lib/sandboxExecution";
+import {
+  collectTrace,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
+import { createPlanStore } from "@/lib/planStore";
+import type { PlanData } from "@/types/planning";
+import { isPlanningEnabled, parseReviewPlan } from "@/lib/planning";
+import type { ReviewPlan } from "@/types/planning";
+
 import type { SkillDraftMetadata } from "@/lib/skillDraftMetadata";
 import i18next from "i18next";
 import { recordNl2AgentState } from "./nl2agent-state-history";
@@ -12,11 +22,15 @@ import {
   messageExecutionStatus,
 } from "@/lib/messageExecutionState";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
+import { parseTurnMetricsEvent, type TurnMetrics } from "@/lib/turnMetrics";
 import {
   persistModelDrafts,
   snapshotModelDrafts,
   acknowledgeModelDrafts,
+  bindModelDrafts,
+  waitForConversationPreferenceSaves,
 } from "@/lib/conversationModelDrafts";
+import { firstTurnErrorMessage } from "@/lib/conversationRunError";
 import type { TurnModelControls } from "@/features/model-controls/turnControls";
 import { rejectModelSelection } from "@/features/model-controls/rejectedSelection";
 
@@ -32,13 +46,23 @@ import { conversationService } from "@/services/conversationService";
 import { clearCachedAssignmentsByResource } from "@/services/tagAssignmentCache";
 import { createWorkbenchAgentDraft } from "@/features/workbench/agentCreationDraft";
 import { ApiError } from "@/services/api";
+import { STATUS_CODES } from "@/const/auth";
 import { notifyWorkbenchConfigResolved } from "@/features/workbench/runtimeEvents";
 import log from "@/lib/logger";
 import { safeUUID } from "@/lib/utils";
-import { acknowledgeConversationUser } from "@/lib/conversationRetry";
+import {
+  acknowledgeConversationUser,
+  getConversationRetryTarget,
+} from "@/lib/conversationRetry";
 import { completeTrailingToolCalls } from "@/lib/toolCallStatus";
 import type { SourceAttributes } from "@/types/source";
 import { getAidpImageMarkerKey, getSourceAttributes } from "@/lib/source";
+import {
+  getKnowledgeSourceAttributes,
+  knowledgeImageRequest,
+  knowledgeReferenceKey,
+  parseKnowledgePictures,
+} from "@/lib/knowledgeReference";
 import {
   appendClarificationPart,
   isClarificationFallback,
@@ -59,6 +83,7 @@ import type {
 } from "@/types/clarification";
 import { extractMinioFiles } from "../utils/history-attachments";
 import { fromMessageAnnotationWireItems } from "../utils/message-annotations";
+import type { ArtifactAttachmentLike } from "../utils/conversation-artifacts";
 
 // Backend SSE chunk format
 interface ImageMetadata {
@@ -143,6 +168,8 @@ export interface Nl2aToolRecommendation {
   name: string;
   origin_name?: string | null;
   description: string;
+  description_zh?: string | null;
+  description_en?: string | null;
   source: "mcp";
   usage: string;
   labels: string[];
@@ -254,6 +281,7 @@ interface Nl2aCoverageResource {
   resource_type?: "tool" | "skill" | "mcp_server";
   source?: string;
   retrieval_score?: number;
+  user_confirmed?: boolean;
   installation_status?: "installed" | "disabled";
 }
 
@@ -339,10 +367,13 @@ export interface Nl2aResourceCandidate {
   description: string;
   requirement_ids: string[];
   score: number;
+  email_operations?: ("get_email" | "send_email")[];
 }
 
 export type Nl2aInstallationFormKind =
-  "SKILL_CONFIG" | "MCP_REMOTE" | "MCP_CONTAINER";
+  | "SKILL_CONFIG"
+  | "MCP_REMOTE"
+  | "MCP_CONTAINER";
 
 export interface Nl2aResourceInstallationOption {
   option_id: string;
@@ -396,7 +427,9 @@ export type Nl2aRecommendedResource =
     };
 
 export type Nl2aPromptField =
-  "prompt" | "greeting_message" | "example_questions";
+  | "prompt"
+  | "greeting_message"
+  | "example_questions";
 
 export type Nl2aPayload =
   | Nl2aPromptGenerationPayload
@@ -429,13 +462,28 @@ export type PersistedReplay =
 
 interface NexentRunConfig {
   modelPreferenceScope?: string;
+  confirmModelSelection?: (id: number, modelId: number | undefined) => Promise<void>;
   threadId?: string;
-  onServerConversationId?: (serverId: string, initialQuestion?: string) => void;
+  onServerConversationId?: (
+    serverId: string,
+    initialQuestion?: string,
+    titleManaged?: boolean
+  ) => void;
   onGenerationStopped?: (conversationId: number) => void;
+  onStopUnconfirmed?: () => void;
   loadPersistedReplay?: () => Promise<PersistedReplay | undefined>;
   resumePreviouslyActive?: boolean;
   onRunId?: (runId: string) => void;
+  onRunSubmitting?: () => void;
   onRunStarted?: () => void;
+  firstSubmission?: {
+    begin: (body: string, text: string, threadId?: string) => string;
+    acknowledged: (id: string, conversationId: string, titleManaged?: boolean, confirmDraft?: () => void) => void;
+    continued?: (conversationId: string) => void;
+    rejected: (id: string) => void;
+  };
+  onMessageSubmitted?: (text: string, afterUserId: number) => void;
+  onMessageRejected?: (text: string) => void;
   onNl2AgentCardResult?: (card: Nl2aMessage | null) => void;
   onMessageAccepted?: (submittedText: string) => void;
   onRunRejected?: (error: unknown, message?: ThreadMessage) => void;
@@ -447,6 +495,7 @@ interface NexentRunConfig {
   agentId?: number | string;
   agentVersionNo?: number;
   enablePlan?: boolean;
+  planStore?: ReturnType<typeof createPlanStore>;
   runtimeMode?: "nl2agent" | "nl2skill" | "agent-debug";
   knowledgeScope?: import("@/types/knowledgeScope").ConversationKnowledgeScope;
   onKnowledgeScopeResolved?: (
@@ -460,6 +509,7 @@ interface NexentRunConfig {
   persistCreationHistory?: boolean;
   creationTarget?: import("@/types/conversation").ConversationTarget;
   retry_message_index?: number;
+  edited_from_message_id?: number;
   retry_user_message_id?: number;
   creationWorkbenchConfig?: import("@/features/workbench").WorkbenchSessionConfig;
   resolveAgentCreationConfirmation?: (query: string) => number | undefined;
@@ -714,9 +764,8 @@ function extractTextContent(messages: readonly ThreadMessage[]): string {
 }
 
 function parseFileAttachments(
-  content: string,
-  messageId: string
-): CompleteAttachment[] {
+  content: string
+): Omit<ArtifactAttachmentLike, "id">[] {
   try {
     const payload = JSON.parse(content) as {
       file_uploads?: FileUpload[];
@@ -727,14 +776,13 @@ function parseFileAttachments(
       : payload.skill_file_uploads;
     if (!Array.isArray(fileUploads)) return [];
 
-    const attachments: CompleteAttachment[] = fileUploads.map((file, index) => {
+    return fileUploads.map((file) => {
       const name = file.file_name || file.name || "Generated file";
       const contentType =
         file.mime_type || file.type || "application/octet-stream";
       const url = file.preview_url || file.presigned_url || file.url;
 
       return {
-        id: `${messageId}-skill-file-${index}`,
         status: { type: "complete" as const },
         type: "file" as const,
         name,
@@ -755,10 +803,8 @@ function parseFileAttachments(
         url: file.url,
         presigned_url: file.presigned_url,
         size: file.file_size ?? file.file_size_bytes ?? file.size,
-      } as unknown as CompleteAttachment;
+      };
     });
-
-    return attachments;
   } catch (error) {
     log.warn("[ChatModelAdapter] Failed to parse file_uploads:", error);
     return [];
@@ -783,6 +829,35 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
         defaultValue:
           "The model provider rejected temperature or Top P. Restore defaults or change these settings.",
       });
+    }
+    if (parsed.type === "error" && typeof parsed.code === "string") {
+      parsed.content = firstTurnErrorMessage(parsed.code) ?? parsed.content;
+    }
+    if (
+      parsed.type === "error" &&
+      parsed.code === "THREAD_POOL_CAPACITY_FULL"
+    ) {
+      parsed.content = i18next.t(
+        parsed.retryable === true
+          ? "chat.threadPoolCapacityFull"
+          : "chat.threadPoolCapacityTerminated"
+      );
+    }
+    if (
+      parsed.type === "error" &&
+      parsed.code === "THREAD_POOL_QUEUE_TIMEOUT"
+    ) {
+      parsed.content = i18next.t(
+        parsed.retryable === true
+          ? "chat.threadPoolQueueTimeout"
+          : "chat.threadPoolQueueTerminated"
+      );
+    }
+    if (
+      parsed.type === "error" &&
+      parsed.code === "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE"
+    ) {
+      parsed.content = i18next.t("chat.redisAsyncConnectionUnavailable");
     }
     if (typeof parsed.type === "string") {
       // Preview and confirmation share one answer slot, separate from reasoning.
@@ -839,7 +914,7 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
  * | picture_web                  | text         | Web search image references        |
  * | card                         | text         | Card-rendered content              |
  * | tool                         | tool-call    | Tool invocation                    |
- * | memory_search                | text         | Memory search status               |
+ * | memory_search                | data         | Legacy memory status               |
  * | max_steps_reached            | text         | Max steps limit reached            |
  * | verification                  | text         | ReAct self-verification status     |
  * | files                        | (attachment) | File upload completion             |
@@ -895,7 +970,6 @@ function mapChunkType(type: string): AssistantPartType | null {
     case "nl2a_state":
     case "files":
     case "skill_files": // Backward compatibility during rolling upgrades
-    case "memory_search":
     case "plan":
     case "plan_step_update":
     case "execution_logs":
@@ -930,6 +1004,7 @@ export function buildToolCallPart(chunk: SseChunk): any {
     argsText,
     unit_index: chunk.unit_index,
     tool_call_id: chunk.tool_call_id,
+    invocation_id: chunk.invocation_id,
     provider_call_id: chunk.provider_call_id,
   };
 }
@@ -1369,16 +1444,17 @@ export const searchImagesRegistry = new Map<
   Map<string, SearchSource>
 >();
 
-const AIDP_IMAGE_MARKER_PATTERN = /\/__aidp_image__\/([a-z]+\d+)/gi;
+const SEARCH_IMAGE_MARKER_PATTERN =
+  /\/__(?:aidp|knowledge)_image__\/([a-z]+\d+)/gi;
 const MARKDOWN_IMAGE_URL_PATTERN =
   /!\[[^\]]*\]\(\s*<?([^>\s)]+)>?(?:\s+["'][^)]*["'])?\s*\)/g;
 
-export function extractAidpImageKeys(texts: readonly string[]): string[] {
+export function extractSearchImageKeys(texts: readonly string[]): string[] {
   const keys: string[] = [];
   const seen = new Set<string>();
   for (const text of texts) {
-    AIDP_IMAGE_MARKER_PATTERN.lastIndex = 0;
-    for (const match of text.matchAll(AIDP_IMAGE_MARKER_PATTERN)) {
+    SEARCH_IMAGE_MARKER_PATTERN.lastIndex = 0;
+    for (const match of text.matchAll(SEARCH_IMAGE_MARKER_PATTERN)) {
       const key = match[1];
       if (!seen.has(key)) {
         seen.add(key);
@@ -1408,13 +1484,16 @@ export function extractMarkdownImageUrls(texts: readonly string[]): string[] {
 export const INDEPENDENT_AIDP_THUMBNAIL_PART = "ind-aidp-thumbnail";
 
 export function buildSearchThumbnailParts(
-  images: readonly Pick<SearchSource, "url" | "imageKey">[],
+  images: readonly Pick<SearchSource, "url" | "imageKey" | "fileRef" | "imageRef" | "legacyImageRef">[],
   answerTexts: readonly string[]
 ) {
   const displayedUrls = new Set(extractMarkdownImageUrls(answerTexts));
-  const inlineImageKeys = new Set([...displayedUrls].map(getAidpImageMarkerKey));
+  const inlineImageKeys = new Set(
+    [...displayedUrls].map(getAidpImageMarkerKey)
+  );
   const parts: (
     | { type: "image"; image: string }
+    | { type: "text"; text: string }
     | { type: "data"; name: typeof INDEPENDENT_AIDP_THUMBNAIL_PART; data: string }
   )[] = [];
 
@@ -1424,7 +1503,15 @@ export function buildSearchThumbnailParts(
     }
   }
 
-  for (const { url } of images) {
+  for (const image of images) {
+    const { url, imageKey } = image;
+    if (imageKey && knowledgeImageRequest(image)) {
+      if (!inlineImageKeys.has(imageKey)) {
+        parts.push({ type: "text", text: `\n\n![${imageKey}](/__knowledge_image__/${imageKey})` });
+        inlineImageKeys.add(imageKey);
+      }
+      continue;
+    }
     if (displayedUrls.has(url)) continue;
     displayedUrls.add(url);
     // assistant-ui drops relative URLs in native image parts during history import.
@@ -1451,47 +1538,8 @@ export const skillFileUploadsRegistry = new Map<string, CompleteAttachment[]>();
 // Global registry for step token counts (populated during streaming, consumed by UI)
 export const stepTokenCounts: StepTokenCount[] = [];
 
-// Plan data types
-export interface PlanStep {
-  id: string;
-  title: string;
-  description?: string;
-  status: string;
-}
-
-export interface PlanData {
-  planId?: string;
-  title: string;
-  steps: PlanStep[];
-}
-
-// Global plan store shared by the stream adapter and the composer UI.
-const planListeners = new Set<() => void>();
-export const planRegistry = {
-  data: null as PlanData | null,
-  set(newData: PlanData | null) {
-    this.data = newData
-      ? { ...newData, steps: newData.steps.map((step) => ({ ...step })) }
-      : null;
-    planListeners.forEach((listener) => listener());
-  },
-  updateStep(stepId: string, status: string) {
-    if (!this.data) return;
-    const stepIndex = this.data.steps.findIndex((item) => item.id === stepId);
-    if (stepIndex < 0) return;
-    const steps = this.data.steps.map((step, index) =>
-      index === stepIndex ? { ...step, status } : step
-    );
-    this.data = { ...this.data, steps };
-    planListeners.forEach((listener) => listener());
-  },
-  subscribe(listener: () => void) {
-    planListeners.add(listener);
-    return () => {
-      planListeners.delete(listener);
-    };
-  },
-};
+export type { PlanData, PlanStep } from "@/types/planning";
+export const planRegistry = createPlanStore();
 
 export function parsePlan(content: string): PlanData | null {
   try {
@@ -1644,9 +1692,6 @@ export function makeSubAgentMetadata(input: {
 
 /**
  * Append a parsed `StepTokenCount` to the global streaming registry.
- * Exposed so the `ChatModelAdapter.run` flow and any other writer share a
- * single insertion point. The reader side (`SingleTurnTokenUsage`) keeps
- * importing `stepTokenCounts` directly to avoid an extra re-render.
  */
 export function pushStepTokenCount(step: StepTokenCount): void {
   stepTokenCounts.push(step);
@@ -1679,9 +1724,6 @@ function buildTimingFromTokenCount(
     return null;
   }
 
-  // Store step data in global registry so the currently-streaming message's
-  // `SingleTurnTokenUsage` can render it without subscribing to per-message
-  // metadata updates.
   const identity =
     chunk.unit_index !== undefined
       ? `unit:${chunk.unit_index}`
@@ -1711,6 +1753,24 @@ function buildTimingFromTokenCount(
  *   Each parsed chunk is yielded as a separate ChatModelRunResult update.
  *   Internal status/resume events are skipped (no UI surface).
  */
+const stoppingThreads = new Map<string, { done: Promise<void>; deadline?: AbortSignal }>();
+const STOP_SETTLE_MS = 10_000;
+
+// Stop acknowledges cancellation before the runtime releases the conversation.
+// Only a send immediately following a stop needs to check the last turn.
+async function waitForStoppedTurn(threadId: string, signal: AbortSignal) {
+  try {
+    while (!signal.aborted) {
+      const last = await conversationService.getById(threadId, { turnLimit: 1, signal });
+      if (!last.streaming_message) return;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  } catch (error) {
+    // The normal submission conflict check remains authoritative.
+    if (!signal.aborted) log.warn("[ChatModelAdapter] Could not verify stopped turn", error);
+  }
+}
+
 export const remoteChatModelAdapter: ChatModelAdapter = {
   async *run({
     messages,
@@ -1727,11 +1787,16 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     // the backend auto-creates (via the `conversation_id` response header)
     // when this is the first message in a brand-new thread.
     const custom = runConfig?.custom as NexentRunConfig | undefined;
+    const planStore = custom?.planStore ?? planRegistry;
+    const planGeneration = planStore.reserve();
     const isNl2Agent = custom?.runtimeMode === "nl2agent";
     const isNl2Skill = custom?.runtimeMode === "nl2skill";
     const isAgentDebug = custom?.runtimeMode === "agent-debug";
     const isEphemeralRuntime = isNl2Agent || isNl2Skill || isAgentDebug;
     const serverThreadId = custom?.threadId;
+    const numericServerThreadId = Number(serverThreadId);
+    const hasServerConversationId =
+      Number.isInteger(numericServerThreadId) && numericServerThreadId > 0;
     const onServerConversationId = custom?.onServerConversationId;
     const onRunId = custom?.onRunId;
     const isResume = !isAgentDebug && custom?.resume === true;
@@ -1761,9 +1826,9 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       : undefined;
     const creatorTurn = custom?.turnModelControls ?? undefined;
     const preferenceScope = custom?.modelPreferenceScope ?? unstable_threadId;
-    const draftSnapshot = preferenceScope
+    const draftSnapshot = preferenceScope && !isResume && (!hasServerConversationId || isAgentDebug)
       ? snapshotModelDrafts(preferenceScope)
-      : {};
+      : undefined;
     let nl2AgentId =
       typeof custom?.agentId === "string"
         ? Number(custom.agentId)
@@ -1803,7 +1868,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       lastUserIndex >= 0
         ? (
             messages[lastUserIndex].metadata?.custom as
-              { annotations?: unknown } | undefined
+              | { annotations?: unknown }
+              | undefined
           )?.annotations
         : undefined
     );
@@ -1849,7 +1915,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const history = historyMessages.map((msg) => {
       const customMetadata = isNl2Agent
         ? (msg.metadata?.custom as
-            { nl2agentCardAction?: Nl2AgentCardAction } | undefined)
+            | { nl2agentCardAction?: Nl2AgentCardAction }
+            | undefined)
         : undefined;
       const historicalCard =
         isNl2Agent && msg.role === "assistant"
@@ -1900,9 +1967,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (!isResume && !isNl2Agent && annotations.length) {
       requestBody.annotations = annotations;
     }
-    const numericServerThreadId = Number(serverThreadId);
-    const hasServerConversationId =
-      Number.isInteger(numericServerThreadId) && numericServerThreadId > 0;
     if (
       (!isEphemeralRuntime || isNl2Agent || isNl2Skill) &&
       hasServerConversationId
@@ -1922,7 +1986,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         requestBody.agent_id = numericAgentId;
       }
     }
-    requestBody.enable_plan = custom?.enablePlan === true;
+    const enablePlan = isPlanningEnabled(
+      custom?.enablePlan,
+      custom?.workbenchConfig ? "workbench" : undefined,
+      custom?.runtimeMode
+    );
+    requestBody.enable_plan = enablePlan;
     if (!isResume && !isEphemeralRuntime && custom?.knowledgeScope) {
       requestBody.knowledge_scope = custom.knowledgeScope;
     }
@@ -1940,12 +2009,53 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       requestBody.model_id = Number(modelName);
     }
     const workbenchConfig = custom?.workbenchConfig;
+    const workbenchStart =
+      !!workbenchConfig && !isResume && !isEphemeralRuntime;
+    const ordinarySend =
+      !isResume && !isEphemeralRuntime &&
+      !custom?.automationEntry && !clarificationResponse &&
+      custom?.retry_user_message_id == null && custom?.retry_message_index == null;
+    const agentFollowup = hasServerConversationId && !workbenchConfig && ordinarySend;
+    const trackRun = workbenchStart || agentFollowup;
+    const stopKey = trackRun && hasServerConversationId ? String(numericServerThreadId) : undefined;
+    if (!isResume && !abortSignal.aborted) custom?.onRunSubmitting?.();
+    const pendingStop = stopKey && stoppingThreads.get(stopKey);
+    if (stopKey && pendingStop) {
+      await pendingStop.done;
+      if (pendingStop.deadline && ordinarySend) {
+        if (stoppingThreads.get(stopKey) === pendingStop) {
+          await waitForStoppedTurn(String(numericServerThreadId), AbortSignal.any([abortSignal, pendingStop.deadline]));
+        }
+        if (abortSignal.aborted) {
+          // This new message was never submitted while the old run was closing.
+          if (!abortSignal.reason?.detach) {
+            // Starting the unsent turn cleared the local stop marker. Keep
+            // recovery from replaying the previous run while it shuts down.
+            custom?.onGenerationStopped?.(numericServerThreadId);
+            if (workbenchStart) custom?.onMessageRejected?.(visibleQuery);
+            custom?.onRunRejected?.(new Error("agent_run_conflict"), messages[lastUserIndex]);
+          }
+          return;
+        }
+        if (stoppingThreads.get(stopKey) === pendingStop) stoppingThreads.delete(stopKey);
+      }
+    }
     if (creatorTurn && (isNl2Agent || isNl2Skill))
       requestBody.model_id = creatorTurn.model_id;
     if (abortSignal?.aborted) return;
     if (!isResume && preferenceScope) {
       if (hasServerConversationId && !isAgentDebug) {
-        await persistModelDrafts(preferenceScope, numericServerThreadId);
+        const modelId = requestBody.model_id as number | undefined;
+        try {
+          await waitForConversationPreferenceSaves(numericServerThreadId, modelId);
+          if (custom?.confirmModelSelection)
+            await custom.confirmModelSelection(numericServerThreadId, modelId);
+          await persistModelDrafts(preferenceScope, numericServerThreadId, modelId);
+        } catch (error) {
+          if (!custom?.onRunRejected) throw error;
+          custom.onRunRejected(error, messages[lastUserIndex]);
+          return;
+        }
       } else {
         requestBody.model_parameter_preferences = draftSnapshot;
       }
@@ -1959,15 +2069,49 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     let backendStopPromise: Promise<void> | null = null;
     let abortHandled = false;
     let userAborted = false;
+    const firstSubmission = !hasServerConversationId && !isResume && !isAgentDebug &&
+      !isEphemeralRuntime && !custom?.automationEntry ? custom?.firstSubmission : undefined;
+    // A follow-up needs its own receipt if the POST response never reaches us.
+    const followupId = trackRun && hasServerConversationId
+      ? "turn-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+          byte.toString(16).padStart(2, "0")
+        ).join("")
+      : undefined;
+    // Keep admission attached until an explicit stop can target the exact run.
+    const admission = trackRun || firstSubmission ? new AbortController() : undefined;
+    let admissionTimeout: ReturnType<typeof setTimeout> | undefined;
+    let responseReceived = false;
+    let admissionRejected = false;
+    let receiptStop: Promise<void> | undefined;
+    let releaseStop: (() => void) | undefined;
+    let stopDeadline: AbortSignal | undefined;
+    const trackStop = (conversationId: number) => {
+      if (!trackRun || releaseStop) return;
+      const key = String(conversationId);
+      const done = new Promise<void>((resolve) => { releaseStop = resolve; });
+      if (ordinarySend) stopDeadline = AbortSignal.timeout(STOP_SETTLE_MS);
+      const pending = { done, deadline: stopDeadline };
+      stoppingThreads.set(key, pending);
+      const clearStop = () => {
+        if (stoppingThreads.get(key) === pending) stoppingThreads.delete(key);
+      };
+      void done.then(() => {
+        if (stopDeadline && !stopDeadline.aborted && backendStopPromise)
+          stopDeadline.addEventListener("abort", clearStop, { once: true });
+        else clearStop();
+      });
+    };
     const stopBackendRun = async (runId: string | number) => {
       if (backendStopPromise) return;
-      const stop =
-        (isNl2Agent || isNl2Skill) && backendRunId
+      const stop = stopDeadline
+        ? conversationService.stop(runId, undefined, stopDeadline)
+        : (isNl2Agent || isNl2Skill) && backendRunId
           ? conversationService.stop(runId, backendRunId)
           : conversationService.stop(runId);
       backendStopPromise = stop
         .then(() => undefined)
         .catch((error) => {
+          if (agentFollowup) custom?.onStopUnconfirmed?.();
           log.error(
             `[ChatModelAdapter] Failed to stop backend run ${runId}:`,
             error
@@ -1979,8 +2123,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (abortHandled) return;
       abortHandled = true;
       const abortReason = abortSignal?.reason as
-        { detach?: boolean } | undefined;
+        | { detach?: boolean }
+        | undefined;
       if (abortReason?.detach) {
+        admission?.abort();
         log.log(
           `[ChatModelAdapter] Local stream detached from conversation ${backendConversationId ?? "unknown"}`
         );
@@ -1988,6 +2134,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       }
       userAborted = true;
       if (backendConversationId !== null) {
+        trackStop(backendConversationId);
         custom?.onGenerationStopped?.(backendConversationId);
       }
       if (
@@ -1997,7 +2144,20 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         custom?.onNl2AgentStopped?.(Number(nl2AgentId));
       }
-      if (backendConversationId !== null) {
+      if (admission && backendRunId === null) {
+        if (responseReceived) admission.abort();
+        else if (submissionId || followupId) {
+          // Let already-arriving headers win, then look up the run without waiting for the POST.
+          admissionTimeout = setTimeout(() => {
+            receiptStop = recoverStop().finally(() => admission.abort());
+          }, 0);
+        } else admissionTimeout = setTimeout(() => admission.abort(), 60_000);
+        return;
+      }
+      if (admission && backendRunId !== null) {
+        admission.abort();
+        void stopBackendRun(backendRunId).finally(() => releaseStop?.());
+      } else if (backendConversationId !== null) {
         void stopBackendRun(backendConversationId);
       } else if (backendRunId !== null) {
         void stopBackendRun(backendRunId);
@@ -2007,20 +2167,140 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     if (abortSignal?.aborted) handleAbort();
     const cleanupAbortHandler = () => {
       abortSignal?.removeEventListener("abort", handleAbort);
+      clearTimeout(admissionTimeout);
     };
 
     let agentResponse:
-      ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown };
+      | ReadableStreamDefaultReader<Uint8Array>
+      | { type: "json"; data: unknown };
     let returnedRuntimeMetadataVersion: number | undefined;
+    let submissionId: string | undefined;
+    let reportedConversationId: number | undefined;
+    const bindServerConversation = (
+      conversationId: string,
+      titleManaged?: boolean
+    ) => {
+      const numericId = Number(conversationId);
+      if (
+        !Number.isSafeInteger(numericId) ||
+        numericId <= 0 ||
+        reportedConversationId !== undefined
+      )
+        return;
+      reportedConversationId = numericId;
+      backendConversationId = numericId;
+      // A first Workbench send may be stopped before its server ID arrives.
+      if (userAborted) trackStop(numericId);
+      const confirmDraft = () => {
+        if (preferenceScope && draftSnapshot) acknowledgeModelDrafts(preferenceScope, draftSnapshot);
+      };
+      if (submissionId && firstSubmission && titleManaged) {
+        if (preferenceScope) bindModelDrafts(preferenceScope, numericId);
+        firstSubmission.acknowledged(submissionId, conversationId, true, confirmDraft);
+      } else {
+        if (submissionId) firstSubmission?.acknowledged(submissionId, conversationId, titleManaged);
+        confirmDraft();
+      }
+      if (userAborted && (!admission || firstSubmission)) {
+        custom?.onGenerationStopped?.(numericId);
+        if (!admission) void stopBackendRun(numericId);
+      }
+      if ((!userAborted || admission) && onServerConversationId) {
+        const initialQuestion =
+          !isResume && !hasServerConversationId ? query : undefined;
+        if (titleManaged)
+          onServerConversationId(String(numericId), initialQuestion, true);
+        else onServerConversationId(String(numericId), initialQuestion);
+      }
+    };
+    const recoverStop = async () => {
+      // A lost POST response can still represent an accepted run. Never resubmit to cancel it.
+      const key = submissionId ?? followupId;
+      if (!key || backendRunId || backendStopPromise) return;
+      const signal = AbortSignal.timeout(5_000);
+      // Unlike a first turn, a follow-up can only be stopped after admission.
+      for (const delay of [0, 250, 750, 2000]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (signal.aborted || admissionRejected || backendRunId) return;
+        const receipt = await conversationService.getFirstSubmission(key, signal);
+        if (admissionRejected || backendRunId) return;
+        if (!receipt) continue;
+        const expectedId = followupId ? numericServerThreadId : backendConversationId;
+        if (
+          (expectedId && receipt.conversation_id !== expectedId) ||
+          !/^[0-9a-f]{32}$/.test(receipt.run_id)
+        ) break;
+        if (followupId && receipt.status === "queued") continue;
+        if (agentFollowup) {
+          if (receipt.status === "failed") admissionRejected = true;
+          if (receipt.status === "admitted") backendRunId = receipt.run_id;
+        }
+        if (submissionId) bindServerConversation(String(receipt.conversation_id), true);
+        if (receipt.status === "queued" || receipt.status === "admitted") {
+          admission?.abort();
+          if (followupId && !responseReceived) custom?.onMessageAccepted?.(visibleQuery);
+          await stopBackendRun(receipt.run_id);
+        }
+        return;
+      }
+      log.warn("[ChatModelAdapter] Could not confirm the run to stop");
+    };
+    const finishStop = async () => {
+      try {
+        if (!backendRunId) await (receiptStop ?? recoverStop());
+        // A cancelled POST is not a rejection. A matching receipt can confirm
+        // the send even when its response never reached the composer.
+        if (agentFollowup && !admissionRejected) {
+          if (!backendRunId) custom?.onStopUnconfirmed?.();
+          else if (!responseReceived) custom?.onRunStarted?.();
+        }
+        await backendStopPromise;
+      } finally {
+        releaseStop?.();
+      }
+    };
+    const consumeCreationEvent = (chunk: SseChunk | HumanInteractionEvent | null) => {
+      if (chunk?.type !== "conversation_created") return false;
+      const content: unknown = chunk.content;
+      if (
+        !hasServerConversationId &&
+        !isResume &&
+        content &&
+        typeof content === "object" &&
+        "conversation_id" in content &&
+        typeof content.conversation_id === "number"
+      ) {
+        bindServerConversation(
+          String(content.conversation_id),
+          "title_managed" in content && content.title_managed === true
+        );
+      }
+      return true;
+    };
     try {
+      if (workbenchStart && !custom?.retry_user_message_id) {
+        const prior = messages.slice(0, lastUserIndex);
+        let afterUserId = 0;
+        for (const message of prior) {
+          if (message.role !== "user") continue;
+          const target = getConversationRetryTarget([message], message.id);
+          afterUserId = Math.max(
+            afterUserId,
+            target?.retry_user_message_id ?? 0
+          );
+        }
+        custom?.onMessageSubmitted?.(visibleQuery, afterUserId);
+      }
       agentResponse = await conversationService.runAgent(
         {
           ...requestBody,
           query: String(requestBody.query || ""),
           clarification_response: requestBody.clarification_response as
-            ClarificationResponse | undefined,
+            | ClarificationResponse
+            | undefined,
           annotations: requestBody.annotations as
-            import("@/types/conversation").ApiMessageAnnotation[] | undefined,
+            | import("@/types/conversation").ApiMessageAnnotation[]
+            | undefined,
           history: (requestBody.history || []) as Array<{
             role: string;
             content: string;
@@ -2037,7 +2317,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           is_debug: isAgentDebug,
           is_resume: isResume,
           resume_message_id: isResume ? custom?.resumeMessageId : undefined,
-          enable_plan: custom?.enablePlan === true,
+          enable_plan: enablePlan,
           knowledge_scope: requestBody.knowledge_scope as
             | import("@/types/knowledgeScope").ConversationKnowledgeScope
             | undefined,
@@ -2048,10 +2328,14 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               : undefined,
           persist_history: isNl2Agent || isNl2Skill,
           creation_confirmation_message_id:
-            isNl2Agent && !isResume && !serverThreadId && !structuredNl2AgentInput
+            isNl2Agent &&
+            !isResume &&
+            !serverThreadId &&
+            !structuredNl2AgentInput
               ? custom?.resolveAgentCreationConfirmation?.(query)
               : undefined,
           request_id: isNl2Agent || isNl2Skill ? safeUUID() : undefined,
+          edited_from_message_id: custom?.edited_from_message_id,
           retry_message_index: custom?.retry_message_index,
           retry_user_message_id: custom?.retry_user_message_id,
           workbench_config: isEphemeralRuntime ? creationConfig : undefined,
@@ -2062,7 +2346,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           model_id: requestBody.model_id as number | undefined,
           model_parameter_preferences:
             requestBody.model_parameter_preferences as
-              Record<string, Record<string, unknown>> | undefined,
+              | Record<string, Record<string, unknown>>
+              | undefined,
           metadata: custom?.runtimeMetadata,
           expected_metadata_version: custom?.runtimeMetadataVersion,
           entrypoint: workbenchConfig
@@ -2073,25 +2358,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           workbench: workbenchConfig,
           expected_workbench_config_version: custom?.workbenchConfigVersion,
         },
-        abortSignal,
-        (conversationId) => {
-          const numericId = Number(conversationId);
-          if (numericId > 0 && preferenceScope)
-            acknowledgeModelDrafts(preferenceScope, draftSnapshot);
-          if (!Number.isNaN(numericId) && numericId > 0) {
-            backendConversationId = numericId;
-            if (userAborted) {
-              custom?.onGenerationStopped?.(numericId);
-              void stopBackendRun(numericId);
-            }
-          }
-          if (!userAborted && numericId > 0 && onServerConversationId) {
-            onServerConversationId(
-              String(numericId),
-              !isResume && !hasServerConversationId ? query : undefined
-            );
-          }
-        },
+        admission?.signal ?? abortSignal,
+        bindServerConversation,
         (version) => {
           if (!userAborted) returnedRuntimeMetadataVersion = version;
         },
@@ -2114,21 +2382,66 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           ) {
             acknowledgeConversationUser(messages[lastUserIndex].id, id, index);
           }
-        }
+        },
+        followupId ? () => followupId : firstSubmission && ((body) => {
+          submissionId = firstSubmission.begin(body, visibleQuery, unstable_threadId);
+          return submissionId;
+        })
       );
+      responseReceived = true;
       if (userAborted) {
-        if (!("type" in agentResponse)) await agentResponse.cancel();
+        if (!("type" in agentResponse)) {
+          custom?.onRunStarted?.();
+          if (!isResume) custom?.onMessageAccepted?.(query);
+          await agentResponse.cancel();
+        }
         cleanupAbortHandler();
-        await backendStopPromise;
+        await finishStop();
         return;
       }
-      if (!("type" in agentResponse)) custom?.onRunStarted?.();
-      if (!("type" in agentResponse) && !isResume)
+      if (!("type" in agentResponse)) {
+        planStore.activate(planGeneration);
+        custom?.onRunStarted?.();
+      }
+      if (!("type" in agentResponse) && !isResume) {
+        if (serverThreadId) custom?.firstSubmission?.continued?.(serverThreadId);
         custom?.onMessageAccepted?.(query);
-      if (custom?.runtimeMetadata !== undefined) {
+      }
+      if (custom?.runtimeMetadata !== undefined && (!submissionId || returnedRuntimeMetadataVersion !== undefined)) {
         custom.onRuntimeMetadataSent?.(returnedRuntimeMetadataVersion);
       }
     } catch (error: unknown) {
+      const detached = (abortSignal.reason as { detach?: boolean } | undefined)?.detach;
+      if (admission && detached) {
+        cleanupAbortHandler();
+        return;
+      }
+      // A transport failure after dispatch does not establish backend rejection.
+      const definiteRejection =
+        error instanceof ApiError &&
+        error.code !== STATUS_CODES.SERVER_ERROR &&
+        !(
+          typeof error.code === "number" &&
+          error.code >= 500 &&
+          error.code < 600
+        );
+      if (
+        submissionId &&
+        definiteRejection &&
+        backendConversationId == null &&
+        ![
+          "AGENTOS_ADMISSION_UNAVAILABLE",
+          "AGENTOS_IDEMPOTENCY_CONFLICT",
+          "request_failed",
+        ].includes(String(error.code))
+      ) {
+        firstSubmission?.rejected(submissionId);
+      }
+      const conflict = error instanceof Error && error.message === "agent_run_conflict";
+      admissionRejected ||= definiteRejection || conflict;
+      if (workbenchStart && admissionRejected) {
+        custom?.onMessageRejected?.(visibleQuery);
+      }
       if (
         !userAborted &&
         error instanceof ApiError &&
@@ -2140,17 +2453,25 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       ) {
         rejectModelSelection(Number(requestBody.model_id));
       }
-      custom?.onRunRejected?.(error, messages[lastUserIndex]);
       cleanupAbortHandler();
+      if (userAborted && (submissionId || followupId) && !definiteRejection && !conflict) {
+        await finishStop();
+        if (submissionId || backendStopPromise || (agentFollowup && !admissionRejected)) return;
+      }
+      custom?.onRunRejected?.(error, messages[lastUserIndex]);
       if (
         error instanceof Error &&
-        (error.name === "AbortError" || error.message === "请求已被取消")
+        (userAborted ||
+          error.name === "AbortError" ||
+          error.message === "请求已被取消")
       ) {
         if (abortSignal?.aborted) handleAbort();
         await backendStopPromise;
+        releaseStop?.();
         log.log("[ChatModelAdapter] Request aborted by user");
         return;
       }
+      releaseStop?.();
       log.error("[ChatModelAdapter] Agent request failed:", error);
       if (
         error instanceof ApiError &&
@@ -2206,7 +2527,15 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     };
     const invocationSlots = new Map<string, InvocationSlot>();
     const contentParts: any[] = [];
+    const traces = new Map<string, RetrievalTrace>();
+    let aidpTraceGraphs: RetrievalTrace[] = [];
+    const appendTrace = (part: Parameters<typeof collectTrace>[1]) => {
+      const trace = collectTrace(traces, part);
+      if (trace) aidpTraceGraphs = [...aidpTraceGraphs, trace];
+    };
+    const reviewPlans = new Map<string, ReviewPlan>();
     const streamTokenCounts = new Map<string, StepTokenCount>();
+    let turnMetrics: TurnMetrics | undefined;
     let terminalOutcome: string | undefined;
     let replayUnavailable = false;
     let replayFallbackOutcome: string | undefined;
@@ -2216,7 +2545,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (chunk.replayUnavailable) replayFallbackOutcome = chunk.content;
       else terminalOutcome = chunk.content;
     };
-    const parentReasoning = createReasoningAccumulator(contentParts);
+    const parentReasoning = createReasoningAccumulator(
+      contentParts,
+      (previous, next) => finalAnswers.replaceReasoningPart(previous, next)
+    );
     const nl2SkillFilePartIndices = new Map<string, number>();
     let nl2SkillSummaryPartIndex: number | null = null;
     type Nl2SkillAttemptCheckpoint = {
@@ -2421,6 +2753,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     >();
     const removeContentPart = (index: number) => {
       contentParts.splice(index, 1);
+      for (const [path, partIndex] of nl2SkillFilePartIndices) {
+        if (partIndex === index) nl2SkillFilePartIndices.delete(path);
+        else if (partIndex > index) {
+          nl2SkillFilePartIndices.set(path, partIndex - 1);
+        }
+      }
+      if (nl2SkillSummaryPartIndex === index) nl2SkillSummaryPartIndex = null;
+      else if (
+        nl2SkillSummaryPartIndex !== null &&
+        nl2SkillSummaryPartIndex > index
+      ) {
+        nl2SkillSummaryPartIndex -= 1;
+      }
       for (const slot of invocationSlots.values()) {
         if (slot.reasoningIdx === index) slot.reasoningIdx = null;
         else if (slot.reasoningIdx !== null && slot.reasoningIdx > index) {
@@ -2596,7 +2941,6 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     const searchSourcesAccumulator: SearchSource[] = [];
     const searchImagesAccumulator: SearchSource[] = [];
     const consumedImageMetadata = new Set<SearchSource>();
-    let skillFileAttachments: CompleteAttachment[] = [];
     let nl2a: Nl2aMessage | undefined;
     let promptCardResultDelivered = false;
     const acceptNl2aBoundary = (chunk: SseChunk): boolean => {
@@ -2703,6 +3047,29 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       }
     };
 
+    const appendKnowledgeImages = (payload: unknown) => {
+      for (const picture of parseKnowledgePictures(payload)) {
+        const key = knowledgeReferenceKey(picture);
+        if (
+          searchImagesAccumulator.some(
+            (image) =>
+              knowledgeReferenceKey(image) === key &&
+              image.citeIndex === picture.citeIndex &&
+              image.toolSign === picture.toolSign
+          )
+        )
+          continue;
+        searchImagesAccumulator.push({
+          ...picture,
+          url: "",
+          title: "",
+          sourceType: "file",
+          isImage: true,
+          imageKey: `${picture.toolSign}${picture.citeIndex}`,
+        });
+      }
+    };
+
     const updateVerificationPanel = (result: VerificationContent): boolean => {
       // Each verification lifecycle begins with `start`. Create its card as
       // soon as that SSE event arrives so all following phases stream into it.
@@ -2724,6 +3091,43 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (verificationPanel) verificationPanel.completed = true;
     };
 
+    // Older servers send status markers instead of a search_memory tool.
+    const updateMemoryStatus = (chunk: SseChunk): boolean => {
+      let marker: unknown = chunk.content;
+      if (chunk.content?.startsWith("{")) {
+        try {
+          marker = JSON.parse(chunk.content)?.message;
+        } catch {
+          return false;
+        }
+      }
+      const data =
+        marker === "<MEM_START>"
+          ? "memoryRetrieving"
+          : marker === "<MEM_DONE>"
+            ? "memoryRetrieved"
+            : marker === "<MEM_FAILED>"
+              ? "memoryFailed"
+              : null;
+      if (!data) return false;
+      const existing = contentParts.findLastIndex(
+        (part) =>
+          part.type === "data" &&
+          part.name === "memory-search" &&
+          part.invocation_id === chunk.invocation_id &&
+          part.data === "memoryRetrieving"
+      );
+      const part = {
+        type: "data",
+        name: "memory-search",
+        data,
+        invocation_id: chunk.invocation_id,
+      };
+      if (existing < 0) contentParts.push(part);
+      else contentParts[existing] = part;
+      return true;
+    };
+
     const updateHistorySummary = (raw: string): boolean => {
       let payload: Record<string, unknown>;
       try {
@@ -2731,13 +3135,22 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       } catch {
         return false;
       }
-      if (payload.display_in_next_turn === true) return false;
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        payload.display_in_next_turn === true
+      ) {
+        return false;
+      }
+      const displayId = payload.display_id;
       const existingIndex = contentParts.findIndex(
         (part) =>
           part.type === "data" &&
           part.name === "history-summary" &&
-          (part.data as Record<string, unknown>).display_id ===
-            payload.display_id
+          part.data.display_id === displayId &&
+          (typeof displayId === "string" ||
+            part.data.status === "compacting" ||
+            part.data.status === "ready")
       );
       if (payload.status === "idle") {
         if (existingIndex >= 0) contentParts.splice(existingIndex, 1);
@@ -2760,6 +3173,26 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
     // Generate a stable message ID for this stream so MarkdownText can look up sources
     const messageId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const fileAttachments = new Map<string | number, CompleteAttachment>();
+    const mergeFileAttachments = (content: string) => {
+      for (const attachment of parseFileAttachments(content)) {
+        const index = fileAttachments.size;
+        const objectName = attachment.object_name;
+        const key =
+          typeof objectName === "string" && objectName ? objectName : index;
+        const id =
+          fileAttachments.get(key)?.id ?? `${messageId}-skill-file-${index}`;
+        fileAttachments.set(key, { ...attachment, id });
+      }
+      const skillFileAttachments = [...fileAttachments.values()];
+      skillFileUploadsRegistry.set(messageId, skillFileAttachments);
+      return {
+        type: "text" as const,
+        text: "",
+        isSkillFiles: true,
+        skillFileAttachments,
+      };
+    };
     const resolveStreamStatus = (
       streamFinished: boolean
     ): ChatModelRunResult["status"] => {
@@ -2793,8 +3226,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         metadata: {
           custom: {
             ...(nl2a ? { nl2a } : {}),
-            ...(workflowStates.length ? { nl2agentStates: workflowStates } : {}),
+            ...(workflowStates.length
+              ? { nl2agentStates: workflowStates }
+              : {}),
+            ...(aidpTraceGraphs.length ? { aidpTraceGraphs } : {}),
             stepTokenCounts: [...streamTokenCounts.values()],
+            ...(turnMetrics ? { turnMetrics } : {}),
           },
         },
       };
@@ -2819,7 +3256,11 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
         for (const line of lines) {
           const chunk = parseSseChunk(line);
-          if (!chunk) continue;
+          if (!chunk || consumeCreationEvent(chunk)) continue;
+          if (chunk.type === "turn_metrics") {
+            turnMetrics = parseTurnMetricsEvent(chunk.content);
+            continue;
+          }
           if (chunk.type === "status") {
             updateResumeStatus(chunk);
             continue;
@@ -2834,7 +3275,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               appendClarificationPart(
                 contentParts,
                 chunk.content,
-                chunk.unit_index
+                chunk.unit_index,
+                undefined,
+                undefined,
+                reviewPlans.get(chunk.invocation_id ?? "root")
               )
             ) {
               yield buildStreamResult(contentParts);
@@ -2911,13 +3355,18 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
 
           if (chunk.type === "plan") {
             const plan = parsePlan(chunk.content);
-            if (plan) planRegistry.set(plan);
+            const reviewPlan = parseReviewPlan(chunk.content);
+            if (reviewPlan)
+              reviewPlans.set(chunk.invocation_id ?? "root", reviewPlan);
+            if (plan && planStore.isCurrent(planGeneration))
+              planStore.set(plan);
             continue;
           }
 
           if (chunk.type === "plan_step_update") {
             const update = parsePlanStepUpdate(chunk.content);
-            if (update) planRegistry.updateStep(update.stepId, update.status);
+            if (update && planStore.isCurrent(planGeneration))
+              planStore.updateStep(update.stepId, update.status);
             continue;
           }
 
@@ -2949,27 +3398,31 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
 
           if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
             flushOpenReasoning();
-            const skillPart: any = {
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            };
-            const skillMeta = buildMetadata();
-            if (skillMeta) skillPart.metadata = skillMeta;
-            contentParts.push(skillPart);
+            // Keep message-level snapshots in arrival order when sub-agent
+            // parts are regrouped for display.
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
             continue;
           }
 
+          if (chunk.type === "aidp_trace_graph") {
+            appendTrace(chunk);
+            yield buildStreamResult(contentParts);
+            continue;
+          }
           // Attach execution logs to their originating tool call. Ignore
           // uncorrelated logs so internal data is never rendered as chat text.
+          if (chunk.type === "sandbox_execution") {
+            if (attachSandboxExecution(contentParts, chunk)) {
+              yield buildStreamResult(contentParts);
+            }
+            continue;
+          }
+          if (chunk.type === "memory_search") {
+            if (updateMemoryStatus(chunk)) yield buildStreamResult(contentParts);
+            continue;
+          }
           if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
@@ -3025,6 +3478,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 ? parsed.images_url
                 : [];
               appendSearchImages(imageUrls);
+              appendKnowledgeImages(parsed);
             } catch (e) {
               log.warn("[ChatModelAdapter] Failed to parse picture_web:", e);
             }
@@ -3275,7 +3729,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               type: "text",
               text: error?.text ?? chunk.content,
               ...(error?.reference && { errorReference: error.reference }),
-              ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+              ...((chunk.type === "warning" ||
+                chunk.type === "max_steps_reached") && {
                 isWarning: true,
               }),
               ...(chunk.type === "error" && {
@@ -3302,10 +3757,17 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 const citeIndex = result.cite_index ?? result.citeIndex ?? 0;
                 const imageMetadata = parseImageMetadata(result.text);
                 const resolvedUrl = imageMetadata?.image_url || url;
-                const text = imageMetadata ? "" : result.text;
+                const knowledgeAttributes =
+                  getKnowledgeSourceAttributes(result);
+                const text =
+                  imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+                    ? ""
+                    : result.text;
                 const isImage =
                   result.score_details?.chunk_type === "image" ||
-                  Boolean(imageMetadata);
+                  Boolean(
+                    imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+                  );
                 const retrievalHighlightTerms = getRetrievalHighlightTerms(
                   result.score_details
                 );
@@ -3332,6 +3794,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                     isImage,
                     imageKey: result.image_key,
                     retrievalHighlightTerms,
+                    ...knowledgeAttributes,
                     ...getSourceAttributes(
                       result.search_type,
                       result.score_details
@@ -3356,6 +3819,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                     isImage,
                     imageKey: result.image_key,
                     retrievalHighlightTerms,
+                    ...knowledgeAttributes,
                     ...getSourceAttributes(
                       result.search_type,
                       result.score_details
@@ -3377,10 +3841,17 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (buffer.trim()) {
         const chunk = parseSseChunk(buffer);
         if (chunk?.type === "status") updateResumeStatus(chunk);
+        if (chunk?.type === "turn_metrics")
+          turnMetrics = parseTurnMetricsEvent(chunk.content);
         if (chunk?.type === "token_count") {
           storedTiming = buildTimingFromTokenCount(chunk, streamTokenCounts);
         }
-        if (chunk && chunk.type !== "status") {
+        if (
+          chunk &&
+          chunk.type !== "status" &&
+          chunk.type !== "turn_metrics" &&
+          !consumeCreationEvent(chunk)
+        ) {
           if (!isHumanInteractionEvent(chunk)) {
             if (chunk.type === "final_answer") {
               chunk.content = unwrapFinalAnswer(chunk.content);
@@ -3412,7 +3883,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               appendClarificationPart(
                 contentParts,
                 chunk.content,
-                chunk.unit_index
+                chunk.unit_index,
+                undefined,
+                undefined,
+                reviewPlans.get(chunk.invocation_id ?? "root")
               )
             ) {
               yield buildStreamResult(contentParts);
@@ -3450,10 +3924,24 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             yield buildStreamResult(contentParts);
           } else if (chunk.type === "plan") {
             const plan = parsePlan(chunk.content);
-            if (plan) planRegistry.set(plan);
+            const reviewPlan = parseReviewPlan(chunk.content);
+            if (reviewPlan)
+              reviewPlans.set(chunk.invocation_id ?? "root", reviewPlan);
+            if (plan && planStore.isCurrent(planGeneration))
+              planStore.set(plan);
           } else if (chunk.type === "plan_step_update") {
             const update = parsePlanStepUpdate(chunk.content);
-            if (update) planRegistry.updateStep(update.stepId, update.status);
+            if (update && planStore.isCurrent(planGeneration))
+              planStore.updateStep(update.stepId, update.status);
+          } else if (chunk.type === "aidp_trace_graph") {
+            appendTrace(chunk);
+            yield buildStreamResult(contentParts);
+          } else if (chunk.type === "sandbox_execution") {
+            if (attachSandboxExecution(contentParts, chunk)) {
+              yield buildStreamResult(contentParts);
+            }
+          } else if (chunk.type === "memory_search") {
+            if (updateMemoryStatus(chunk)) yield buildStreamResult(contentParts);
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
@@ -3481,17 +3969,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               yield buildStreamResult(contentParts);
             }
           } else if (chunk.type === "files" || chunk.type === "skill_files") {
-            skillFileAttachments = [
-              ...skillFileAttachments,
-              ...parseFileAttachments(chunk.content, messageId),
-            ];
-            skillFileUploadsRegistry.set(messageId, skillFileAttachments);
-            contentParts.push({
-              type: "text",
-              text: "",
-              isSkillFiles: true,
-              skillFileAttachments,
-            });
+            contentParts.push(mergeFileAttachments(chunk.content));
             yield buildStreamResult(contentParts);
           } else if (chunk.type === "picture_web") {
             try {
@@ -3500,6 +3978,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 ? parsed.images_url
                 : [];
               appendSearchImages(imageUrls);
+              appendKnowledgeImages(parsed);
             } catch (e) {
               log.warn("[ChatModelAdapter] Failed to parse picture_web:", e);
             }
@@ -3623,7 +4102,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                 type: "text",
                 text: error?.text ?? chunk.content,
                 ...(error?.reference && { errorReference: error.reference }),
-                ...((chunk.type === "warning" || chunk.type === "max_steps_reached") && {
+                ...((chunk.type === "warning" ||
+                  chunk.type === "max_steps_reached") && {
                   isWarning: true,
                 }),
                 ...(chunk.type === "error" && {
@@ -3655,10 +4135,18 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                   const citeIndex = result.cite_index ?? result.citeIndex ?? 0;
                   const imageMetadata = parseImageMetadata(result.text);
                   const resolvedUrl = imageMetadata?.image_url || url;
-                  const text = imageMetadata ? "" : result.text;
+                  const knowledgeAttributes =
+                    getKnowledgeSourceAttributes(result);
+                  const text =
+                    imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+                      ? ""
+                      : result.text;
                   const isImage =
                     result.score_details?.chunk_type === "image" ||
-                    Boolean(imageMetadata);
+                    Boolean(
+                      imageMetadata ||
+                      knowledgeImageRequest(knowledgeAttributes)
+                    );
                   const retrievalHighlightTerms = getRetrievalHighlightTerms(
                     result.score_details
                   );
@@ -3685,6 +4173,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                       isImage,
                       imageKey: result.image_key,
                       retrievalHighlightTerms,
+                      ...knowledgeAttributes,
                       ...getSourceAttributes(
                         result.search_type,
                         result.score_details
@@ -3709,6 +4198,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
                       isImage,
                       imageKey: result.image_key,
                       retrievalHighlightTerms,
+                      ...knowledgeAttributes,
                       ...getSourceAttributes(
                         result.search_type,
                         result.score_details
@@ -3746,15 +4236,23 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       // Resolve them only after the stream is complete, using the markers that
       // actually survived into the final answer as the authoritative keys.
       const answerTexts = contentParts.flatMap((part) =>
-        part?.type === "text" && typeof part.text === "string" ? [part.text] : []
+        part?.type === "text" && typeof part.text === "string"
+          ? [part.text]
+          : []
       );
-      const answerImageKeys = extractAidpImageKeys(answerTexts);
+      const answerImageKeys = extractSearchImageKeys(answerTexts);
       const imageMetadata = searchSourcesAccumulator.filter(
         (source) => source.isImage
       );
       const matchedImageSources = new Set<SearchSource>();
       for (const [index, image] of searchImagesAccumulator.entries()) {
         const metadata = imageMetadata.find((source) => {
+          if (knowledgeImageRequest(image))
+            return (
+              knowledgeReferenceKey(source) === knowledgeReferenceKey(image) &&
+              source.citeIndex === image.citeIndex &&
+              source.toolSign === image.toolSign
+            );
           if (!source.url || matchedImageSources.has(source)) return false;
           const relativeUrl = source.url.replace(/^\/+/, "");
           return image.url.endsWith(relativeUrl);
@@ -3773,7 +4271,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           url: image.url,
           title: metadata?.title || image.title,
           text: metadata?.text || image.text,
-          sourceType: "url",
+          sourceType: knowledgeImageRequest(image) ? "file" : "url",
           isImage: true,
           imageKey,
         };
@@ -3819,6 +4317,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             searchType: source.searchType,
             sourceMetadata: source.sourceMetadata,
             sourceReference: source.sourceReference,
+            fileRef: source.fileRef,
+            imageRef: source.imageRef,
+            legacyImageRef: source.legacyImageRef,
+            sourceLocation: source.sourceLocation,
             publishedDate: source.publishedDate,
             messageId, // used by thread.tsx / MarkdownText to look up from registry
           });
@@ -3839,6 +4341,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           searchType: image.searchType,
           sourceMetadata: image.sourceMetadata,
           sourceReference: image.sourceReference,
+          fileRef: image.fileRef,
+          imageRef: image.imageRef,
+          legacyImageRef: image.legacyImageRef,
+          sourceLocation: image.sourceLocation,
           messageId,
         });
       }
@@ -3868,9 +4374,13 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
         },
       } as any;
     } finally {
-      if (structuredNl2AgentInput?.subtype === "prompt_generation" && !promptCardResultDelivered)
+      if (
+        structuredNl2AgentInput?.subtype === "prompt_generation" &&
+        !promptCardResultDelivered
+      )
         custom?.onNl2AgentCardResult?.(null);
       cleanupAbortHandler();
+      if (userAborted && admission && backendRunId === null) await finishStop();
       if (isNl2Skill) {
         custom?.onNl2SkillEvent?.({
           type: "stream_closed",

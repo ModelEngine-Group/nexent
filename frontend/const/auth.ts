@@ -13,6 +13,7 @@ export const ASSET_OWNER_INVITE_CODE_TYPE = "ASSET_OWNER_INVITE";
 
 /** Virtual tenant ID for asset administrators (matches backend consts.const.ASSET_OWNER). */
 export const ASSET_OWNER_TENANT_ID = "asset_owner_tenant_id";
+export const DEFAULT_TENANT_ID = "tenant_id";
 
 export const STATUS_CODES = {
   SUCCESS: 200,
@@ -36,7 +37,7 @@ export const STORAGE_KEYS = {
   USER_INFO: "user_info",
 };
 
-// Cookie names managed by server.js BFF layer
+// Browser session cookies managed by Gateway
 export const COOKIE_NAMES = {
   ACCESS_TOKEN: "nexent_access_token",
   REFRESH_TOKEN: "nexent_refresh_token",

@@ -1,9 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.tool.repository import update_tool_labels
 import asyncio
 import importlib
 import inspect
-import json
 import logging
 import time
 from contextlib import AsyncExitStack
@@ -12,12 +12,20 @@ from urllib.parse import urljoin
 
 import jsonref
 import requests
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, DATA_PROCESS_SERVICE, LOCAL_MCP_SERVER, MCP_MANAGEMENT_API
+from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID, LOCAL_MCP_SERVER, MCP_MANAGEMENT_API, MCP_REQUEST_TIMEOUT_SECONDS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS
 from contracts.errors.messages import ErrorMessage
 from contracts.errors.exceptions import AgentDraftEditError, MCPConnectionError, NotFoundException, ResourceBindingError, ToolExecutionException, ValidationError
-from contracts.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
+from contracts.agent.tool import ToolInfo, ToolInstanceInfoRequest, ToolSourceEnum, ToolValidateRequest
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
-from contracts.constants.constants import TOOL_PARAM_CONSTRAINT_KEYS, TOOL_PARAM_CONSTRAINT_RULES
+from infrastructure.knowledge_tool_parameters import (
+    knowledge_tool_name, project_knowledge_params, project_knowledge_tool, storage_knowledge_params,
+)
+from tools.local.catalog import project_catalog_tool
+from infrastructure.shared_tool_configuration import (
+    _apply_param_constraints,
+    _coerce_param_value,
+    _format_constraint_message,
+)
 from infrastructure.object_storage.client import minio_client
 from management.db.knowledge_base.repository import get_knowledge_name_map_by_index_names
 from management.db.tool.outer_api import delete_openapi_service as db_delete_openapi_service
@@ -25,25 +33,18 @@ from management.db.tool.outer_api import query_openapi_services_by_tenant, upser
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_records_by_tenant, get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import check_tool_list_initialized, create_or_update_tool_by_tool_info, query_all_tools, query_tool_instances_by_id, query_tools_by_ids, query_tools_by_labels, search_last_tool_instance_by_tool_id, update_tool_table_from_scan_tool_list
 from management.db.identity.user_tenant import get_user_email_map
+from management.services.tool.description import attach_description_editable
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from backend.http.client import create_httpx_client
+from web.client import create_httpx_client
 from management.services.agent.authorization import require_agent_draft_edit
-from management.services.file.service import validate_urls_access
-from management.services.knowledge_base.service import (
-    get_embedding_model_by_index_name,
-    get_vector_db_core,
-)
-from management.services.mcp.addressing import get_tenant_local_mcp_server
-from management.services.model.adapter import get_llm_adapter, get_vlm_adapter
-from management.services.model.resolver import get_rerank_model
-from management.services.tool.catalog import (
+from tools.snapshot.mcp import get_tenant_local_mcp_server
+from tools.local.catalog import (
     get_local_tools_classes,
     get_local_tools_description_zh,
 )
 from management.services.tool.common import (
     _ALWAYS_HIDDEN_KNOWLEDGE_TOOLS,
-    TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES,
     logger,
 )
 from management.services.tool.langchain import discover_langchain_modules
@@ -51,7 +52,6 @@ from mcpadapt.smolagents_adapter import _sanitize_function_name
 from nexent.core.concurrency import run_blocking
 from nexent.core.ext_components.aidp.constants import AIDP_SEARCH_TOOL_NAMES
 from nexent.core.ext_components.aidp.retrieval_config import prepare_config
-from nexent.monitor import set_monitoring_context, set_monitoring_operation
 from pydantic_core import PydanticUndefined
 
 
@@ -73,95 +73,6 @@ def _get_tool_record(tool_id: int) -> Optional[Dict[str, Any]]:
         )
         return None
     return tools[0] if tools else None
-
-
-def _coerce_param_value(
-    tool_name: str,
-    param_name: str,
-    value_type: str,
-    raw_value: Any,
-    constraint_key: str,
-):
-    """
-    Coerce the initial value and validate its data type.
-
-    When the constraint key contains "length", the string length is returned.
-    Otherwise the value is converted to the type expected by the parameter.
-
-    Args:
-        tool_name: Tool name
-        param_name: Parameter name
-        value_type: Expected parameter type
-        raw_value: Raw value to coerce
-        constraint_key: Constraint key being validated
-
-    Returns:
-        The coerced value (string length, string, or numeric value)
-
-    Raises:
-        ValidationError: If the value cannot be coerced to the expected type
-    """
-    if "length" in constraint_key:
-        return len(str(raw_value))
-    elif value_type == "string":
-        return str(raw_value)
-
-    try:
-        numeric_value = float(raw_value)
-    except (TypeError, ValueError):
-        raise ValidationError(
-            TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES["valid_type"].format(
-                tool_name=tool_name, param_name=param_name, value_type=value_type
-            )
-        )
-    if value_type == "integer" and not numeric_value.is_integer():
-        raise ValidationError(
-            TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES["integer"].format(
-                tool_name=tool_name, param_name=param_name
-            )
-        )
-    return numeric_value
-
-
-def _format_constraint_message(
-    key: str, tool_name: str, param_name: str, value: Any
-) -> str:
-    """Format a tool parameter constraint message from its centralized template."""
-    return TOOL_PARAM_CONSTRAINT_ERROR_MESSAGES[key].format(
-        tool_name=tool_name, param_name=param_name, value=value
-    )
-
-
-def _apply_param_constraints(
-    tool_name: str,
-    param_name: str,
-    value_type: str,
-    raw_value: Any,
-    constraints: Dict[str, Any],
-):
-    """
-    Apply a parameter's DB-stored constraints to a single configured value.
-
-    Args:
-        tool_name: Tool name
-        param_name: Parameter name
-        value_type: Expected parameter type
-        raw_value: Raw value to validate
-        constraints: Constraint definitions to apply
-    """
-    if any(key in constraints for key in TOOL_PARAM_CONSTRAINT_KEYS):
-        for key, check_fn in TOOL_PARAM_CONSTRAINT_RULES:
-            if key not in constraints:
-                continue
-            value = _coerce_param_value(
-                tool_name, param_name, value_type, raw_value, key
-            )
-            if check_fn(value, constraints[key]):
-                raise ValidationError(
-                    _format_constraint_message(
-                        key, tool_name, param_name, constraints[key]
-                    )
-                )
 
 
 def _validate_tool_param_ranges(tool_id: int, params: Dict[str, Any]):
@@ -190,9 +101,19 @@ def _validate_tool_param_ranges(tool_id: int, params: Dict[str, Any]):
         )
 
 
+def _storage_tool_params(tool, params):
+    if tool.get("source") not in (None, "local"):
+        return params
+    try:
+        return storage_knowledge_params(knowledge_tool_name(tool["name"], tool.get("class_name")), params)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
 def prepare_tool_params(tool, params):
     """Prepare submitted tool parameters once before persistence."""
-    if tool["name"] in AIDP_SEARCH_TOOL_NAMES:
+    params = _storage_tool_params(tool, params)
+    if knowledge_tool_name(tool["name"], tool.get("class_name")) in AIDP_SEARCH_TOOL_NAMES:
         try:
             return {**params, **prepare_config(params, {})}
         except ValueError as exc:
@@ -240,8 +161,23 @@ def update_tool_info_impl(
         or tool.get("name") in SYSTEM_MANAGED_TOOL_NAMES
     ):
         raise ResourceBindingError("resource_not_visible")
+    if getattr(tool_info, "enabled", True):
+        # A new or reconfirmed binding needs a grant for the MCP service the
+        # tool belongs to. The service stays invisible: same code and status
+        # as an unknown tool.
+        from management.services.mcp.access import require_visible_mcp_tools
 
-    if _is_aidp_search_tool(tool_info.tool_id, tool.get("name")):
+        require_visible_mcp_tools([tool], tenant_id, user_id)
+
+    tool_info.params = _storage_tool_params(tool, tool_info.params)
+    if tool.get("source") == "local":
+        from management.services.skill.shared_tool import save_scoped_tool
+
+        shared = save_scoped_tool(tool_info, tenant_id, user_id)
+        if shared is not None:
+            return shared
+
+    if _is_aidp_search_tool(tool_info.tool_id, knowledge_tool_name(tool["name"], tool.get("class_name"))):
         existing = query_tool_instances_by_id(
             tool_info.agent_id,
             tool_info.tool_id,
@@ -395,27 +331,40 @@ async def update_tool_list(tenant_id: str, user_id: str):
     )
 
 
-async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
+async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, user_id: Optional[str] = None, *, canonical_schema: bool = False):
     """
     List all tools for a given tenant, optionally filtered by labels (OR match).
 
     Args:
         tenant_id: Tenant ID
         labels: Optional labels to filter tools by (OR match)
+        user_id: Optional caller. When given, every tool states whether the
+            caller holds no grant for the MCP service it belongs to
     """
     if labels:
         tools_info = query_tools_by_labels(tenant_id, labels)
     else:
         tools_info = query_all_tools(tenant_id)
 
-    from management.services.configuration.resource_denylist import load_tool_denylist
+    from permission.resources.denylist import load_tool_denylist
+    from management.services.skill.shared_tool import shared_catalog_tool_ids
 
     denylist = load_tool_denylist(tenant_id) if tools_info else None
+    # Tools are annotated rather than filtered: a tool the caller cannot bind
+    # may already be selected on an Agent and has to stay visible to be removed.
+    without_grant = set()
+    if user_id and tools_info:
+        from management.services.mcp.access import mcp_tools_without_grant
+
+        without_grant = mcp_tools_without_grant(tools_info, tenant_id, user_id)
+    shared_ids = shared_catalog_tool_ids(
+        tenant_id, [tool["tool_id"] for tool in tools_info if tool.get("source") == "local"],
+    )
     updated_by_email_map = get_user_email_map(
         [tool.get("updated_by", "") for tool in tools_info]
     )
 
-    # Get description_zh from SDK for local tools (not persisted to DB)
+    # Read SDK parameter and input localization for local tools.
     local_tool_descriptions = get_local_tools_description_zh()
 
     # only return the fields needed
@@ -426,78 +375,26 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
         if tool_name in SYSTEM_MANAGED_TOOL_NAMES:
             continue
 
-        # Always use SDK inputs for local tools to stay in sync with current tool code
-        is_local = tool.get("source") == "local"
-        sdk_info = local_tool_descriptions.get(tool_name) if is_local else None
-
-        if is_local and tool_name == "deepseek_search" and sdk_info:
-            tool = dict(tool)
-            current_params = {param["name"]: param for param in sdk_info.get("params", [])}
-            tool["params"] = [
-                {**param, "description_zh": current_params[param["name"]].get("description_zh")}
-                for param in tool.get("params", []) if param.get("name") in current_params
-            ]
-
-        if is_local and sdk_info:
-            description_zh = sdk_info.get("description_zh")
-
-            # Merge params description_zh from SDK (independent of tool-level description_zh)
-            params = tool.get("params", [])
-            if params:
-                for param in params:
-                    if not param.get("description_zh"):
-                        for sdk_param in sdk_info.get("params", []):
-                            if sdk_param.get("name") == param.get("name"):
-                                param["description_zh"] = sdk_param.get(
-                                    "description_zh"
-                                )
-                                break
-
-            # Merge SDK inputs: use DB as base, merge description_zh for existing keys,
-            # add new keys from SDK. This ensures new inputs like kds_list appear even
-            # if the DB record was created before the field was added to the SDK.
-            inputs_str = tool.get("inputs", "{}")
-            try:
-                inputs = (
-                    json.loads(inputs_str)
-                    if isinstance(inputs_str, str)
-                    else (inputs_str or {})
-                )
-                sdk_inputs = sdk_info.get("inputs", {})
-
-                if isinstance(inputs, dict):
-                    for key, value in inputs.items():
-                        if isinstance(value, dict) and key in sdk_inputs:
-                            sdk_desc_zh = sdk_inputs[key].get("description_zh")
-                            if sdk_desc_zh:
-                                value["description_zh"] = sdk_desc_zh
-
-                    for key, sdk_value in sdk_inputs.items():
-                        if key not in inputs:
-                            inputs[key] = sdk_value
-
-                    inputs_str = json.dumps(inputs, ensure_ascii=False)
-            except (json.JSONDecodeError, TypeError):
-                pass
-        else:
-            description_zh = tool.get("description_zh")
-            inputs_str = tool.get("inputs", "{}")
+        tool = project_catalog_tool(tool, local_tool_descriptions)
+        tool = project_knowledge_tool(tool, canonical=canonical_schema)
 
         formatted_tool = {
             "tool_id": tool.get("tool_id"),
             "name": tool_name,
             "origin_name": tool.get("origin_name"),
             "description": tool.get("description"),
-            "description_zh": description_zh,
+            "description_zh": tool.get("description_zh"),
+            "description_en": tool.get("description_en"),
             "source": tool.get("source"),
             "is_available": tool.get("is_available"),
             "create_time": tool.get("create_time"),
             "usage": tool.get("usage"),
             "params": tool.get("params", []),
-            "inputs": inputs_str,
+            "inputs": tool["inputs"],
             "category": tool.get("category"),
             "labels": tool.get("labels", []),
             "blocked_by_denylist": denylist.blocks(tool_name, tool.get("tool_id")) if denylist else False,
+            "mcp_grant_missing": tool.get("tool_id") in without_grant,
             "is_user_selectable": _get_user_selectability(
                 tool_name,
                 tool.get("is_user_selectable", True),
@@ -505,22 +402,36 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None):
             "updated_by": tool.get("updated_by", ""),
             "updated_by_name": updated_by_email_map.get(tool.get("updated_by"), ""),
         }
+        if tool["tool_id"] in shared_ids:
+            formatted_tool["config_source"] = "tool"
         formatted_tools.append(formatted_tool)
-    from management.services.permission.identity.display import enrich_cas_usernames
+    from management.services.identity.display import enrich_cas_usernames
 
-    return enrich_cas_usernames(
+    formatted_tools = enrich_cas_usernames(
         formatted_tools, {"updated_by_cas_username": "updated_by"}
     )
+    attach_description_editable(formatted_tools, tenant_id, user_id)
+    return formatted_tools
 
 
-def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str):
+def load_last_tool_config_impl(tool_id: int, tenant_id: str, user_id: str, *, canonical_schema: bool = False):
     """
     Load the last tool configuration for a given tool ID
     """
     tool_instance = search_last_tool_instance_by_tool_id(tool_id, tenant_id, user_id)
     if tool_instance is None:
         raise ValueError(f"Tool configuration not found for tool ID: {tool_id}")
-    return tool_instance.get("params", {})
+    from management.services.skill.shared_tool import project_tool_config
+
+    params = tool_instance.get("params", {})
+    projected = project_tool_config(tool_id, tenant_id, params)
+    if projected is not None:
+        params = projected[0]
+    if canonical_schema:
+        tool = _get_tool_record(tool_id) or {}
+        if tool.get("source") == "local":
+            return project_knowledge_params(knowledge_tool_name(tool.get("name"), tool.get("class_name")), params)
+    return params
 
 
 from management.services.mcp.openapi import (
@@ -553,3 +464,15 @@ from management.services.tool.validation import (
     _validate_mcp_tool_remote,
     validate_tool_impl,
 )
+
+
+def replace_tool_labels(tool_id, tenant_id, labels, user_id):
+    from management.services.identity.display import load_cas_identities
+
+    if not update_tool_labels(tool_id, tenant_id, labels, user_id):
+        return None
+    return {
+        "labels": labels,
+        "updated_by_name": get_user_email_map([user_id]).get(user_id, ""),
+        "updated_by_cas_username": load_cas_identities([user_id]).get(user_id, {}).get("cas_username"),
+    }

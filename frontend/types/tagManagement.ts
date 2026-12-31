@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 /**
  * Typed contracts for the unified tag management APIs.
  *
@@ -22,10 +24,6 @@ export type TagProjectionStatus =
   | "failed"
   | "unsupported"
   | "not_projected";
-export type TagBulkOutcome =
-  | "updated"
-  | "not_found_or_forbidden"
-  | "validation";
 
 export interface TagAudit {
   created_by?: string | null;
@@ -136,21 +134,6 @@ export interface TagLegacyFlatTagsProjection {
   deprecated: true;
 }
 
-export interface TagAssignmentBulkTarget {
-  resource_id: string;
-  provider?: string | null;
-  knowledge_base_id?: string | null;
-  value_ids: number[];
-}
-
-export interface TagAssignmentBulkOutcome {
-  resource_id: string;
-  outcome: TagBulkOutcome;
-  assignment?: TagAssignment | null;
-  message?: string | null;
-  details?: TagConflictDetails | null;
-}
-
 export interface TagDocumentBatchStatusEntry {
   document_id: string;
   assignment_count: number;
@@ -215,8 +198,4 @@ export interface TagOrderUpdatePayload {
 
 export interface TagAssignmentReplacePayload {
   value_ids: number[];
-}
-
-export interface TagAssignmentBulkReplacePayload {
-  targets: TagAssignmentBulkTarget[];
 }

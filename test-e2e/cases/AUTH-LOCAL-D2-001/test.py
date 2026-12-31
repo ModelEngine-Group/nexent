@@ -24,8 +24,8 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
     from management.db.identity.token import create_token
     from management.db.identity.user_tenant import update_user_tenant_role
     from management.services.permission import api_keys
-    from management.api import northbound as routes
-    from management.services.permission.identity import northbound as northbound_auth
+    from management.api.northbound import routes as routes
+    from permission.authentication import northbound as northbound_auth
 
     client, auth, helpers, models = runtime
     client.app.include_router(routes.router)
@@ -43,7 +43,7 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
     users = response.json()["data"]
     assert len(users) == 2 and len({u["user_id"] for u in users}) == 2
     for user in users:
-        assert northbound_auth.validate_bearer_token(user["api_key"])[0]
+        assert northbound_auth.authenticate_api_key(user["api_key"]).user_id == user["user_id"]
         with get_db_session() as session:
             account = session.execute(select(models.UserAccount).where(models.UserAccount.user_id == user["user_id"])).scalar_one()
             assert account.delete_flag == "N" and account.user_roles == ["DEV"]
@@ -72,18 +72,20 @@ def test_api_only_batch_http_and_atomic_rollback(runtime, monkeypatch):
     refreshed = client.post("/nb/v1/api-keys/refresh", headers=bearer(admin_key), json={"user_id": users[0]["user_id"]})
     assert refreshed.status_code == 200, refreshed.text
     current_key = refreshed.json()["data"]["api_key"]
-    assert northbound_auth.validate_bearer_token(current_key)[0]
-    assert not northbound_auth.validate_bearer_token(users[0]["api_key"])[0]
+    assert northbound_auth.authenticate_api_key(current_key).user_id
+    with pytest.raises(northbound_auth.TokenExpiredError):
+        northbound_auth.authenticate_api_key(users[0]["api_key"])
     for state in ["disabled", "deleted"]:
         with get_db_session() as session:
             account = session.execute(select(models.UserAccount).where(models.UserAccount.user_id == users[0]["user_id"])).scalar_one()
             account.delete_flag = "Y"
-        assert not northbound_auth.validate_bearer_token(current_key)[0]
+        with pytest.raises(northbound_auth.TokenExpiredError):
+            northbound_auth.authenticate_api_key(current_key)
 
 
 def test_native_http_identity_password_and_api_keys(runtime):
     client, auth, helpers, models = runtime
-    from management.services.permission.identity import northbound
+    from permission.authentication import northbound
     assert client.get("/api/user/service_health").status_code == 200
     data = register(client)
     token = data["session"]["access_token"]
@@ -99,7 +101,7 @@ def test_native_http_identity_password_and_api_keys(runtime):
     assert profile.json()["data"]["user"]["tenant_id"] == "tenant-native"
     assert profile.json()["data"]["user"]["auth_provider"] == "local"
     from management.db.identity.user_tenant import update_user_tenant_role
-    from management.db.identity.account import get_account
+    from infrastructure.rdb.account_lookup import get_account
 
     assert seed_membership_roles(data["user"]["id"], ["DEV"])
     assert get_account(data["user"]["id"])["user_role"] == "DEV"
@@ -117,7 +119,8 @@ def test_native_http_identity_password_and_api_keys(runtime):
         ).status_code
         == 200
     )
-    assert not northbound.validate_bearer_token(key["access_key"])[0]
+    with pytest.raises(northbound.TokenExpiredError):
+        northbound.authenticate_api_key(key["access_key"])
     changed = client.put(
         "/api/user/password",
         headers=bearer(token),
@@ -148,7 +151,7 @@ def test_native_http_identity_password_and_api_keys(runtime):
 def test_native_http_rotates_once_and_replays_only_the_same_request(runtime, caplog):
     from contracts.constants import environment
     from sqlalchemy import text
-    from gateway.identity.protocol import IdentityError
+    from permission.identity.protocol import IdentityError
     from gateway.security.database_provider import DatabaseIdentityProvider
     from infrastructure.rdb.client import get_db_session
     from infrastructure.rdb.identity import IdentityRepository
@@ -392,11 +395,11 @@ def test_native_http_cas_sid_revocation_remains_effective(runtime):
 
 def test_native_account_bootstrap_and_cas_provisioning(runtime):
     client, auth, helpers, models = runtime
-    from management.cli.account import bootstrap_super_admin
+    from deploy.common.bootstrap.account import bootstrap_super_admin
     from contracts.errors.exceptions import AccountConflictError
-    from management.db.identity.account import get_account_by_email
+    from infrastructure.rdb.account_lookup import get_account_by_email
     from management.utils.account_passwords import verify_password
-    from management.services.permission.identity.cas import (
+    from management.services.identity.cas import (
         CasPrincipal,
         _resolve_project_user,
     )
@@ -436,20 +439,21 @@ def test_native_account_bootstrap_and_cas_provisioning(runtime):
 
 def test_native_http_revoke_disables_credentials_and_api_keys(runtime):
     client, auth, helpers, models = runtime
-    from management.services.permission.identity import northbound
+    from permission.authentication import northbound
     data = register(client)
     token = data["session"]["access_token"]
     issued_key = client.post("/api/user/tokens", headers=bearer(token))
     assert issued_key.status_code == 200
     key = issued_key.json()["data"]["access_key"]
-    assert northbound.validate_bearer_token(key)[0]
+    assert northbound.authenticate_api_key(key).user_id
     response = client.post("/api/user/revoke", headers=bearer(token))
     assert response.status_code == 200, response.text
     assert (
         client.get("/api/user/current_user_id", headers=bearer(token)).status_code
         == 401
     )
-    assert not northbound.validate_bearer_token(key)[0]
+    with pytest.raises(northbound.TokenExpiredError):
+        northbound.authenticate_api_key(key)
     assert (
         client.post(
             "/api/user/signin",

@@ -58,7 +58,8 @@ def test_upload_rejection_is_visible_in_tool_result(adapter, tmp_path, with_mapp
     events = [json.loads(item) for item in adapter.run_info.observer.get_cached_message()]
     result = next(event for event in events if event["type"] == "tool_result")
     assert result["is_error"] is True
-    assert path in result["result"]
+    assert path not in result["result"]
+    assert "outputs directory" in result["result"]
     assert "must be within the workspace" in result["result"]
     assert str(tmp_path) not in result["result"]
 

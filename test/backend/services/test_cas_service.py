@@ -17,10 +17,10 @@ _MODULES_TO_RESTORE = [
     "management.db.identity.cas_session",
     "management.db.identity.oauth_account",
     "management.db.identity.user_tenant",
-    "management.services.permission.identity.oauth",
+    "management.services.identity.oauth",
     "management.services.skill.transfer",
     "management.services.tool.configuration",
-    "management.services.permission.identity.session",
+    "permission.authentication.session",
 ]
 _ORIGINAL_MODULES = {name: sys.modules.get(name) for name in _MODULES_TO_RESTORE}
 
@@ -58,12 +58,12 @@ install_business_constant_stubs(consts_mock.const)
 sys.modules["management.db.identity.cas_session"] = MagicMock()
 sys.modules["management.db.identity.oauth_account"] = MagicMock()
 sys.modules["management.db.identity.user_tenant"] = MagicMock()
-sys.modules["management.services.permission.identity.oauth"] = MagicMock()
+sys.modules["management.services.identity.oauth"] = MagicMock()
 sys.modules["management.services.skill.transfer"] = MagicMock()
 sys.modules["management.services.tool.configuration"] = MagicMock()
-sys.modules["management.services.permission.identity.session"] = MagicMock()
+sys.modules["permission.authentication.session"] = MagicMock()
 
-from management.services.permission.identity.cas import (  # noqa: E402
+from management.services.identity.cas import (  # noqa: E402
     CasAuthenticationError,
     build_login_url,
     build_logout_url,
@@ -79,7 +79,7 @@ for _name, _module in _ORIGINAL_MODULES.items():
         sys.modules.pop(_name, None)
     else:
         sys.modules[_name] = _module
-sys.modules.pop("management.services.permission.identity.cas", None)
+sys.modules.pop("management.services.identity.cas", None)
 
 
 class TestCasServiceParsing(unittest.TestCase):
@@ -167,74 +167,6 @@ class TestCasServiceParsing(unittest.TestCase):
         self.assertEqual(principal.session_index, "ST-123")
         self.assertIsInstance(principal.expires_at, datetime)
 
-    def test_parse_response_uses_configured_default_tenant_when_attribute_is_missing(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-
-        principal = parse_service_validate_response(xml)
-
-        self.assertEqual(principal.tenant_id, "cas-default-tenant")
-
-    def test_parse_response_uses_configured_default_role_when_attribute_is_missing(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-        role_globals = parse_service_validate_response.__globals__
-        original_default = role_globals["CAS_DEFAULT_ROLE"]
-        role_globals["CAS_DEFAULT_ROLE"] = "DEV"
-        try:
-            principal = parse_service_validate_response(xml)
-        finally:
-            role_globals["CAS_DEFAULT_ROLE"] = original_default
-
-        self.assertEqual(principal.role, "DEV")
-
-    def test_parse_response_uses_default_role_for_invalid_cas_role(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-            <cas:attributes><cas:memberOf>unknown-role</cas:memberOf></cas:attributes>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-        role_globals = parse_service_validate_response.__globals__
-        original_default = role_globals["CAS_DEFAULT_ROLE"]
-        role_globals["CAS_DEFAULT_ROLE"] = "ADMIN"
-        try:
-            principal = parse_service_validate_response(xml)
-        finally:
-            role_globals["CAS_DEFAULT_ROLE"] = original_default
-
-        self.assertEqual(principal.role, "ADMIN")
-
-    def test_parse_response_falls_back_to_user_for_invalid_default_role(self):
-        xml = """
-        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
-          <cas:authenticationSuccess>
-            <cas:user>cas-user-1</cas:user>
-          </cas:authenticationSuccess>
-        </cas:serviceResponse>
-        """
-        role_globals = parse_service_validate_response.__globals__
-        original_default = role_globals["CAS_DEFAULT_ROLE"]
-        role_globals["CAS_DEFAULT_ROLE"] = "unsupported-role"
-        try:
-            principal = parse_service_validate_response(xml)
-        finally:
-            role_globals["CAS_DEFAULT_ROLE"] = original_default
-
-        self.assertEqual(principal.role, "USER")
-
     def test_parse_response_uses_global_default_tenant_when_cas_default_is_empty(self):
         xml = """
         <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
@@ -275,20 +207,6 @@ class TestCasServiceParsing(unittest.TestCase):
 
         with self.assertRaises(CasAuthenticationError):
             parse_service_validate_response(xml)
-
-    def test_parse_logout_request_supports_user_and_session_index(self):
-        xml = """
-        <samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
-          xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
-          <saml:NameID>cas-user-1</saml:NameID>
-          <samlp:SessionIndex>ST-123</samlp:SessionIndex>
-        </samlp:LogoutRequest>
-        """
-
-        result = parse_logout_request(xml)
-
-        self.assertEqual(result["cas_user_id"], "cas-user-1")
-        self.assertEqual(result["session_index"], "ST-123")
 
     def test_parse_logout_request_rejects_xml_entities(self):
         xml = """<?xml version="1.0"?>
@@ -341,32 +259,6 @@ class TestCasServiceParsing(unittest.TestCase):
 
         self.assertEqual(url, "")
 
-    def test_build_logout_url_adds_nexent_service_to_configured_bare_logout_url(self):
-        original = build_logout_url.__globals__["CAS_LOGOUT_URL"]
-        build_logout_url.__globals__["CAS_LOGOUT_URL"] = "https://sso.example.com/cas/logout"
-        try:
-            url = build_logout_url()
-        finally:
-            build_logout_url.__globals__["CAS_LOGOUT_URL"] = original
-
-        self.assertEqual(
-            url,
-            "https://sso.example.com/cas/logout?service=http://localhost:3000",
-        )
-
-    def test_build_logout_url_resolves_absolute_path_against_cas_server_url(self):
-        original = build_logout_url.__globals__["CAS_LOGOUT_URL"]
-        build_logout_url.__globals__["CAS_LOGOUT_URL"] = "/logout"
-        try:
-            url = build_logout_url()
-        finally:
-            build_logout_url.__globals__["CAS_LOGOUT_URL"] = original
-
-        self.assertEqual(
-            url,
-            "https://cas.example.com/cas/logout?service=http://localhost:3000",
-        )
-
     def test_build_logout_url_resolves_relative_path_against_cas_server_url(self):
         original = build_logout_url.__globals__["CAS_LOGOUT_URL"]
         build_logout_url.__globals__["CAS_LOGOUT_URL"] = "logout"
@@ -390,6 +282,55 @@ class TestCasServiceParsing(unittest.TestCase):
             build_logout_url.__globals__["CAS_LOGOUT_URL"] = original
 
         self.assertEqual(url, configured)
+
+    def test_map_role_accepts_tenant_custom_role_after_tenant_resolution(self):
+        """A custom R<number> mapping is validated against the resolved tenant."""
+        map_role = parse_service_validate_response.__globals__["_map_role"]
+        lookup = parse_service_validate_response.__globals__["_tenant_custom_role_exists"]
+        original_lookup = parse_service_validate_response.__globals__["_tenant_custom_role_exists"]
+        parse_service_validate_response.__globals__["_tenant_custom_role_exists"] = (
+            lambda tenant_id, role_id: (tenant_id, role_id) == ("tenant-a", "R10001")
+        )
+        try:
+            self.assertEqual(map_role("R10001", "tenant-a"), "R10001")
+            with self.assertRaises(CasAuthenticationError):
+                map_role("R10001", "tenant-b")
+        finally:
+            parse_service_validate_response.__globals__["_tenant_custom_role_exists"] = original_lookup
+
+    def test_map_role_rejects_invalid_and_special_mappings_loudly(self):
+        """Invalid mappings must fail, not silently downgrade to the default."""
+        map_role = parse_service_validate_response.__globals__["_map_role"]
+        for bad in ("SU", "ASSET_OWNER", "NOT_A_ROLE"):
+            with self.assertRaises(CasAuthenticationError):
+                map_role(bad, "tenant-a")
+        # Empty attribute still falls back to the configured default.
+        self.assertEqual(map_role("", "tenant-a"), "USER")
+
+    def test_parse_response_maps_custom_role_via_role_map_json(self):
+        xml = """
+        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+          <cas:authenticationSuccess>
+            <cas:user>cas-user-1</cas:user>
+            <cas:attributes>
+              <cas:memberOf>cn=editors</cas:memberOf>
+              <cas:tenant>tenant-a</cas:tenant>
+            </cas:attributes>
+          </cas:authenticationSuccess>
+        </cas:serviceResponse>
+        """
+        globals_ = parse_service_validate_response.__globals__
+        original_map = globals_["CAS_ROLE_MAP_JSON"]
+        original_lookup = globals_["_tenant_custom_role_exists"]
+        globals_["CAS_ROLE_MAP_JSON"] = '{"cn=editors":"R10001"}'
+        globals_["_tenant_custom_role_exists"] = lambda tenant_id, role_id: True
+        try:
+            principal = parse_service_validate_response(xml)
+        finally:
+            globals_["CAS_ROLE_MAP_JSON"] = original_map
+            globals_["_tenant_custom_role_exists"] = original_lookup
+        self.assertEqual(principal.role, "R10001")
+        self.assertEqual(principal.tenant_id, "tenant-a")
 
 
 if __name__ == "__main__":

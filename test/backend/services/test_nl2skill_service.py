@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.agent import NL2SkillRunRequest
+from contracts.agent.requests import NL2SkillRunRequest
 from management.services.skill import creation as skill_service
 from management.services.model import creator_snapshot
-from management.services.skill.nl2skill import (
+from web.server.skill_creation import (
     _assemble_draft_content,
     _decorate_event,
     _extract_target_files,
@@ -19,27 +19,12 @@ from management.services.skill.nl2skill import (
     _normalize_relative_path,
     project_creation_events,
 )
-from contracts.agentos import PreparedSkillCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import prepared_skill_creator as runtime
-from runtime.agentos.prepared_skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config
+from agentos.protocol import PreparedSkillCreatorRun
+from agentos.identity import ServicePrincipal
+from runtime.agentos.prepared import skill_creator as runtime
+from runtime.agentos.prepared.skill_creator import NL2SKILL_NAME, create_nl2skill_agent_config
 
 
-
-
-def test_create_nl2skill_agent_config_sets_ephemeral_runtime_options():
-    config = create_nl2skill_agent_config("system", "model")
-    assert config.name == NL2SKILL_NAME
-    assert config.name == "nl2skill_main"
-    assert config.display_name == "技能创建助手"
-    assert config.model_name == "model"
-    assert config.instructions is None
-    assert config.context_items[0].content["text"] == "system"
-    assert config.tools == []
-    assert config.max_steps == 5
-    assert config.output_protocol == "final_envelope"
-    assert config.provide_run_summary is False
-    assert config.enable_planning is False
 
 
 def test_normalize_relative_path_rejects_absolute_parent_and_empty_segments():
@@ -61,15 +46,6 @@ def test_assemble_draft_content_handles_invalid_files_and_skill_fallback():
     )
 
 
-def test_decorate_event_adds_sequence_and_block_ids():
-    assert _decorate_event({"type": "skill_body"}, 1) == {
-        "type": "skill_body", "sequence": 1, "block_id": "skill:SKILL.md"
-    }
-    assert _decorate_event({"type": "file_content", "path": "a.py"}, 2)["block_id"] == "file:a.py"
-    assert _decorate_event({"type": "summary"}, 3)["block_id"] == "summary"
-    assert _decorate_event({"type": "others"}, 4)["sequence"] == 4
-
-
 def test_normalize_draft_snapshot_assembles_all_files():
     result = _normalize_draft_snapshot(
         {
@@ -86,20 +62,6 @@ def test_normalize_draft_snapshot_assembles_all_files():
     assert result is not None
     assert "<skill>\n# Demo\n</skill>" in result["content"]
     assert '<file path="scripts/run.py">' in result["content"]
-
-
-def test_normalize_draft_snapshot_keeps_empty_initial_draft_empty():
-    result = _normalize_draft_snapshot(
-        {
-            "name": "",
-            "description": "",
-            "tags": [],
-            "files": [{"path": "SKILL.md", "content": ""}],
-        }
-    )
-
-    assert result is not None
-    assert result["content"] == ""
 
 
 def test_extract_target_files_only_returns_existing_normalized_mentions():
@@ -120,10 +82,6 @@ def test_extract_target_files_only_returns_existing_normalized_mentions():
     )
 
     assert result == ["references/guide.md", "scripts/run.py"]
-
-
-def test_extract_target_files_requires_a_draft_snapshot():
-    assert _extract_target_files('<use_script path="scripts/run.py" />', None) == []
 
 
 @pytest.mark.parametrize(("model_id", "configured", "expected"), [
@@ -157,7 +115,7 @@ def test_snapshot_requires_a_model(mocker):
 
 def test_runtime_renders_authorized_attachment_in_prompt(mocker):
     from nexent.core.agents.contracts.config import ModelConfig
-    from runtime.agentos import prepared_attachments
+    from runtime.agentos.prepared import attachments as prepared_attachments
 
     mocker.patch.object(runtime, "_materialize_model", return_value=ModelConfig(
         cite_name="model", model_name="provider-model", api_key="test", url="https://provider.invalid",

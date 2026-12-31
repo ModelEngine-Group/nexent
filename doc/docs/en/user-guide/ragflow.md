@@ -18,7 +18,7 @@ Nexent supports retrieving RAGFlow knowledge bases (Datasets) through the `ragfl
 | --------- | ----------- |
 | **server_url** | RAGFlow API base URL, e.g., `http://<host>:9380` |
 | **api_key** | RAGFlow API key (shown as a password field) |
-| **dataset_ids** | Select from the synced list of RAGFlow knowledge bases (multiple allowed) |
+| **index_names** | Select from the synced list of RAGFlow knowledge bases (multiple allowed) |
 | **top_k** | Maximum number of results returned to the LLM, 3 by default (1–100) |
 | **similarity_threshold** | Minimum similarity threshold for results, 0.2 by default (0–1) |
 | **vector_similarity_weight** | Vector similarity weight in hybrid search, 0.3 by default (0.0–1.0) |
@@ -35,7 +35,7 @@ At runtime, the LLM can provide:
 
 - **query**: the search query
 - **doc_id** (optional): restrict the search to specific documents; a single document ID or a JSON array
-- **dataset_ids** (optional): temporarily override the knowledge base scope for this search
+- **index_names** (optional): select a subset of available knowledge bases for this search
 
 ## Notes
 

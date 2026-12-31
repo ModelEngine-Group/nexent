@@ -8,7 +8,7 @@ import re
 import pytest
 
 from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt, create_nl2agent_agent_config
+from runtime.agentos.creator.config import build_nl2agent_system_prompt, create_nl2agent_agent_config
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

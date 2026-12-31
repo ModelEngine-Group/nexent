@@ -16,7 +16,7 @@ import httpx
 from infrastructure.object_storage.client import minio_client
 from infrastructure.rdb.client import get_db_session
 from management.db.models import AgentInfo, AgentRelation, ConversationRecord
-from management.services.permission.identity.session import (
+from permission.authentication.session import (
     generate_session_jwt,
 )
 
@@ -67,6 +67,8 @@ def main():
 
     def run(agent, version, model, query, label, conversation=None):
         body = {"agent_id": agent, "version_no": version, "model_id": model, "query": query}
+        if label == "knowledge" and inputs.get("knowledge_id"):
+            body["knowledge_scope"] = {"local": {"mode": "override", "knowledge_ids": [str(inputs["knowledge_id"])]}}
         if conversation:
             body.update(conversation_id=conversation, history=[])
         response = runtime.post("/agent/run", json=body)

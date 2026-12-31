@@ -41,7 +41,6 @@ def render_workspace(tmp_path, compose_filename):
     compose_dir.mkdir(parents=True)
     compose_file = compose_dir / compose_filename
     shutil.copyfile(source_directory / compose_filename, compose_file)
-    shutil.copyfile(source_directory / "docker-compose-ops.yml", compose_dir / "docker-compose-ops.yml")
     env_dir = tmp_path / "deploy/env"
     env_dir.mkdir()
     for filename in (".env", "monitoring.env"):

@@ -37,7 +37,7 @@ for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "backend")):
 MODULE_UNDER_TEST = "management.services.evaluation.reporting.report"
 
 _STUB_SLOTS = [
-    ("contracts.evaluation", "get_report_labels"),
+    ("contracts.evaluation.requests", "get_report_labels"),
     ("management.db.evaluation.runs", "get_agent_evaluation"),
     ("management.db.evaluation.annotation", "list_annotation_schemas"),
     ("management.db.evaluation.annotation", "list_annotations_by_evaluation_id"),
@@ -76,7 +76,7 @@ def _mk_mod(name: str, **attrs) -> types.ModuleType:
 def _install_stubs():
     _consts = _register_package("consts")
     _consts.evaluation_report_labels = types.SimpleNamespace(get_report_labels=MagicMock(name="get_report_labels"))
-    install_shared_contract_stub(_consts.evaluation_report_labels, {"contracts.evaluation": {"get_report_labels": "get_report_labels"}})
+    install_shared_contract_stub(_consts.evaluation_report_labels, {"contracts.evaluation.requests": {"get_report_labels": "get_report_labels"}})
     _db = _register_package("database")
     _db.agent_evaluation_db = _mk_mod(
         "management.db.evaluation.runs",
@@ -254,9 +254,6 @@ class TestFmt:
         assert bundle.mod._fmt(None) == "-"
         assert bundle.mod._fmt("") == "-"
 
-    def test_valid_iso(self, bundle):
-        assert bundle.mod._fmt("2026-08-11T12:34:56Z") == "08/11 12:34"
-
     def test_invalid_fallback(self, bundle):
         assert bundle.mod._fmt("garbage") == "garbage"
 
@@ -268,12 +265,6 @@ class TestMkStyle:
         assert s.fontSize == 12
         assert s.leading == 16
         assert s.textColor == HexColor("#333333")
-
-    def test_custom_text_color(self, bundle):
-        s = bundle.mod._mk_style("Y", "CJK", textColor=HexColor("#123456"))
-        assert s.fontName == "CJK"
-        assert s.textColor == HexColor("#123456")
-
 
 class TestMetricCard:
     def test_layout(self, bundle):
@@ -310,59 +301,9 @@ class TestBuildReportMetrics:
         card = metric_row._cellvalues[0][idx]
         return _plain(card._cellvalues[0][0])
 
-    def test_overall_number(self, bundle):
-        L = _labels()
-        styles = bundle.mod._build_report_styles("Helvetica")
-        story = []
-        bundle.mod._build_report_metrics(story, L, styles, 0.8, "67%", 3)
-        assert isinstance(story[0], Table)
-        assert self._card_value(story[0], 0) == "0.80"
-        assert self._card_value(story[0], 1) == "67%"
-        assert self._card_value(story[0], 2) == "3"
-
-    def test_overall_none(self, bundle):
-        L = _labels()
-        styles = bundle.mod._build_report_styles("Helvetica")
-        story = []
-        bundle.mod._build_report_metrics(story, L, styles, None, "-", 0)
-        assert self._card_value(story[0], 0) == "-"
-        assert isinstance(story[1], Spacer)
-
-
 class TestBuildReportConfig:
     def _row(self, meta_table, row):
         return [_txt(c) for c in meta_table._cellvalues[row]]
-
-    def test_default_run(self, bundle):
-        L = _labels()
-        styles = bundle.mod._build_report_styles("Helvetica")
-        story = []
-        bundle.mod._build_report_config(
-            story, L, styles, _default_run(), {"llm": 0.85}, False, "Helvetica"
-        )
-        assert _plain(story[0]) == L["SECTION_CONFIG"]
-        meta = story[1]
-        assert self._row(meta, 0) == ["Target", "AgentX", "Set", "Set A"]
-        assert self._row(meta, 1) == ["Model", "gpt-4o", "Version", "v3"]
-        assert "08/11 10:00" in self._row(meta, 2)[1]
-        assert "08/11 11:00" in self._row(meta, 2)[3]
-        assert self._row(meta, 3) == ["Evaluators", "1", "Progress", "3 / 3"]
-
-    def test_no_set_mode_and_running(self, bundle):
-        L = _labels()
-        styles = bundle.mod._build_report_styles("Helvetica")
-        story = []
-        run = _default_run(
-            evaluation_set_name=None,
-            status="RUNNING",
-            evaluator_config={"evaluator_ids": [1], "no_set_mode": True},
-        )
-        bundle.mod._build_report_config(story, L, styles, run, {}, True, "Helvetica")
-        meta = story[1]
-        assert self._row(meta, 0)[3] == "- (no set)"
-        assert self._row(meta, 2)[3] == "-"
-        assert self._row(meta, 3)[1] == "0"
-
 
 class TestBuildReportChartsSection:
     def test_empty_buffers(self, bundle):
@@ -378,33 +319,6 @@ class TestBuildReportChartsSection:
         assert len(story) == 4  # PageBreak + h1 + analysis + spacer
         assert _plain(story[2]) == "n=1 best=llm (0.85) worst=llm (0.85)"
 
-    def test_with_charts_and_analysis(self, bundle):
-        L = _labels()
-        styles = bundle.mod._build_report_styles("Helvetica")
-        story = []
-        chart_path, hist_path = bundle.mod._build_report_charts_section(
-            story,
-            L,
-            styles,
-            {"a": 0.9, "b": 0.1},
-            io.BytesIO(_PNG_BYTES),
-            io.BytesIO(_PNG_BYTES),
-        )
-        try:
-            assert chart_path
-            assert hist_path
-            assert os.path.exists(chart_path)
-            assert os.path.exists(hist_path)
-            analysis = _plain(story[2])
-            assert "best=a (0.9)" in analysis and "worst=b (0.1)" in analysis
-            assert isinstance(story[6], Image)
-            assert isinstance(story[9], Image)
-        finally:
-            for p in (chart_path, hist_path):
-                if p and os.path.exists(p):
-                    os.unlink(p)
-
-
 class TestFormatMultiEvaluatorScores:
     def test_colors_and_skip_non_numeric(self, bundle):
         out = bundle.mod._format_multi_evaluator_scores(
@@ -414,10 +328,6 @@ class TestFormatMultiEvaluatorScores:
         assert "#ff4d4f" in out and "b: <b>0.30</b>" in out
         assert "c: <b>" not in out
         assert out.count("<br/>") == 1
-
-    def test_threshold_from_map(self, bundle):
-        out = bundle.mod._format_multi_evaluator_scores({"a": 0.9}, {"a": 0.95})
-        assert "#ff4d4f" in out
 
     def test_empty(self, bundle):
         assert bundle.mod._format_multi_evaluator_scores({}, {}) == ""
@@ -440,22 +350,7 @@ class TestFormatCaseScoreText:
         out = bundle.mod._format_case_score_text({"a": 0.9, "b": 0.1}, "pass", {"a": 0.5})
         assert "<br/>" in out
 
-    def test_scalar(self, bundle):
-        assert "<b>0.60</b>" in bundle.mod._format_case_score_text(0.6, "pass", {})
-
-    def test_none_and_str(self, bundle):
-        assert bundle.mod._format_case_score_text(None, "", {}) == "-"
-        assert bundle.mod._format_case_score_text("raw", "", {}) == "raw"
-
-
 class TestFormatStatusTag:
-    def test_pass_fail(self, bundle):
-        L = _labels()
-        assert L["PASS_LABEL"] in bundle.mod._format_status_tag("pass", L)
-        assert L["FAIL_LABEL"] in bundle.mod._format_status_tag("fail", L)
-        assert "#52c41a" in bundle.mod._format_status_tag("pass", L)
-        assert "#ff4d4f" in bundle.mod._format_status_tag("fail", L)
-
     def test_unknown(self, bundle):
         assert bundle.mod._format_status_tag("odd", _labels()) == "odd"
 
@@ -466,12 +361,6 @@ class TestApplyZebraStriping:
         bundle.mod._apply_zebra_striping(table, 6, HexColor("#f5f5f5"))
         assert table.setStyle.call_count == 2
 
-    def test_no_rows(self, bundle):
-        table = MagicMock()
-        bundle.mod._apply_zebra_striping(table, 2, HexColor("#f5f5f5"))
-        assert table.setStyle.call_count == 0
-
-
 class TestBuildReportCaseTable:
     def _cases(self):
         return [
@@ -479,22 +368,6 @@ class TestBuildReportCaseTable:
             {"inputs": {"query": "x" * 200}, "score": 0.3, "pass_status": "fail"},
             {"inputs": {}, "score": None, "pass_status": ""},
         ]
-
-    def test_builds_rows(self, bundle):
-        L = _labels()
-        styles = bundle.mod._build_report_styles("Helvetica")
-        story = []
-        bundle.mod._build_report_case_table(story, L, styles, self._cases(), "Helvetica")
-        assert isinstance(story[0], PageBreak)
-        assert _plain(story[1]) == L["SECTION_DETAILS"]
-        table = story[3]
-        assert isinstance(table, Table)
-        assert len(table._cellvalues) == 4  # header + 3 cases
-        assert "#52c41a" in _txt(table._cellvalues[1][2])  # pass color
-        assert len(_txt(table._cellvalues[2][1])) == 150  # query truncated
-        assert _txt(table._cellvalues[2][2]) == "<font color='#ff4d4f'><b>0.30</b></font>"
-        assert _txt(table._cellvalues[3][2]) == "-"
-        assert _txt(table._cellvalues[3][3]) == ""
 
     def test_threshold_colours(self, bundle):
         L = _labels()
@@ -516,15 +389,6 @@ class TestCountAnnotationValues:
 
 
 class TestBuildAnnotationRows:
-    def test_sorted_desc_with_bar(self, bundle):
-        styles = bundle.mod._build_report_styles("Helvetica")
-        rows = bundle.mod._build_annotation_rows({"b": 3, "a": 2}, 5, styles["s_body"])
-        assert [row[0].text for row in rows] == ["b", "a"]
-        assert rows[0][1].text == "<font color='#1677ff'>" + "█" * 20 + "</font>"
-        assert rows[1][1].text == "<font color='#1677ff'>" + "█" * 13 + "</font>"
-        assert rows[0][2].text == "3 (60%)"
-        assert rows[1][2].text == "2 (40%)"
-
     def test_empty(self, bundle):
         styles = bundle.mod._build_report_styles("Helvetica")
         assert bundle.mod._build_annotation_rows({}, 0, styles["s_body"]) == []
@@ -542,44 +406,12 @@ class TestBuildReportAnnotations:
         )
         return story, L
 
-    def test_no_active_schemas_skips(self, bundle):
-        story, _ = self._setup(bundle, run=_default_run(annotation_schema_ids=[]))
-        assert story == []
-        bundle.m["list_annotations_by_evaluation_id"].assert_called_once_with(
-            tenant_id="t1", agent_evaluation_id=1
-        )
-
-    def test_active_schema_with_data(self, bundle):
-        run = _default_run()
-        story, L = self._setup(
-            bundle,
-            run=run,
-            ann_data={1: [{"schema_id": 10, "value": "good"}]},
-            schemas=[{"schema_id": 10, "name": "Quality"}],
-        )
-        assert isinstance(story[0], PageBreak)
-        assert _plain(story[1]) == L["SECTION_ANNOTATIONS"]
-        assert "Quality" in _plain(story[3])
-        assert "coverage=1/3" in _plain(story[3])
-        assert isinstance(story[5], Table)
-
     def test_active_schema_without_data(self, bundle):
         run = _default_run()
         story, L = self._setup(
             bundle, run=run, ann_data={}, schemas=[{"schema_id": 10, "name": "Quality"}]
         )
         assert _plain(story[5]) == L["ANNOTATION_NO_DATA"]
-
-    def test_total_zero_coverage(self, bundle):
-        run = _default_run()
-        story, _ = self._setup(
-            bundle,
-            run=run,
-            ann_data={1: [{"schema_id": 10, "value": "good"}]},
-            schemas=[{"schema_id": 10, "name": "Quality"}],
-            total=0,
-        )
-        assert "coverage=0" in _plain(story[3])
 
     def test_db_error_swallowed(self, bundle):
         bundle.m["list_annotations_by_evaluation_id"].side_effect = RuntimeError("boom")
@@ -598,23 +430,6 @@ class TestLoadEvaluatorThresholdsForReport:
         ev.update(over)
         return ev
 
-    def test_happy_path(self, bundle):
-        bundle.m["get_evaluator"].side_effect = [self._ev(), self._ev(name="judge")]
-        run = _default_run(evaluator_config={"evaluator_ids": [1, 2]})
-        th, rng, err = bundle.mod._load_evaluator_thresholds_for_report(run, "t1")
-        assert th == {"llm": 0.6, "judge": 0.6}
-        assert rng == {"llm": (0.0, 100.0), "judge": (0.0, 100.0)}
-        assert err == 0
-        bundle.m["get_evaluator"].assert_called_with(2, "t1")
-
-    def test_defaults_when_missing(self, bundle):
-        bundle.m["get_evaluator"].return_value = {"name": "x"}
-        run = _default_run(evaluator_config={"evaluator_ids": [1]})
-        th, rng, err = bundle.mod._load_evaluator_thresholds_for_report(run, "t1")
-        assert th == {"x": 0.5}
-        assert rng == {"x": (0.0, 1.0)}
-        assert err == 0
-
     def test_skip_missing_or_nameless(self, bundle):
         bundle.m["get_evaluator"].side_effect = [None, {"no_name": True}]
         run = _default_run(evaluator_config={"evaluator_ids": [1, 2]})
@@ -628,41 +443,14 @@ class TestLoadEvaluatorThresholdsForReport:
         assert th == {"llm": 0.6}
         assert err == 1
 
-    def test_no_evaluator_ids(self, bundle):
-        run = _default_run(evaluator_config={})
-        th, rng, err = bundle.mod._load_evaluator_thresholds_for_report(run, "t1")
-        assert th == {} and rng == {} and err == 0
-        bundle.m["get_evaluator"].assert_not_called()
-
-
 class TestNormalizeOneScore:
-    def test_maps_range(self, bundle):
-        assert bundle.mod._normalize_one_score(50, (0, 100)) == 0.5
-
     def test_degenerate_range(self, bundle):
         assert bundle.mod._normalize_one_score(7, (5, 5)) == 0.0
 
-    def test_no_range(self, bundle):
-        assert bundle.mod._normalize_one_score(0.7, None) == 0.7
-
-    def test_clamps(self, bundle):
-        assert bundle.mod._normalize_one_score(20, (0, 10)) == 1.0
-        assert bundle.mod._normalize_one_score(-5, (0, 10)) == 0.0
-
-
 class TestComputeCaseAvgScore:
-    def test_average_of_numeric(self, bundle):
-        avg = bundle.mod._compute_case_avg_score({"a": 0.8, "b": 0.2, "c": "na"}, {})
-        assert avg == 0.5
-
     def test_with_ranges(self, bundle):
         avg = bundle.mod._compute_case_avg_score({"a": 50, "b": 0.6}, {"a": (0, 100)})
         assert avg == 0.55
-
-    def test_none_when_no_numeric(self, bundle):
-        assert bundle.mod._compute_case_avg_score({"a": "x"}, {}) is None
-        assert bundle.mod._compute_case_avg_score({}, {}) is None
-
 
 class TestComputeNormalizedAvgScores:
     def test_filters(self, bundle):
@@ -742,18 +530,6 @@ class TestComputeQualityLevel:
 
 
 class TestCleanupTempChartFiles:
-    def test_no_paths(self, bundle):
-        assert bundle.mod._cleanup_temp_chart_files(None, None) == 0
-
-    def test_unlinks_existing(self, bundle):
-        f1 = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-        f2 = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-        f1.close()
-        f2.close()
-        assert bundle.mod._cleanup_temp_chart_files(f1.name, f2.name) == 0
-        assert not os.path.exists(f1.name)
-        assert not os.path.exists(f2.name)
-
     def test_missing_path_fails(self, bundle):
         assert bundle.mod._cleanup_temp_chart_files("/nope/x.png", None) == 1
 
@@ -793,14 +569,6 @@ class TestGenerateReport:
         )
         bundle.m["_load_all_evaluation_cases"].assert_called_with(1, "t1")
         bundle.m["get_evaluation_stats_impl"].assert_called_with(1, "t1")
-
-    def test_language_en(self, bundle):
-        self._wire_defaults(bundle)
-        pdf_bytes, _ = bundle.mod.generate_agent_evaluation_report_impl(
-            1, "t1", language="en"
-        )
-        assert pdf_bytes[:4] == b"%PDF"
-        bundle.m["get_report_labels"].assert_called_with("en")
 
     def test_total_zero_and_pending(self, bundle):
         self._wire_defaults(

@@ -118,4 +118,29 @@ def test_ac078_create_and_activate_persists_new_child(monkeypatch):
     assert value["parent_version_id"] == 3
     assert current.is_active is False
     session.flush.assert_called()
-    session.commit.assert_called_once()
+    session.commit.assert_not_called()
+
+
+def test_manual_draft_stale_revision_and_atomic_publish(monkeypatch):
+    session = MagicMock()
+    _install_session(monkeypatch, session)
+    row = session.execute.return_value.mappings.return_value
+    row.first.return_value = None
+    first = memory_long_term_db.save_draft("t", "user", "u", "first", None, 3)
+    assert first["parent_version_id"] == 3
+    row.first.return_value = first
+    assert memory_long_term_db.save_draft("t", "user", "u", "stale", None, 3) is None
+    second = memory_long_term_db.save_draft("t", "user", "u", "second", first["revision"], 4)
+    assert second["parent_version_id"] == 3
+    assert second["revision"] != first["revision"]
+    row.first.return_value = second
+    activate = MagicMock(side_effect=[None, {"version_id": 5}])
+    monkeypatch.setattr(memory_long_term_db, "create_and_activate", activate)
+    assert memory_long_term_db.publish_draft("t", "user", "u", "editor", "outdated", 4) is None
+    activate.assert_not_called()
+    assert memory_long_term_db.publish_draft("t", "user", "u", "editor", second["revision"], 3) is None
+    assert "SELECT" in str(session.execute.call_args.args[0])
+    assert memory_long_term_db.publish_draft("t", "user", "u", "editor", second["revision"], 4) == {"version_id": 5}
+    assert "DELETE" in str(session.execute.call_args.args[0])
+    assert activate.call_args.kwargs["content"] == "second"
+    session.commit.assert_not_called()

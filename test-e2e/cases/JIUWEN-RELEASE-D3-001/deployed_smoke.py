@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,12 +21,13 @@ from nexent.core.agents.cores.smolagents import agent as nexent_agent
 from nexent.core.agents.contracts.config import AgentConfig, ExternalA2AAgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentHistory, AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
 from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from management.services.configuration.user.memory import get_memory_switch
-from infrastructure.model_adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from smolagents import Tool
-from management.services.permission.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 
 NATIVE, TEXT, TENANT = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 RESULT = {}
@@ -151,7 +153,7 @@ def http_history(phase, checkpoint, actor):
             "pre_run_memory_searches": sum(e.get("tool_name") == "search_memory" for e in events),
         }
 
-async def sdk_resources(directory, url, protocol):
+async def sdk_resources(directory, url, protocol, manager):
     effects = []
 
     class M6AddTool:
@@ -167,95 +169,119 @@ async def sdk_resources(directory, url, protocol):
     skill = skills / "fixture_skill"
     (skill / "scripts").mkdir(parents=True)
     (skill / "SKILL.md").write_text("---\nname: fixture_skill\ndescription: M6 synthetic skill\n---\nM6_SKILL_GUIDE\n")
-    effect_file = directory / (protocol + "-effects.txt")
+    workspace = directory / protocol / "workspace"
+    effect_file = workspace / "outputs" / "script-effects.txt"
     (skill / "scripts/hello.py").write_text(
-        "from pathlib import Path\np=Path("
-        + repr(str(effect_file))
-        + ")\np.write_text(p.read_text()+'x' if p.exists() else 'x')\nprint('M6_SCRIPT_OK')\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "p = Path(os.environ['NEXENT_OUTPUT_DIR']) / 'script-effects.txt'\n"
+        "p.write_text(p.read_text() + 'x' if p.exists() else 'x')\n"
+        "print('M6_SCRIPT_OK')\n",
+        encoding="utf-8",
     )
     params = {
         "local_skills_dir": str(skills),
         "authorized_skill_names": ["fixture_skill"],
         "isolated_skills_root": True,
     }
+    mcp_url = url + "/mcp"
     tools = [
         ToolConfig(name="add", class_name="M6AddTool", source="local", params={}),
-        ToolConfig(name="multiply", class_name="multiply_values", source="mcp", params={}),
+        ToolConfig(
+            name="multiply",
+            class_name="multiply_values",
+            origin_name="multiply-values",
+            source="mcp",
+            usage=mcp_url,
+            params={},
+            inputs=json.dumps({"a": {"type": "integer"}, "b": {"type": "integer"}}),
+        ),
         ToolConfig(name="read_skill_md", class_name="ReadSkillMdTool", source="builtin", params=params),
         ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin", params=params),
     ]
     model = saved_model(NATIVE if protocol == "native" else TEXT, "resource-model")
-    manager = make_manager()
-    try:
-        config = AgentConfig(
-            agent_core="jiuwen",
-            name="m6-resource",
-            description="M6",
-            model_name=model.cite_name,
-            max_steps=10,
-            tools=tools,
+    supports_native_tools = model.resolved_profile.capabilities.tools.status == "supported"
+    assert supports_native_tools == (protocol == "native"), f"{protocol}: saved outlet uses the wrong tool protocol"
+    config = AgentConfig(
+        agent_core="jiuwen",
+        name="m6-resource",
+        description="M6",
+        model_name=model.cite_name,
+        max_steps=10,
+        tools=tools,
+    )
+    info = AgentRunInfo(
+        query="Execute these actions in order exactly once: add(a=2,b=3), multiply(a=5,b=4), "
+        "read_skill_md(skill_name='fixture_skill'), run_skill_script(skill_name='fixture_skill', "
+        "script_path='scripts/hello.py'). You MUST call all four tools. Then reply M6_CHAIN_OK.",
+        agent_config=config,
+        model_config_list=[model],
+        tenant_id=TENANT,
+        observer=MessageObserver(lang="en"),
+        stop_event=threading.Event(),
+        thread_manager=manager,
+        mcp_host=[mcp_url],
+        model_deadline=time.monotonic() + 240,
+        workspace_path=str(workspace),
+        sandbox_config=SandboxConfig(
+            level=SandboxLevel.DOCKER,
+            docker_image=os.environ["NEXENT_SANDBOX_DOCKER_IMAGE"],
+            network_disabled=True,
+            failure_policy="error",
+            timeout_seconds=45,
+        ),
+    )
+    events = [json.loads(e) async for e in agent_run(info, thread_manager=manager)]
+    assert not model.api_key or model.api_key not in json.dumps(events), "Credential exposed in public events"
+    assert info.attempt_outcome == "completed", "Resource run failed: " + str(info.run_result.end_reason)
+    names = [e.get("tool_name") for e in events if e["type"] == "tool"]
+    assert all(names.count(n) == 1 for n in ("add", "multiply", "read_skill_md", "run_skill_script")), (
+        "Resource effects missing or repeated"
+    )
+    assert effects == [(2, 3)], f"{protocol}: local effect missing or repeated"
+    pairs = {e["tool_name"]: e.get("local_call_id") for e in events if e["type"] == "tool"}
+    results = {
+        name: " ".join(
+            e.get("result", e.get("content", ""))
+            for e in events
+            if e["type"] == "tool_result" and e.get("local_call_id") == call_id
         )
-        info = AgentRunInfo(
-            query="Execute these actions in order exactly once: add(a=2,b=3), multiply(a=5,b=4), "
-            "read_skill_md(skill_name='fixture_skill'), run_skill_script(skill_name='fixture_skill', "
-            "script_path='scripts/hello.py'). You MUST call all four tools. Then reply M6_CHAIN_OK.",
-            agent_config=config,
-            model_config_list=[model],
-            tenant_id=TENANT,
-            observer=MessageObserver(lang="en"),
-            stop_event=threading.Event(),
-            thread_manager=manager,
-            mcp_host=[url + "/mcp"],
-            model_deadline=time.monotonic() + 240,
-        )
-        events = [json.loads(e) async for e in agent_run(info, thread_manager=manager)]
-        assert not model.api_key or model.api_key not in json.dumps(events), "Credential exposed in public events"
-        assert info.attempt_outcome == "completed", "Resource run failed: " + str(info.run_result.end_reason)
-        names = [e.get("tool_name") for e in events if e["type"] == "tool"]
-        assert all(names.count(n) == 1 for n in ("add", "multiply", "read_skill_md", "run_skill_script")), (
-            "Resource effects missing or repeated"
-        )
-        assert effects == [(2, 3)] and effect_file.read_text() == "x", "Local/skill effect mismatch"
-        pairs = {e["tool_name"]: e.get("local_call_id") for e in events if e["type"] == "tool"}
-        results = {
-            name: " ".join(
-                e.get("result", e.get("content", ""))
-                for e in events
-                if e["type"] == "tool_result" and e.get("local_call_id") == call_id
-            )
-            for name, call_id in pairs.items()
+        for name, call_id in pairs.items()
+    }
+    assert "20" in results["multiply"], f"{protocol}: MCP result missing for the authorized multiply call"
+    assert "M6_SKILL_GUIDE" in results["read_skill_md"], f"{protocol}: Skill guide result missing"
+    assert "M6_SCRIPT_OK" in results["run_skill_script"], f"{protocol}: Skill script result missing"
+    assert effect_file.is_file() and effect_file.read_text(encoding="utf-8") == "x", (
+        f"{protocol}: sandbox Skill effect missing or repeated"
+    )
+    state = httpx.get(url + "/state", trust_env=False).json()
+    assert state["model_calls"] == 0, "Real provider was replaced by a local model fixture"
+    before = state["mcp_calls"]
+    follow = info.model_copy(
+        update={
+            "query": "Reply M6_FOLLOW_OK only. Do not call any tools.",
+            "history": [
+                AgentHistory(role="user", content=info.query),
+                AgentHistory(role="assistant", content=info.run_result.final_content),
+            ],
+            "observer": MessageObserver(lang="en"),
+            "stop_event": threading.Event(),
+            "cancellation_scope": None,
+            "run_timing": None,
+            "attempt_outcome": None,
+            "run_result": None,
+            "model_deadline": time.monotonic() + 180,
         }
-        assert "20" in results["multiply"], f"{protocol}: MCP result missing for the authorized multiply call"
-        assert "M6_SKILL_GUIDE" in results["read_skill_md"], f"{protocol}: Skill guide result missing"
-        assert "M6_SCRIPT_OK" in results["run_skill_script"], f"{protocol}: Skill script result missing"
-        state = httpx.get(url + "/state", trust_env=False).json()
-        assert state["model_calls"] == 0, "Real provider was replaced by a local model fixture"
-        before = state["mcp_calls"]
-        follow = info.model_copy(
-            update={
-                "query": "Reply M6_FOLLOW_OK only. Do not call any tools.",
-                "history": [
-                    AgentHistory(role="user", content=info.query),
-                    AgentHistory(role="assistant", content=info.run_result.final_content),
-                ],
-                "observer": MessageObserver(lang="en"),
-                "stop_event": threading.Event(),
-                "cancellation_scope": None,
-                "run_timing": None,
-                "attempt_outcome": None,
-                "run_result": None,
-                "model_deadline": time.monotonic() + 180,
-            }
-        )
-        _ = [e async for e in agent_run(follow, thread_manager=manager)]
-        assert follow.attempt_outcome == "completed", f"{protocol}: follow-up did not complete"
-        assert "M6_FOLLOW_OK" in follow.run_result.final_content, f"{protocol}: follow-up marker missing"
-        assert effects == [(2, 3)] and effect_file.read_text() == "x", f"{protocol}: follow-up repeated local effects"
-        assert httpx.get(url + "/state", trust_env=False).json()["mcp_calls"] == before, f"{protocol}: follow-up repeated MCP execution"
-        RESULT[protocol + "_resources"] = {"tools": names, "completed": True, "followup_no_replay": True}
-    finally:
-        drained = await manager.shutdown(timeout=8)
-        assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0, f"{protocol}: resources did not drain"
+    )
+    _ = [e async for e in agent_run(follow, thread_manager=manager)]
+    assert follow.attempt_outcome == "completed", f"{protocol}: follow-up did not complete"
+    assert "M6_FOLLOW_OK" in follow.run_result.final_content, f"{protocol}: follow-up marker missing"
+    assert effects == [(2, 3)] and effect_file.read_text(encoding="utf-8") == "x", (
+        f"{protocol}: follow-up repeated local or Skill effects"
+    )
+    assert httpx.get(url + "/state", trust_env=False).json()["mcp_calls"] == before, f"{protocol}: follow-up repeated MCP execution"
+    RESULT[protocol + "_resources"] = {"tools": names, "completed": True, "followup_no_replay": True}
+
 
 
 def make_manager():
@@ -270,7 +296,7 @@ def make_manager():
     return manager
 
 
-async def collaborators(child_core):
+async def collaborators(child_core, manager):
     effects, requests = [], []
     child_marker = "M6_CHILD_" + uuid.uuid4().hex
     remote_marker = "M6_REMOTE_" + uuid.uuid4().hex
@@ -319,7 +345,6 @@ async def collaborators(child_core):
             await writer.wait_closed()
 
     server = await asyncio.start_server(handle, "127.0.0.1", 0)
-    manager = make_manager()
     try:
         async with server:
             child = AgentConfig(
@@ -414,8 +439,6 @@ async def collaborators(child_core):
     finally:
         server.close()
         await server.wait_closed()
-        drained = await manager.shutdown(timeout=8)
-        assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0
 
 
 def progress(phase):
@@ -439,7 +462,11 @@ async def main():
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        # Jiuwen owns one process-wide Runner on this manager's service loop.
+        # Keep it alive across all SDK stages and drain it after the last stage.
+        manager = None
         try:
+            manager = make_manager()
             url = "http://127.0.0.1:" + str(port)
             for _ in range(100):
                 try:
@@ -449,15 +476,20 @@ async def main():
                     pass
                 await asyncio.sleep(0.1)
             progress("native-resources")
-            await sdk_resources(directory, url, "native")
+            await sdk_resources(directory, url, "native", manager)
             progress("text-resources")
-            await sdk_resources(directory, url, "text")
+            await sdk_resources(directory, url, "text", manager)
             for core in ("a2a", "jiuwen", "smolagents"):
                 progress("collaboration-" + core)
-                await collaborators(core)
+                await collaborators(core, manager)
         finally:
-            process.terminate()
-            process.wait(timeout=10)
+            try:
+                if manager is not None:
+                    drained = await manager.shutdown(timeout=8)
+                    assert not drained.stuck_execution_ids and manager.snapshot().active_count == 0
+            finally:
+                process.terminate()
+                process.wait(timeout=10)
     import nexent.monitor.monitoring as monitoring
     from nexent.core.concurrency.helpers import shutdown_fallback_thread_manager
 

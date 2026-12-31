@@ -7,7 +7,6 @@ import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-c
 
 journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
   const localCatalogCalls: string[] = [];
-  const toolWrites: Array<Record<string, any>> = [];
   const runs: Array<Record<string, any>> = [];
   const catalog = ["kds:alpha", "kds:beta"].map((id, index) => ({
     kds_id: id,
@@ -26,7 +25,7 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     is_available: true,
     description: "AIDP search",
     params: [
-      { name: "kds_list", type: "string", optional: true, default: "[]" },
+      { name: "index_names", type: "array", optional: true, default: [] },
     ],
   };
   page.on("request", (request) => {
@@ -81,6 +80,9 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     // (accessibleRoutes), which now fails authService and never initializes
     // authorization. This route must stay registered after that fixture and is
     // therefore installed again for the Workbench half of the journey.
+    await page.route("**/api/grant/list?*", (route) =>
+      route.fulfill({ json: { code: 0, data: { scope: "groups", items: [] } } }),
+    );
     await page.route("**/api/user/current_user_info", (route) =>
       route.fulfill({ json: { data: { user: controlledUser } } }),
     );
@@ -117,20 +119,6 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
   await page.route("**/api/tool/list", (route) =>
     route.fulfill({ json: [tool] }),
   );
-  await page.route("**/api/tool/update", async (route) => {
-    const body = route.request().postDataJSON();
-    toolWrites.push(body);
-    editor.draft.tools = [
-      {
-        ...tool,
-        params: tool.params.map((param) => ({
-          ...param,
-          default: body.params[param.name],
-        })),
-      },
-    ];
-    await route.fulfill({ json: { status: "success" } });
-  });
   await page.goto(`${process.env.NEXENT_BASE_URL}/zh/agents/42`);
   await contract.precondition(
     contract.expectedIds("preconditions")[0],
@@ -152,18 +140,17 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     await expect(
       drawer.getByRole("option", { name: "AIDP Beta", exact: true }),
     ).toBeEnabled();
-    await expect(drawer).toContainText("remote-only");
+    await expect(drawer).toContainText("Authorized remote knowledge");
     await drawer
       .getByRole("option", { name: "AIDP Beta", exact: true })
       .click();
     await drawer.getByRole("button", { name: "确认", exact: true }).click();
     await expect(drawer).toHaveCount(0);
-    await expect.poll(() => toolWrites.length).toBe(1);
-    expect(toolWrites[0]).toMatchObject({
-      tool_id: 9001,
+    await expect.poll(() => editor.updates.length).toBe(1);
+    expect(editor.updates[0]).toMatchObject({
       agent_id: 42,
-      params: { kds_list: '["kds:beta"]' },
-      enabled: true,
+      enabled_tool_ids: [9001],
+      tool_params: { 9001: { index_names: ["kds:beta"] } },
     });
     await page
       .getByRole("button", { name: "点击添加知识库", exact: true })
@@ -244,7 +231,7 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     });
   });
   await contract.assertion(contract.expectedIds("assertions")[1], async () => {
-    expect(toolWrites).toHaveLength(1);
+    expect(editor.updates).toHaveLength(1);
     expect(editor.creationAttempts).toEqual([]);
     expect(localCatalogCalls).toEqual([]);
     expect(editor.unexpectedWrites).toEqual([]);

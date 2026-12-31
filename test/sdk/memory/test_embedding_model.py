@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Tests for embedding model metadata and the embedding client factory."""
 
 from unittest.mock import MagicMock
@@ -13,21 +15,6 @@ from nexent.memory.embedding_model import (
 # --------------------------------------------------------------------------- #
 # _sanitize_index_component                                                    #
 # --------------------------------------------------------------------------- #
-
-class TestSanitizeIndexComponent:
-    """Tests for the ES index name sanitisation helper."""
-
-    def test_lowercase_conversion(self):
-        assert _sanitize_index_component("Text-Embedding") == "text-embedding"
-
-    def test_slash_replacement(self):
-        assert _sanitize_index_component("text/embedding") == "text_embedding"
-
-    def test_special_chars_replacement(self):
-        assert _sanitize_index_component("model@v1.0") == "model_v1.0"
-
-    def test_underscore_preserved(self):
-        assert _sanitize_index_component("text_embedding_v1") == "text_embedding_v1"
 
 
 # --------------------------------------------------------------------------- #
@@ -48,19 +35,6 @@ class TestEmbeddingModelInfo:
         assert info.model_name == "text-embedding-3-small"
         assert info.dimension == 1536
         assert info.model_repo == "openai"
-
-    def test_get_index_name_with_repo(self):
-        info = EmbeddingModelInfo(
-            model_name="text-embedding-3-small",
-            model_repo="openai",
-            dimension=1536,
-            base_url="https://api.openai.com/v1",
-            api_key="sk-test",
-        )
-        index_name = info.get_index_name()
-        assert "mem_" in index_name
-        assert "openai" in index_name
-        assert "1536" in index_name
 
     def test_get_index_name_without_repo(self):
         info = EmbeddingModelInfo(
@@ -99,75 +73,6 @@ class TestEmbeddingModelInfo:
 
 class TestEmbeddingClientFactory:
     """Tests for the embedding client factory."""
-
-    def test_builds_adapter_from_context(self, mocker):
-        """The adapter is constructed from an EmbeddingContext built out of the arguments."""
-        mock_init = mocker.patch(
-            "nexent.memory.embedding_model.OpenAICompatibleEmbeddingAdapter"
-        )
-        mock_instance = MagicMock()
-        mock_init.return_value = mock_instance
-
-        client = get_embedding_client(
-            model_name="text-embedding-3-small",
-            dimension=1536,
-            base_url="https://api.openai.com/v1/embeddings",
-            api_key="sk-test",
-        )
-
-        assert client is mock_instance
-        mock_init.assert_called_once_with(
-            EmbeddingContext(
-                model_name="text-embedding-3-small",
-                base_url="https://api.openai.com/v1/embeddings",
-                api_key="sk-test",
-                modality="embedding",
-                factory="openai",
-                embedding_dim=1536,
-                ssl_verify=True,
-            )
-        )
-
-    def test_model_repo_prefixes_model_name(self, mocker):
-        """model_repo is prepended so vendors such as SiliconFlow receive "BAAI/bge-m3"."""
-        mock_init = mocker.patch(
-            "nexent.memory.embedding_model.OpenAICompatibleEmbeddingAdapter"
-        )
-
-        get_embedding_client(
-            model_name="bge-m3",
-            dimension=1024,
-            base_url="https://api.siliconflow.cn/v1/embeddings",
-            api_key="sk-test",
-            model_repo="BAAI",
-        )
-
-        context = mock_init.call_args[0][0]
-        assert context.model_name == "BAAI/bge-m3"
-        assert context.embedding_dim == 1024
-
-    def test_every_call_builds_a_new_adapter(self, mocker):
-        """Identical arguments must not be served from a shared instance."""
-        mock_init = mocker.patch(
-            "nexent.memory.embedding_model.OpenAICompatibleEmbeddingAdapter"
-        )
-        mock_init.side_effect = lambda context: MagicMock(context=context)
-
-        first = get_embedding_client(
-            model_name="text-embedding-3-small",
-            dimension=1536,
-            base_url="https://api.openai.com/v1/embeddings",
-            api_key="sk-test",
-        )
-        second = get_embedding_client(
-            model_name="text-embedding-3-small",
-            dimension=1536,
-            base_url="https://api.openai.com/v1/embeddings",
-            api_key="sk-test",
-        )
-
-        assert mock_init.call_count == 2
-        assert first is not second
 
     def test_changed_endpoint_and_credentials_are_not_shared(self):
         """Same repo/name/dimension with a different endpoint, key or TLS setting

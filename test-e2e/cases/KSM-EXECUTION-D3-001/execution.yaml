@@ -6,6 +6,7 @@ implementations:
     selector: test_KSM_EXECUTION_D3_001_real_runtime_execution
     profiles: [mock]
 timeout_seconds: 900
+notes: The fixture owns the namespace, migrated PostgreSQL, Redis, workspace, Runtime and sandbox Pods for script execution.
 preparation:
   families: []
   anchors: false

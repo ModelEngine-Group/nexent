@@ -12,11 +12,11 @@ from nexent.core.agents.orchestration.execution import (
 )
 from nexent.core.agents.resources.mcp import (
     ManagedMCPToolCollection,
-    _normalize_mcp_config,
     _resolve_mcp_request_timeout_seconds,
 )
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.utils.observer import ProcessType
+from nexent.monitor.phase_capture import trace_phase
 
 
 logger = logging.getLogger("run_agent")
@@ -76,17 +76,17 @@ def _run_with_resources(agent_run_info, tool_collection=None):
         kwargs['runtime_lifecycle'] = agent_run_info.__dict__['_runtime_run_lifecycle']
     if tool_collection is not None:
         kwargs["mcp_tool_collection"] = tool_collection
-    nexent = NexentAgent(**kwargs)
-    agent = None
+    nexent = agent = None
     try:
-        nexent.core_run_info = agent_run_info
-        agent = nexent.create_single_agent(  # NOSONAR - constructs the SDK's trusted CoreAgent implementation.
-            agent_run_info.agent_config,
-            context_items_override=_get_authorized_context_items(agent_run_info),
-        )
-        nexent.set_agent(agent)
-
-        nexent.add_history_to_agent(_get_authorized_history(agent_run_info))
+        with trace_phase("agent.runtime.prepare"):
+            nexent = NexentAgent(**kwargs)
+            nexent.core_run_info = agent_run_info
+            agent = nexent.create_single_agent(
+                agent_run_info.agent_config,
+                context_items_override=_get_authorized_context_items(agent_run_info),
+            )
+            nexent.set_agent(agent)
+            nexent.add_history_to_agent(_get_authorized_history(agent_run_info))
         return nexent.agent_run_with_observer(
             query=agent_run_info.query,
             reset=False,
@@ -97,7 +97,12 @@ def _run_with_resources(agent_run_info, tool_collection=None):
             if agent is not None:
                 _log_memory_value_assessment(agent)
         finally:
-            nexent.close()
+            if nexent is not None:
+                # Fallback for partial construction or interrupted cleanup. No completed output is owed here.
+                if getattr(agent_run_info, "_sandbox_commands", None) is not None:
+                    nexent.close(publish_outputs=False)
+                else:
+                    nexent.close()
 
 
 def _run_smolagents(agent_run_info):
@@ -106,14 +111,17 @@ def _run_smolagents(agent_run_info):
     if not mcp_host:
         return _run_with_resources(agent_run_info)
     agent_run_info.observer.add_message("", ProcessType.AGENT_NEW_RUN, "<MCP_START>")
-    from nexent.core.agents.resources.compatibility.smolagents_tools import mcp_adapter_factory
+    from nexent.core.agents.resources.compatibility.smolagents_tools import build_lazy_smolagents_tool
+    # Lazy MCP: entering the collection only starts the session loop; each
+    # server connects when one of its tools is first invoked during the run.
     with ManagedMCPToolCollection(
         manager=agent_run_info.thread_manager or _get_default_agent_thread_manager(),
-        server_parameters=[_normalize_mcp_config(item) for item in mcp_host],
+        server_parameters=list(mcp_host),
         cancellation_scope=agent_run_info.cancellation_scope or RunCancellationScope(agent_run_info.stop_event),
         tool_timeout_seconds=agent_run_info.mcp_tool_timeout_seconds,
         close_timeout_seconds=agent_run_info.mcp_close_timeout_seconds,
         connect_timeout_seconds=_resolve_mcp_request_timeout_seconds(agent_run_info),
-        tool_adapter_factory=mcp_adapter_factory,
+        tool_builder=build_lazy_smolagents_tool,
+        require_remote_isolation=getattr(agent_run_info, "require_remote_isolation", False),
     ) as tool_collection:
         return _run_with_resources(agent_run_info, tool_collection)

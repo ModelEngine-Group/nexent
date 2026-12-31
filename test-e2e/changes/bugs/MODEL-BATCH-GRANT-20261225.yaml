@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-BATCH-GRANT-20261225
+  change_type: bugfix
+  bug_id: MODEL-BATCH-GRANT-20261225
+  title: 补齐批量添加模型的授权配置
+  description: 批量添加使用单个添加的模型授权控件，按目标租户加载用户组，对本批选中的模型应用同一授权。
+  observed_behavior: 批量添加时无法指定用户组，创建请求均省略授权，导致模型一律按默认范围公开。
+  expected_behavior: 默认租户内公开，选择指定用户组后每个选中模型只提交所选组的使用权限，重试失败项保留授权。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 现有模型授权验证覆盖单个添加，批量模型测试未核对每个请求中的授权。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [GRANT-UI-D4-001], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/modelOutletBatch.test.tsx
+    - frontend/tests/component/modelAddDialogBatchDuplicate.test.tsx
+    behaviors:
+    - 验证默认授权、跨模型类型的指定组授权及目标租户选择。
+    - 验证部分失败后重试和重名处理。
+    reason: 复用模型授权契约，前端组件测试覆盖批量创建请求，后端授权逻辑不变。
+  notes: 沿用 GRANT-SDK-RULE-019 和 GRANT-UI-D4-001 的单模型授权行为，批量提交分支由组件测试验证。

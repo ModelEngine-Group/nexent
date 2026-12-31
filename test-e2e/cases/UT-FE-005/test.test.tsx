@@ -31,7 +31,7 @@ describe('UT-FE-005 locale behavior', () => {
     ['en', '/portal', '/portal/zh'],
   ])('switches %s and preserves route %s', (language, pathname, expected) => {
     fixture.language = language; fixture.pathname = pathname;
-    const navigation = { href: '' };
+    const navigation = { href: '', search: '', hash: '' };
     const originalWindow = window;
     // Observe navigation without replacing the route computation.
     vi.stubGlobal('window', new Proxy(originalWindow, {
@@ -55,7 +55,7 @@ describe('UT-FE-005 locale behavior', () => {
     vi.stubGlobal('fetch', request);
     const loaded = await freshI18n.loadLocaleMessages('unsupported');
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      '/portal/locales/en/common.json', '/portal/locales/zh/custom.json', '/portal/locales/en/custom.json',
+      '/portal/locales/en/common.json', '/portal/api/web_branding/assets/locales/zh/custom.json', '/portal/api/web_branding/assets/locales/en/custom.json',
     ]);
     // `common` lives on `resources`; `resourcesCustom` only holds the overlay.
     const freshDefault = freshI18n.default;

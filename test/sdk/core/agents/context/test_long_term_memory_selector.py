@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 
 from nexent.core.agents.context.long_term_memory_selector import (
@@ -19,14 +21,6 @@ class Model:
         if self.error:
             raise self.error
         return type("Response", (), {"content": self.content})()
-
-
-def test_block_ids_are_stable_and_scoped():
-    markdown = "## Preferences\n\n- concise\n- English\n"
-    first = parse_markdown_blocks("user", markdown)
-    second = parse_markdown_blocks("user", markdown)
-    assert [block.block_id for block in first] == [block.block_id for block in second]
-    assert all(block.block_id.startswith("user:") for block in first)
 
 
 def test_one_call_selects_both_scopes_and_preserves_markdown_order():

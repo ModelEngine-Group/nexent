@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { render, fireEvent, waitFor, screen } from "@testing-library/react";
 
@@ -18,12 +20,17 @@ const { mocks, messageApi, useApp } = vi.hoisted(() => {
   return { mocks, messageApi, useApp };
 });
 
+const i18nMock = vi.hoisted(() => ({
+  language: "en",
+  changeLanguage: () => Promise.resolve(),
+}));
+
 vi.mock("react-i18next", () => ({
   initReactI18next: { init: () => {} },
   useTranslation: () => ({
     t: (key: string, fallback?: unknown) =>
       typeof fallback === "string" ? fallback : key,
-    i18n: { language: "en", changeLanguage: () => Promise.resolve() },
+    i18n: i18nMock,
   }),
 }));
 
@@ -157,19 +164,6 @@ function baseProps(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  });
   mocks.getQuotaConfig.mockReset();
   mocks.getQuotaUsage.mockReset();
   mocks.getPlatformOverview.mockReset();
@@ -178,10 +172,6 @@ beforeEach(() => {
   messageApi.success.mockReset();
   messageApi.error.mockReset();
   useApp.mockClear();
-});
-
-afterEach(() => {
-  vi.restoreAllMocks();
 });
 
 describe("QuotaSettingsModal", () => {

@@ -2,19 +2,33 @@
 
 """Compatible controls for custom OpenAI hosts, bounded by explicit preferences."""
 
-from functools import lru_cache
+from threading import Lock
 
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from nexent.core.model_service.profiles.protocol_parameters import ensure_outlet_sampling_rules
 
 
-@lru_cache(maxsize=1)
-def _model_shutdown_preferences():
-    from nexent.core.model_service.profiles.resolver import load_profile_catalog
+_shutdown_preferences: dict[str, bool] | None = None
+_shutdown_preferences_lock = Lock()
 
-    catalog = load_profile_catalog()
-    return {key: atom.capabilities["reasoning"]["can_disable"] for key, atom in catalog.models.items()
-            if atom.capabilities["reasoning"]["can_disable"] is not None}
+
+def _model_shutdown_preferences() -> dict[str, bool]:
+    global _shutdown_preferences
+    if _shutdown_preferences is not None:
+        return _shutdown_preferences
+
+    # Concurrent cache misses must not each parse the entire shipped catalog.
+    with _shutdown_preferences_lock:
+        if _shutdown_preferences is None:
+            from nexent.core.model_service.profiles.resolver import load_profile_catalog
+
+            catalog = load_profile_catalog()
+            _shutdown_preferences = {
+                key: atom.capabilities["reasoning"]["can_disable"]
+                for key, atom in catalog.models.items()
+                if atom.capabilities["reasoning"]["can_disable"] is not None
+            }
+        return _shutdown_preferences
 
 
 def configure_native_tools(profile, enabled: bool | None):

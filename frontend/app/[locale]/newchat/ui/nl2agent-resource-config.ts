@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { SkillParam, ToolParam } from "@/types/agentConfig";
 
 export type Nl2AgentResourceParam = ToolParam | SkillParam;
@@ -15,22 +17,37 @@ const isMissingValue = (value: unknown): boolean =>
   (typeof value === "number" && Number.isNaN(value));
 
 export const validateNl2AgentResourceConfig = (
-  params: Nl2AgentResourceParam[]
+  params: Nl2AgentResourceParam[],
+  operations: readonly ("get_email" | "send_email")[] = []
 ): Nl2AgentConfigFieldError[] => {
   const values = new Map(params.map((param) => [param.name, param.value]));
-  return params.flatMap((param) => {
+  const emailOptions = ["email_receive_enabled", "email_send_enabled"].filter((name) => values.has(name));
+  const selectionErrors = operations
+    .map((operation) => operation === "get_email" ? "email_receive_enabled" : "email_send_enabled")
+    .filter((name) => values.get(name) !== true)
+    .map((field) => ({ field, message: "Configure the requested email operation" }));
+  if (!operations.length && emailOptions.length && !emailOptions.some((name) => values.get(name) === true)) {
+    selectionErrors.push({ field: emailOptions[0], message: "Select at least one email operation" });
+  }
+  return [...selectionErrors, ...params.flatMap((param) => {
     if (param.depends_on && !values.get(param.depends_on)) return [];
-    if (!param.required || !isMissingValue(param.value)) return [];
+    if (!param.required || !isMissingValue(param.value) ||
+        ("configured" in param && param.configured && param.value == null)) return [];
     return [
       { field: param.name, message: "Required configuration is missing" },
     ];
-  });
+  })];
 };
 
 export const nl2AgentParamsToRecord = (
   params: Nl2AgentResourceParam[]
-): Record<string, unknown> =>
-  Object.fromEntries(params.map((param) => [param.name, param.value]));
+): Record<string, unknown> => {
+  const values = new Map(params.map((param) => [param.name, param.value]));
+  return Object.fromEntries(params
+    .filter((param) => !param.name.startsWith("email_") || !param.depends_on || values.get(param.depends_on) === true)
+    .filter((param) => !("changed" in param) || param.changed !== false)
+    .map((param) => [param.name, param.value]));
+};
 
 export const readApiFieldErrors = (
   details: unknown

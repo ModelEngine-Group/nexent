@@ -3,7 +3,7 @@
 Kubernetes deployment uses two independent releases with disjoint resource ownership:
 
 - `nexent-infrastructure`: Elasticsearch, PostgreSQL, Redis, MinIO, infrastructure credentials, and PostgreSQL bootstrap SQL.
-- `nexent`: Config, Runtime, MCP, Northbound, Web, Data Process, Terminal, Monitoring, and application-owned shared resources.
+- `nexent`: Config, Runtime, MCP, Northbound, Web, Terminal, Monitoring, and application-owned shared resources.
 
 Fresh installations are supported. If the deployment script detects a legacy `nexent` release that still owns infrastructure resources, it stops instead of attempting an in-place migration.
 
@@ -25,7 +25,7 @@ bash deploy.sh k8s
 
 | Command | Description |
 |---------|-------------|
-| `bash deploy.sh k8s` | Deploy infrastructure, initialize Elasticsearch, then deploy Nexent |
+| `bash deploy.sh k8s` | Detect a first installation or upgrade and deploy both releases in dependency order |
 | `bash deploy.sh k8s --release-scope infrastructure` | Install or upgrade infrastructure only |
 | `bash deploy.sh k8s --release-scope nexent` | Verify infrastructure and install or upgrade Nexent only |
 | `bash uninstall.sh k8s` | Uninstall Nexent first, then infrastructure |
@@ -38,7 +38,7 @@ bash deploy.sh k8s
 ### Usage Examples
 
 ```bash
-# Interactive deployment (will prompt for all options)
+# Interactive first installation or automatic upgrade with saved settings
 bash deploy.sh k8s
 
 # Upgrade infrastructure and application in dependency order
@@ -59,7 +59,7 @@ bash deploy.sh k8s --defaults \
   --existing-claim-prefix <claim-prefix>
 
 # Add terminal to the default component set
-bash deploy.sh k8s --components infrastructure,application,data-process,terminal
+bash deploy.sh k8s --components infrastructure,application,terminal
 
 # Use mainland China image sources
 bash deploy.sh k8s --image-source mainland
@@ -94,7 +94,7 @@ bash uninstall.sh k8s delete-all --keep-local-data
 
 K8s deployments read runtime configuration from `deploy/env/.env`, the same file used by Docker. Before every deployment, existing values, comments, ordering, and old-only variables are preserved while assignments newly introduced by the current `deploy/env/.env.example` are appended. If `.env` is missing, the deploy script first reuses legacy `docker/.env`, then falls back to the current template. A readable template is required before deployment starts. Do not edit generated Helm values by hand; they are recreated from the merged `deploy/env/.env` and deployment options.
 
-Config, Runtime, MCP, Northbound, and Data Process load every variable declared in `.env` through the backend-only `nexent-env` Secret, including newly added variables without a Helm mapping. Config and Runtime additionally load `deploy/env/monitoring.env` through `nexent-monitoring-env`. These scopes match the production Docker Compose configuration. Web and infrastructure do not reference either complete env Secret; they keep their service-specific environment configuration.
+Config, Runtime, MCP, and Gateway load every variable declared in `.env` through the backend-only `nexent-env` Secret, including newly added variables without a Helm mapping. Config and Runtime additionally load `deploy/env/monitoring.env` through `nexent-monitoring-env`. These scopes match the production Docker Compose configuration. Web and infrastructure do not reference either complete env Secret; they keep their service-specific environment configuration.
 
 Internal MCP authentication uses `NEXENT_MCP_INTERNAL_TOKEN`. The deployment script carries an existing `TOKEN` assignment forward when the new key is missing. For direct Helm upgrades, move any existing `nexent-common.config.voiceService.token` override to `nexent-common.secrets.mcpInternalToken`. When `NEXENT_MCP_INTERNAL_TOKEN` is present in the deployment environment file, it takes precedence over the Helm value.
 
@@ -102,7 +102,11 @@ Environment precedence, from lowest to highest, is the existing ConfigMap, `.env
 
 Application Secret values are rendered after credentials are finalized and written atomically with mode `0600`. The chart exposes `nexent-common.envFiles.rootData` and `monitoringData` as Base64-encoded string mappings; both default to `{}` so direct Helm rendering works without generated env files. Editing `.env` takes effect on the next deployment, when the environment checksum replaces backend Pods. Fresh Secret maps also remove deleted variables. Generated values contain sensitive configuration and must stay outside Git and shared logs.
 
-Ordinary backend configuration is injected through these file Secrets instead of being copied field by field into generated common values. The common ConfigMap and Chart values remain the fallback for omitted keys and direct Helm use. The runtime renderer retains timezone and Web's Northbound URL/upload limit, plus Redis URL and part-processor count because they also supply the runtime-state Redis fallback and derived worker concurrency. Deployment overrides, finalized credentials and infrastructure configuration keep their dedicated rendering paths.
+Ordinary backend configuration is injected through the file Secrets. The common ConfigMap and chart values supply defaults for omitted keys and direct Helm installs. The runtime renderer also sets the timezone, the Web share URLs, the browser cookie setting, and Management's upload limit. Redis URL and part-processor count also supply the runtime-state Redis fallback and derived worker concurrency.
+
+Gateway issues browser session cookies. The application chart setting `nexent-web.config.authCookieSecure` defaults to `true`. For a plain HTTP installation, set `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env`, as in the example file. Web HTTPS and an explicit HTTPS public origin always enable Secure cookies. If an ingress terminates TLS, set `NEXENT_WEB_PUBLIC_ORIGIN` to the external HTTPS origin, or use `global.webPublicOrigin` with direct Helm.
+
+Web uses `SHARE_BASE_URL` for conversation share links, then falls back to `NEXT_PUBLIC_SHARE_BASE_URL` and the current browser origin. For direct Helm installs, use `nexent-web.config.shareBaseUrl` and `nexent-web.config.nextPublicShareBaseUrl`.
 
 New deployments default to `dynamic`. The charts create PVCs and let Kubernetes select the default StorageClass when no class is specified. An explicit `--persistence-mode` takes precedence over the saved mode in `deploy/k8s/deploy.options`; without either, the built-in default applies. When using Helm directly to upgrade an existing release with local storage, carry its storage overrides forward.
 
@@ -110,27 +114,72 @@ When `--persistence-mode local` is used, Nexent renders static PVs with `hostPat
 
 Config, Runtime, and MCP share the `nexent-ssh-keys` PVC at `/opt/ssh-keys`, mounted read-only. Their init containers and the bootstrap Job use the same mount. In local mode the host directory defaults to `/var/lib/nexent-data/nexent-ssh-keys`. In `existing` mode, provision a shared filesystem PVC and set `global.sharedStorage.sshKeys.existingClaim` or use `--existing-claim-prefix` with the deployment script.
 
-Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/`, before their liveness and readiness probes become active. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
+Config, Runtime, and Northbound use `/health/live` startup probes, while Web probes `/healthz` on port 3000 using its configured protocol. Each service waits 30 seconds before its first startup check; the following probe budget is five minutes (`periodSeconds: 5`, `failureThreshold: 60`) so cold starts and Python imports do not trigger a premature liveness restart. Operators can override each delay independently, for example with `--set nexent-runtime.probes.startup.initialDelaySeconds=60`.
 
-Config and Data Process remain single-replica workloads. Runtime also defaults to one replica and retains the Kubernetes `Recreate` strategy. Web keeps its existing scaling controls, but project-configuration write consistency is supported only for the default single replica.
+Config remains a single-replica workload. The application chart defaults to three Runtime replicas and uses `Recreate`. Each Runtime container requests 500m CPU and 256Mi memory, with limits of 2 CPUs and 2Gi memory.
+
+After startup, Runtime uses TCP port 5014 for both liveness and readiness so slow HTTP responses under load do not trigger restarts or remove Pods from service. A stalled event loop can still accept TCP connections, so monitor HTTP health and request latency separately.
+
+Set `nexent-web.replicaCount` to run multiple Web Pods with the same image and configuration (default `1`). Web uses `Recreate` for Pod template updates. Schedule downtime until the new Pods are ready. During a protocol or image change, the Service serves one protocol and one version of the bundled assets at a time. Each Pod rotates its own files under `web/<Pod UID>/` on the logs PVC. Cross-node replicas require a filesystem that supports concurrent writes from those nodes. See the [Kubernetes log paths](../../../../doc/docs/en/quick-start/kubernetes-installation.md#view-logs).
 
 ### Kubernetes SYSTEM Sandbox
 
 Set `global.sandboxProvider: kubernetes` in this chart's `values.yaml` and deploy with the project script. Kubernetes SYSTEM creates one sandbox Pod per Runtime Pod on first use. Existing Agent sandbox policies at the `docker` level select the Kubernetes provider when this setting is enabled.
 
-Set `global.sandboxNetworkPolicyVerified: true` after verifying that the cluster's CNI enforces the sandbox NetworkPolicy. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
+After verifying that the cluster's CNI enforces the sandbox policies, run `bash deploy.sh k8s --sandbox-network-policy-verified` from the repository root. The flag applies to this deployment only. For direct Helm use, pass `--set global.sandboxNetworkPolicyVerified=true` after the same checks. Use shared RWX workspace storage, or set `global.sandboxSingleNodeDevelopment: true` for a single-node development cluster. The sandbox image configured for Nexent must be available to Kubernetes when the first Agent run needs it.
+
+For restricted egress, configure the Runtime environment with `NEXENT_SANDBOX_NETWORK=restricted`. Set `NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS` to the comma-separated Pod, Service, node, and platform control ranges that must remain outside the business allowlist. Confirm `NEXENT_SANDBOX_RESTRICTED_VERIFIED=true` after the target topology verifies direct egress denial, authorized proxy and callback traffic, and denial of traffic through another Runtime's proxy. Restricted Docker deployments also require a containerized Runtime with forwarding disabled.
+
+The Runtime image includes Squid and keeps its upstream listener on loopback. The sandbox policy permits proxy TCP port 19091 only to Runtime Pods. Runtime verifies the source Pod and its container generation before relaying each new connection. Unrenewed policy leases close forwarding within 12 seconds, and the administrator's applied version requires agreement among all unexpired Runtime receipts.
+
+Before deploying Runtime, use the same namespace and values as the intended release to render the sandbox policies. Disable only the Runtime subchart during rendering and select the policy template.
+
+```bash
+helm template nexent ./helm/nexent -f ./helm/nexent/values.yaml \
+  --set global.sandboxProvider=kubernetes,nexent-runtime.enabled=false \
+  --show-only charts/nexent-common/templates/sandbox-network-policy.yaml
+```
+
+Apply those policies before running the target-cluster probes. Check an independently reachable target, allowed Runtime control and callbacks, blocked offline egress, and blocked access between independently owned sandboxes. Check other policies in the namespace because their allow rules are additive. Repeat verification when the CNI, policies, or relevant topology changes.
+
+From a restricted sandbox, check that direct UDP and TCP queries to port 53 fail for the DNS Service, its endpoints and any node-local resolver. Verify the same queries succeed from an online control Pod. The restricted sandbox uses the Runtime Pod IP for callbacks (5014) and proxy traffic (19091). Verify that Runtime can reach the sandbox control port (8080). If any probe fails, leave verification disabled.
+
+To enable workspace commands for a dedicated published agent, verify offline egress and use an image with the matching launcher and task guard. Add the exact identity under the existing `global` key.
+
+```yaml
+global:
+  sandboxShellGrants:
+    - tenant_id: "team"
+      agent_id: 7
+      version_no: 2
+      access: read
+```
+
+The default list is empty. A nonempty list selects restricted commands only on the existing Kubernetes SYSTEM sandbox. Use `read` for queries, `write` to permit changes in outputs and tmp, or `python` to also allow the existing kernel. An explicit agent policy must permit these operations. No additional workload, volume or role is required. To withdraw access, drain active runs and upgrade with `global.sandboxShellGrants=[]`. Keep unresolved runs and their execution references intact.
 
 ### Deploying During an Idle Window
 
-Use `bash deploy.sh k8s` (or `--release-scope nexent`) during an idle window with no in-flight work. The script acquires a PostgreSQL session lock, stops and waits for the old business Pods, runs system bootstrap, and starts the configured replica counts. System bootstrap applies pending SQL migrations and initializes the system Agents. The deployment finishes after the enabled workloads are ready.
+Run `bash deploy.sh k8s` during an idle window. The wrapper checks the `nexent` Helm release and its Config Deployment before changing configuration. A deployed release with a positive desired Config replica count and all replicas ready triggers an upgrade, even at the same version. Existing application Pods stay running until bootstrap completes.
 
-Before bootstrap, the script waits for each existing business Deployment to report zero replicas for its current generation and for its Pods to disappear.
+With no application release, the wrapper checks Deployments, PVCs and cluster PVs for residual data. It needs permission to list these resources. A clean installation skips backup. Separately installed infrastructure and explicitly selected external claims can be reused. Resolve incomplete releases, paused applications, unexpected storage or query errors before retrying.
 
 Reserve the database, Redis keyspace, and workspace for one Nexent application release. The script needs permission to exec into the PostgreSQL Deployment and manage the release's bootstrap Job. Runtime file logs are under `/mnt/nexent-data/logs/<pod-name>` inside its container.
 
-Before pausing the release, the script checks for unfinished bootstrap Jobs, legacy Runtime maintenance Jobs, and their Pods from earlier attempts. If bootstrap or the pre-activation lock check fails, resolve the reported issue and rerun the application deployment during an idle window. An unfinished Job from the earlier attempt must finish or be stopped before the retry.
+Before bootstrap, the script checks for unfinished bootstrap Jobs, legacy Runtime maintenance Jobs, and their Pods from earlier attempts. If bootstrap or the pre-activation lock check fails, resolve the reported issue and rerun the application deployment during an idle window. An unfinished Job from the earlier attempt must finish or be stopped before the retry.
 
-If an unexpected shutdown leaves abandoned work that requires repair, pause the business Deployments and wait for their Pods and any previous bootstrap or maintenance writers to exit. Provision a one-off Pod using the Management image and the release's database and Redis configuration. Mount the same workspace PVC at `/mnt/nexent`, carry over any custom `AGENT_WORKSPACE_ROOT`, and use a service account that can list Deployments and Pods in the release namespace. In the Pod, run `python -m management.maintenance --namespace <namespace> --release <release>`. Complete repair separately before running the deployment script. Routine idle-window scaling uses the deployment script alone.
+If an unexpected shutdown leaves abandoned work that requires repair, pause the business Deployments and wait for their Pods and any previous bootstrap or maintenance writers to exit. Provision a one-off Pod using the Management image and the release's database and Redis configuration. Mount the same workspace PVC at `/mnt/nexent`, carry over any custom `AGENT_WORKSPACE_ROOT`, and use a service account that can list Deployments and Pods in the release namespace. In the Pod, run `python -m deploy.sql.tools.recover_runtime_offline --namespace <namespace> --release <release>`. Complete repair separately before running the deployment script. Routine idle-window scaling uses the deployment script alone.
+
+### Upgrade with bootstrap while the existing application runs
+
+Pause writes and scheduled jobs, drain requests and verify that skipped storage will remain compatible and available in place. Keep the current storage settings and make sure the bootstrap Pod can mount the same PVCs concurrently. Run the wrapper from the target release.
+
+```bash
+bash deploy.sh k8s
+```
+
+The wrapper backs up configuration, image references, a streamed PostgreSQL physical backup and the mounted Skills and project configuration PVCs to a unique directory under `~/nexent-backups/` on the machine running the command. Add `--backup-dir /mnt/backup/nexent` to change the parent directory. After infrastructure checks, the wrapper prepares the original Supabase source when required. A one-time Management Job then applies the deployment SQL in filename order, importing credentials at the account sections of v2.9.0. The bootstrap Job synchronizes official Skills, imports environment settings, checks the same SQL checksums, applies pending files, prepares tools and Skills and publishes Workbench. Fresh and already migrated instances use the bootstrap Job directly. Bootstrap and cleanup must succeed before the single application Helm upgrade. There is no preliminary scale-down. Instance replacement can still interrupt service.
+
+Use `--release-scope nexent` to reuse the infrastructure release. See the [upgrade guide](../../../../doc/docs/en/quick-start/kubernetes-upgrade-guide.md) for verification and recovery. Leave writes paused until acceptance checks pass.
 
 ### Direct Application Upgrade
 
@@ -142,13 +191,13 @@ bash deploy.sh k8s --defaults --release-scope nexent --direct-upgrade --runtime-
 
 Omit `--runtime-replicas` to use the existing replica selection rules for `values.yaml` and saved configuration. With the default release scope `all`, the script upgrades the infrastructure release before the application upgrade. The flag applies only to the current command.
 
-Direct upgrade skips the release-wide shutdown, bootstrap Job, official skill synchronization, and system Agent initialization. Config continues to run its normal startup migrations when its Pod is replaced. Use the default deployment for first installation, a paused release, and updates that require bootstrap or have incompatible database changes.
+Direct upgrade skips the automatic backup, bootstrap Job, official skill synchronization, and system Agent initialization. The SQL migration Job checks for pending SQL and Config waits for the target migration records. Use the default deployment for first installation and updates that require bootstrap. Plan a maintenance window for incompatible database changes.
 
 If the Pod templates stay the same, a replica count change only adds or removes Runtime Pods. Changes to an image, configuration, or Secret can replace Pods according to each Deployment's strategy. Services using `Recreate` can be temporarily unavailable.
 
 ### Fixed Runtime Replicas
 
-To change the fixed Runtime count on an application release already using shared storage, edit `nexent-runtime.replicaCount` in this chart's `values.yaml` and run the deployment script in an idle window. The default flow pauses the application. The `--direct-upgrade` flow applies the new count directly.
+To change the fixed Runtime count on an application release already using shared storage, edit `nexent-runtime.replicaCount` in this chart's `values.yaml` and run the deployment script in an idle window. The default flow backs up the application and runs bootstrap before applying the new count. Use `--direct-upgrade` to change only the count on a healthy, initialized deployment.
 
 ```bash
 bash deploy.sh k8s --release-scope nexent --defaults
@@ -172,7 +221,7 @@ Budget threads, database and Redis connections, object storage, and downstream m
 | Option | Description | Values |
 |--------|-------------|--------|
 | `--release-scope` | Helm release scope | `all` (default), `infrastructure`, or `nexent` |
-| `--components` | Comma-separated deployment components | `infrastructure`, `application`, `data-process`, `terminal`, `monitoring` |
+| `--components` | Comma-separated deployment components | `infrastructure`, `application`, `terminal`, `monitoring` |
 | `--port-policy` | Host exposure policy | `development` or `production` |
 | `--image-source` | Image reference source | `general`, `mainland`, or `local-latest` |
 | `--registry-profile` | Legacy registry profile option | `general` or `mainland`; maps to `--image-source` |
@@ -185,7 +234,9 @@ Budget threads, database and Redis connections, object storage, and downstream m
 | `--deployment-version` | Legacy deployment version | Both versions use `infrastructure,application`; `full` enables local authentication |
 | `--persistence-mode` | Persistent volume mode | `dynamic` (default), `local`, or `existing` |
 | `--runtime-replicas` | Fixed Runtime replica count | Positive integer |
-| `--direct-upgrade` | Upgrade an existing application release without scaling the application to zero or running bootstrap | Off |
+| `--backup-dir` | Parent directory for automatic upgrade backups on the machine running the wrapper | `~/nexent-backups/` |
+| `--verify-script` | Executable to verify the upgraded application, called with `k8s` | Manual verification |
+| `--direct-upgrade` | Update an initialized application release without automatic backup or bootstrap | Off |
 | `--storage-class` | StorageClass for PV/PVC binding | Dynamic PVCs use the cluster's default StorageClass if omitted; aliases `--storageclass`, `--storage-class-name`, `--sc` |
 | `--local-path` | Base host path for local PVs except workspace | Path; default `/var/lib/nexent-data` |
 | `--local-node-name` | Deprecated compatibility option | Ignored; local mode uses hostPath and does not require nodeAffinity |
@@ -218,7 +269,7 @@ bash deploy/offline/build_offline_package.sh \
   --target k8s \
   --version v2.2.1 \
   --platform amd64 \
-  --components infrastructure,application,data-process \
+  --components infrastructure,application \
   --image-source general \
   --compress true \
   --output-dir offline-package/k8s
@@ -232,7 +283,7 @@ On a target host with access to the cluster, load images before deployment:
 cd offline-package/k8s
 bash deploy.sh --load-images k8s \
   --version v2.2.1 \
-  --components infrastructure,application,data-process \
+  --components infrastructure,application \
   --image-source general
 ```
 
@@ -240,44 +291,47 @@ For multi-node clusters, run `load-images.sh` on every node that may schedule Ne
 
 ## Deployment Components
 
-The deployment script uses Bash TUI menus when running interactively. It first shows a component multi-select menu, then single-select menus for port policy and image source. Use `b`/Backspace to return to the previous TUI step and `q` to quit. `infrastructure` is required and is added automatically if omitted; `application` and `data-process` are selected by default and can be disabled for smaller deployments.
+The deployment script uses Bash TUI menus when running interactively. It first shows a component multi-select menu, then single-select menus for port policy and image source. Use `b`/Backspace to return to the previous TUI step and `q` to quit. `infrastructure` is required and is added automatically if omitted; `application` is selected by default and can be disabled for smaller deployments.
 
 | Component | Services |
 |-----------|----------|
 | `infrastructure` | Elasticsearch, PostgreSQL, Redis, MinIO |
 | `application` | config, runtime, mcp, northbound, web |
-| `data-process` | nexent-data-process |
 | `terminal` | OpenSSH terminal tool |
 | `monitoring` | Optional monitoring chart; selecting it prompts for provider unless `--monitoring-provider` is passed |
 
-`application` does not include `data-process`; it is a separate component even though it is selected by default. User and tenant features use the existing PostgreSQL service; full mode enables authentication independently of optional components.
+User and tenant features use the existing PostgreSQL service; full mode enables authentication independently of optional components.
 
 ## Port Policy
 
 | Policy | Kubernetes behavior |
 |--------|---------------------|
-| `development` | Uses NodePort for Web and selected debug/internal services |
-| `production` | Keeps internal services as ClusterIP and exposes the Web and northbound entrypoints |
+| `development` | Publishes Web on NodePort 30000 and exposes selected debug services through NodePorts |
+| `production` | Publishes Web on NodePort 30000, exposes the northbound entrypoint and keeps internal services as ClusterIP |
 
 ## Deployment Workflow
 
-The `apply` command performs the following steps:
+The root wrapper uses the following sequence for a normal application deployment.
 
-1. **Select deployment components** - TUI multi-select or `--components`
-2. **Select port policy and image source** - TUI/config/CLI arguments
-3. **Render release-specific values** - Images, storage, SQL, and infrastructure Secret values
-4. **Deploy infrastructure** - Install or upgrade `nexent-infrastructure` exactly once
-5. **Wait for infrastructure** - Require Elasticsearch, PostgreSQL, Redis, and MinIO to be Ready
-6. **Initialize Elasticsearch** - Validate or create the API key without patching Kubernetes resources
-7. **Render application Secret values** - Put the API key only in the application-side Secret
-8. **Deploy Nexent** - Install or upgrade `nexent` exactly once
-9. **Wait for selected workloads** - Verify all selected application Deployments
-10. **Synchronize official skills** - Verify and copy the bundled archives to the shared workspace PVC
-11. **Create super admin user** - Initialize the admin account after local account migrations complete
+1. Detect the deployment state. For upgrades, lock the operation and save the original configuration and image inventory.
+2. Resolve the components, storage, ports and image source. Upgrades reuse saved options by default.
+3. On upgrade, copy PVC files to the recovery directory before changing infrastructure.
+4. Install or update `nexent-infrastructure` once, or check the existing release for `--release-scope nexent`.
+5. Wait for Elasticsearch, PostgreSQL, Redis and MinIO, initialize the Elasticsearch API key and prepare application Secrets.
+6. Prepare the historical account source when needed and import at v2.9.0 in the ordered SQL plan. Bootstrap synchronizes official Skills, imports environment settings, applies pending SQL, registers tools, installs missing Skills and publishes Workbench.
+7. After successful bootstrap, activate application workloads and wait for readiness. Upgrades use an isolated Job and clean it up before updating the application release once.
+8. Initialize the super administrator when needed. For upgrades, run the optional verification script or record that manual verification is pending.
 
 If infrastructure readiness or Elasticsearch initialization fails, the infrastructure release is retained for retry and the Nexent release is not installed or upgraded.
 
 ### Independent Helm commands
+
+The deployment script migrates an existing Elasticsearch Deployment from `RollingUpdate` to `Recreate` before upgrading the infrastructure release. If you run Helm directly, apply this one-time patch to the existing release's Elasticsearch Deployment before its first upgrade to this chart. Use the namespace of that release.
+
+```bash
+kubectl -n nexent patch deployment nexent-elasticsearch --type=merge --field-manager=helm \
+  -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'
+```
 
 The deployment script is the recommended entrypoint because it generates credentials and enforces dependency ordering. For operators that manage values externally, the two releases can be upgraded independently:
 
@@ -314,10 +368,21 @@ After successful deployment:
 
 | Service | Default Address |
 |---------|-----------------|
-| Web Application | http://localhost:30000 |
+| Web Application | `http://<node-ip>:30000` |
 | SSH Terminal | localhost:30022 (if enabled) |
 | Langfuse | http://localhost:30001 |
 | Phoenix | http://localhost:30006 |
+
+### Web protocol
+
+The default Web Service forwards NodePort 30000 to Nginx on port 3000. Select HTTP with `--https-mode disabled`, or HTTPS in Nginx with `--https-mode self-signed` or `--https-mode custom`. For HTTPS, open `https://<hostname-on-certificate>:30000`. Configure public OAuth/CAS callbacks and share links with the same scheme, hostname and external port as the browser URL. Set `NEXT_PUBLIC_BASE_PATH` at deployment, or set `global.webBasePath` directly in Helm. Use the root (`/` or empty) or a subpath such as `/team_1/web-v2~x`. Each slash-delimited segment accepts only ASCII letters, digits, underscores, hyphens, and tildes.
+
+Run the following commands to find a reachable node IP and check the Web service port mapping, `3000:30000/TCP`. To use a private Service or an external TCP load balancer instead, set `nexent-web.services.web.type` to `ClusterIP` or `LoadBalancer`. Both use Service port 3000. A load balancer that requires backend NodePorts can enable `nexent-web.services.web.allocateLoadBalancerNodePorts`. Switching the Web protocol disconnects existing streams.
+
+```shell
+kubectl get nodes -o wide
+kubectl get service nexent-web -n nexent
+```
 
 ## Data Persistence
 
@@ -331,7 +396,7 @@ The following local PersistentVolumes can preserve data:
 
 - `nexent-workspace-pv` - Shared user workspace mounted at `/mnt/nexent`
 - `nexent-skills-pv` - Shared skills data mounted at `/mnt/nexent-data/skills`
-- `nexent-project-config-pv` - Web names, localized customization, and logos mounted at `/mnt/nexent-data/project-config`
+- `nexent-project-config-pv` - Brand names, localized customization, and logos mounted by Management at `/mnt/nexent-data/project-config`
 - `nexent-ssh-keys-pv` - Shared SSH key files mounted read-only at `/opt/ssh-keys`
 - `nexent-elasticsearch-pv` - Search index data
 - `nexent-postgresql-pv` - Relational database data
@@ -357,7 +422,6 @@ Use `--delete-local-data true` or `--remove-local-data` to delete known Nexent l
 | nexent-mcp | MCP container service | 1 |
 | nexent-gateway | Northbound API service | 1 |
 | nexent-web | Web frontend | 1 |
-| nexent-data-process | Data processing service | 1 |
 
 ### Infrastructure Services
 
@@ -387,8 +451,11 @@ the observability center. For direct Helm deployments, use
 
 To export new traces to a third-party provider, include the `monitoring`
 component and select a provider in the deployment script. Local capture keeps its
-own setting. With both enabled, Runtime records full traces locally and applies
-the existing remote sampling and content settings to the third-party export.
+own setting. By default, Runtime applies the remote sampling and content settings
+to the third-party export. To send new Agent trajectories with the same spans
+and redacted bodies as the local archive, set `OTEL_EXPORT_TRAJECTORY_CONTENT=true`
+in `deploy/env/monitoring.env` or use `--set global.monitoring.exportTrajectoryContent=true`
+with Helm. This requires both local capture and remote trace export.
 Omit the `monitoring` component to turn off remote export.
 
 If a saved deployment profile used the former `local_file` option, the script
@@ -398,8 +465,8 @@ set `global.monitoring.provider=otlp`, `global.monitoring.enabled=false`,
 `nexent-monitoring.enabled=false`, and `global.monitoring.localFileEnabled=true`.
 
 ```bash
-bash deploy.sh docker --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
-bash deploy.sh k8s --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
+bash deploy.sh docker --components infrastructure,application,monitoring --monitoring-provider phoenix
+bash deploy.sh k8s --components infrastructure,application,monitoring --monitoring-provider phoenix
 ```
 
 The optional monitoring chart supports `otlp` for the Collector with its debug
@@ -461,7 +528,7 @@ helm upgrade --install nexent nexent \
 | `global.sharedStorage.sshKeys.size` | Shared SSH key PVC size | `1Gi` |
 | `global.sharedStorage.sshKeys.localPath` | Host path for the SSH key directory in local mode | `/var/lib/nexent-data/nexent-ssh-keys` |
 | `global.sharedStorage.sshKeys.existingClaim` | Existing SSH key PVC in existing-storage mode | `nexent-ssh-keys` |
-| `nexent-web.config.fileUploadSizeLimit` | File upload limit synchronized into persisted locale configuration at Web startup | `10` |
+| `nexent-config.config.fileUploadSizeLimit` | File upload limit used by Management for the persisted project configuration | `10` |
 | `deploymentVersion` | Deployment version | `speed` |
 
 #### Images
@@ -472,8 +539,6 @@ helm upgrade --install nexent nexent \
 | `images.backend.tag` | Backend image tag |
 | `images.web.repository` | Web image repository |
 | `images.web.tag` | Web image tag |
-| `images.dataProcess.repository` | Data process image repository |
-| `images.dataProcess.tag` | Data process image tag |
 | `images.elasticsearch.repository` | Elasticsearch image |
 | `images.postgresql.repository` | PostgreSQL image |
 | `images.redis.repository` | Redis image |

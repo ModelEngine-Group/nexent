@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: MEMORY-DREAMING-OVERSIZED-20261221
+  change_type: bugfix
+  bug_id: BUG-MEMORY-DREAMING-OVERSIZED-STARVATION
+  title: Bound new Agent memory and process oversized Dreaming evidence separately
+  description: Use a 1000-character generation target, a 1050-character storage ceiling and bounded map inputs for legacy evidence.
+  observed_behavior: An oversized deferred record can repeatedly occupy the first Dreaming batch and delay normal evidence.
+  expected_behavior: An oversized record cannot block the publication of ordinary evidence, and processing leaves the stored original intact.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The existing budgeted-processing case did not queue a normal memory behind a deferred oversized record.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-122, F-123]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [MEM-DREAMING-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Automatic extraction retries only the oversized memory and preserves accepted items.
+    - Manual and Runtime writes enforce the same ceiling before storage.
+    - Legacy map inputs preserve original content and source time.
+    test_selectors:
+    - test/backend/services/test_prepared_memory_completion.py
+    - test/backend/app/test_agentos_memory_store.py
+    - test/backend/services/test_memory_record_service.py
+    - test/backend/services/test_memory_dreaming_summarizer.py
+    reason: Unit tests cover generation and write boundaries while D3 verifies continuation with persisted PostgreSQL state.

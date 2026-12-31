@@ -1,0 +1,93 @@
+schema_version: '1.0'
+stage: D4
+module: AUTH-IDENTITY
+case:
+  case_id: GRANT-UI-D4-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-014, GRANT-SDK-RULE-015, GRANT-SDK-RULE-016, GRANT-SDK-RULE-017, GRANT-SDK-RULE-018]
+  title: Configure and inspect resource grants in the browser
+  type: E2E
+  priority: P1
+  status: active
+  automation: manual
+  objective: Verify creation and edit grants, direct group membership, and the grant list in the resource management and selection flows.
+  preconditions:
+  - Deploy the knowledge grant and group hierarchy changes with the permission migration.
+  - Prepare disposable creator and viewer identities, a knowledge base and nested groups.
+  - Deploy the AIDP Mock and prepare a disposable Agent, an MCP service, and an editor group for the skill check.
+  test_data: {groups: [parent, child, unrelated], actions: [view, edit]}
+  # Repeat the hierarchy checks in the editable group tables in steps 4, 5, 8 and 11.
+  steps:
+  - order: 1
+    action: In the knowledge base creation form, switch from Private to Selected groups. Check a parent, use the subgroup shortcut, give a child edit access, then collapse the parent. Search for the child, clear the search and expand the parent. Uncheck and recheck the parent. Switch to Private and back, then create the knowledge base.
+    expected: The form starts private. An empty group selection prevents creation. Children appear indented under their parents. Checking the parent selects only that group. The shortcut adds eligible descendants with default actions, leaving unrelated groups untouched. Search shows the full path even for a collapsed child. Clearing search restores the collapsed state. Expansion and parent selection preserve the child's edit access. The inline selection survives switching back and the creation request saves the distinct actions.
+  - order: 2
+    action: Open the knowledge base details, inspect the saved group paths and actions in the side panel. Change a group action and reopen. Switch to Private, open Selected groups without checking a group, then restore the viewer group. Simulate a failed update and retry. In the resource management grant dialog, inspect the saved selection, check a collapsed parent, use the subgroup shortcut, remove a child from the list, then cancel.
+    expected: The side panel shows group names and permissions inline. There are no separate Save or Cancel buttons. Changing a group or its action saves immediately. Private clears all grants and opening the group picker makes no write. Failed changes revert to the last saved permissions with an error. Resource management shows the restored viewer group. Checking a parent in the dialog selects only the parent. The shortcut includes collapsed descendants. Removing a child keeps the parent selected.
+  - order: 3
+    action: Sign in as the viewer and open the grant dialog. Open a group with more than ten direct grants of one type and five of another. Toggle each section in All. Follow View all for the larger type. From page two search for part of a first-page resource name, try an unmatched name, then clear the search. Select 20 and 50 rows per page, switch type, return to All, enter another search and switch groups.
+    expected: The viewer can inspect grants without changing them. All previews five names and permissions per type. Sections collapse independently. Only the larger section has a View all link, which selects its filter and shows ten entries on page one. Search covers every page, updates the filter counts, and resets pagination. No matches produce a distinct empty state. Clearing restores all entries of the selected type. Changing page size preserves names and permissions. Switching groups clears search and shows expanded previews in All.
+  - order: 4
+    action: As an ordinary creator, save nonempty group grants in the AIDP knowledge base form. Change one grant as a group editor and check it as a viewer. In Agent permissions, switch from Private to Selected groups, assign view and edit to different groups and reopen after autosave. Switch to Private, reopen and inspect the group picker. Under My MCP, add a service. In step two select two groups, assign view and edit, go back, then return and confirm creation. Reopen the service for editing and set both groups to view. Search for one group, change its permission to edit using the row selector and clear the search. Go back, return to step two and save. Open the service as an ordinary viewer. Compare resource selectors with an unrelated tenant member.
+    expected: AIDP persists both edits and disallows viewer changes. The grant dialog retains per-group controls. Editable inline group tables offer a bulk permission menu beside the count. Only the edited MCP group changes and the other group retains view. Agent permissions have no separate Cancel or Save permissions buttons. Opening the picker alone does not write grants. Both group actions persist automatically. Switching to Private clears all groups. MCP creation and editing show the same inline group table without another dialog. The new service receives the two distinct actions only on confirmation. Search and navigation preserve the draft until save. The group member can select shared resources at the assigned level and the unrelated member cannot select them. The ordinary viewer sees no grant summary, help or grant button in MCP details. Reopening the knowledge base and MCP forms as the creator shows the stored actions.
+  - order: 5
+    action: Create a skill and upload a skill package using separate edit and view group grants. In My Skills, edit the skill as the creator. Change permissions in the second-step table, go back, return and save. Inspect the table and save content as a group editor. Open the file tree as the editor and viewer. Clear the grants as the creator and retry both file tree requests.
+    expected: Both creation paths save the per-group actions. The inline table keeps changes across steps and persists them only on save. The editor can save content and sees only assigned groups and their permissions without edit controls. Both users can read the directory before revocation and neither can read it afterwards. Only the creator or a full-scope caller can clear the grants, and former group members can no longer select the skill.
+  - order: 6
+    action: As the tenant administrator, open the shield in each tenant resource list (model, knowledge base, Agent, configured MCP server and skill). Compare the group table with creation. Check tenant-wide access, try the header and row checkboxes, then switch to selected groups. Select groups sharing a user, search for a subgroup, change permissions if available and switch scopes twice. Cancel one change, then save a change. Inspect the other row actions, edit the model and knowledge base names and reopen the shields. Set another creator's shared knowledge base to Private. Cancel the confirmation, then save again and confirm. Repeat on your own knowledge base and check the list as a read-only account.
+    expected: Each shield shows the same hierarchical group table. Everyone and tenant-wide access show all groups checked and disabled with the actual fixed permission and no batch action. Switching back restores only explicit selections. Counts cover distinct users across selected groups. Models allow only use. Other resources allow independent view or edit. Only the shield edits grants on these lists. Saving grants preserves connection settings, content and bindings. Renaming preserves grants. The same access-loss warning as on the detail page appears before making another creator's knowledge base private. Cancel sends no update and keeps the grant dialog open. Confirmation saves once and refreshes the list without that knowledge base. Creators can set their own knowledge base to private without a warning. Read-only users cannot save grants.
+  - order: 7
+    action: As an ordinary user, create a local knowledge base without grants. In its Access card, grant one group view and another edit, wait for automatic saving and reload. As an ordinary editor with knowledge update permission, change the viewer group to edit and back. Reload, try changing permissions as the viewer, then remove both groups as the creator and reload.
+    expected: The knowledge base starts private. Each group receives its assigned access after saving. The ordinary editor can save grants and the viewer cannot change them. Removing all groups restores private access.
+  - order: 8
+    action: Open single-model creation for both a language model and another model type. Choose Selected groups, search, select all matching groups, clear the search, and toggle Everyone and back. Save the model and reopen for editing. Cancel a scope change, then save Everyone and reopen.
+    expected: New models start at Everyone with all groups checked, disabled and marked Can use. The preview never adds explicit group grants. The inline table has no permission selector or bulk permission action. Parent and child groups have independent use grants. Search and scope changes preserve selected groups. Only the model save persists use grants. Cancel preserves previous grants. Saving Everyone removes the group restriction.
+  - order: 9
+    action: As the creator, grant edit access to a second account through a group. As that editor, choose Private and cancel, then repeat with a failed save. Finally confirm a successful change. Reopen the knowledge base as the creator.
+    expected: Cancellation makes no write and preserves the table. Failed saves retain access. Confirmation clears grants and returns the editor to the catalog without showing a broken group picker. Only the creator can reopen the private knowledge base and share it again.
+  - order: 10
+    action: As an AIDP group editor without full scope, remove the last matching group and cancel the warning on save. Repeat and confirm. Have the creator restore edit access, then downgrade the group to view and confirm. Repeat removal as the creator.
+    expected: Cancel sends no update. The editor sees distinct warnings for losing access and becoming a viewer. After each confirmed save the editor returns to the list without a forbidden detail or grant request. The creator retains edit access without a warning.
+  - order: 11
+    action: In My Skills, start a fresh interactive skill and a separate file import. For each path inspect the group step and confirm without selecting a group. Repeat with two groups, change one to edit, return to configuration and reopen the group step. Confirm and inspect the saved permissions. Retry after a failed group lookup.
+    expected: Each new skill starts with zero groups selected. Untouched creation grants no group access. Checked groups start with view and retain their individual changes across steps. A failed group lookup blocks confirmation until recovery. No group receives access through an implicit selection.
+  - order: 12
+    action: Verify that a new Agent grants view to all direct groups of its creator in the current tenant and starts private for a creator without groups. Verify the private default for a local knowledge base, MCP and skill. For each resource, save tenant-wide access and reopen. Check as a new member without groups, an unrelated tenant member and the creator. Switch to one editable group and then back to private. Compare the local knowledge base card and tooltip with the detail panel after each change.
+    expected: Tenant-wide access allows same-tenant members with functional access to view and use without granting edit. Other tenants remain excluded. The creator retains edit. The knowledge base card and tooltip identify tenant-wide access for both the viewer and creator, then show the group and private labels after each change. Replacing public access removes it for unrelated members. Models and AIDP keep their original options.
+  - order: 13
+    action: In the local knowledge base group picker, select groups on two pages, search for one group, and set all selected groups to edit. Clear the search, select another group and change a single row. Repeat for Agent, MCP and Skill. Inspect a model and a read-only view.
+    expected: The menu is disabled with zero selections. The bulk change applies to all selected groups including filtered and off-page rows. Unselected groups remain unchecked. New selections start at view. Individual edits remain possible. Models and read-only views show no bulk action.
+  expected_results:
+  - Draft interactions and resource save have the specified boundaries.
+  - Browser group path, resource name and action reflect the saved grants. Editable Skill, MCP, Agent and model tables show indented, collapsible groups with an independence hint. Collapsing a branch preserves its grants.
+  - The resource selectors and skill grant controls reflect the permissions of the signed-in caller.
+  - Each tenant list saves grants directly without modifying the underlying resource configuration.
+  - An ordinary creator can share a local knowledge base and restore private access. Ordinary editors can change grants while viewers cannot.
+  forbidden_side_effects: [Cancelling or confirming the nested form dialog alone performs no resource write.]
+  actor: Creator and viewer in the disposable test tenant
+  journey: [Open authorized knowledge form, Set group permissions, Save knowledge form, Inspect viewer and group]
+  final_business_result: [The creator can configure grants and the viewer can inspect access without changing it.]
+  failure_evidence: [Browser screenshots and sanitized HTTP request records]
+  acceptance:
+  - id: AC-01
+    description: The knowledge base detail card saves changes automatically. Knowledge base creation and model forms retain drafts until resource save.
+    steps: [1, 2, 8]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Direct grants show persisted permissions in searchable, independently collapsible previews and paginated type filters.
+    steps: [3]
+    expected_results: [2]
+  - id: AC-03
+    description: The AIDP, Agent, MCP and skill pages save grants and the selectors honor them. The skill page distinguishes editing content from managing grants.
+    steps: [4, 5, 10, 11, 12, 13]
+    expected_results: [3]
+  - id: AC-04
+    description: All five tenant resource lists support a locked tenant-wide preview and independent group rows. Administrators can save grants directly from each list.
+    steps: [6]
+    expected_results: [4]
+  - id: AC-05
+    description: Ordinary creators and authorized editors manage group access from the local knowledge base detail page.
+    steps: [7, 9]
+    expected_results: [5]

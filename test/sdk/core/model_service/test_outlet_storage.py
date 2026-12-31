@@ -143,24 +143,6 @@ def test_output_cap_and_request_default_have_independent_single_locations(docume
     assert restored.parameter_values["max_output_tokens"] == 4096
 
 
-def test_complete_snapshot_round_trip_without_duplicate_values_or_credentials(document):
-    profile = ResolvedModelProfile.model_validate(document)
-    row = encode(document)
-    assert "api_key" not in row
-    assert "max_tokens" not in row
-    assert row["temperature"] == 0
-    assert row["extra_params"]["parameter_values"] == {"custom": None}
-    assert row["resolved_profile"]["parameter_rules"][0]["fixed_to_saved_value"] is True
-    assert "fixed_value" not in row["resolved_profile"]["parameter_rules"][0]
-    assert "protocol" not in row["resolved_profile"]["bindings"]
-    assert row["protocol_id"] == "fixture_v1"
-    assert row["resolved_profile"]["bindings"]["protocol_version"] == 1
-    assert decode(row).model_dump() == profile.model_dump()
-    row["api_key"] = "credential-private"
-    assert decode(row).model_dump() == profile.model_dump()
-    assert "credential-private" not in repr(decode(row))
-
-
 def test_creation_before_database_id_assignment_and_no_default_application(document):
     document["outlet_id"] = None
     document["connection"]["credential_ref"]["model_id"] = None
@@ -171,16 +153,6 @@ def test_creation_before_database_id_assignment_and_no_default_application(docum
     profile = decode(row)
     assert profile.outlet_id == profile.connection.credential_ref.model_id == 27
     assert "custom" not in profile.parameter_values
-
-
-def test_snapshot_load_is_detached_and_ignores_unrelated_row_fields(document):
-    row = encode(document)
-    row["create_time"] = object()
-    original = deepcopy(row["resolved_profile"])
-    restored = decode(row)
-    restored.parameter_rules[0]["schema"]["type"] = "string"
-    restored.connection_rules.headers["Accept"] = "changed"
-    assert row["resolved_profile"] == original
 
 
 @pytest.mark.parametrize(

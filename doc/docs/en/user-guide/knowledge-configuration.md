@@ -1,207 +1,135 @@
-# Knowledge Configuration
+# Knowledge Base Configuration
 
-In the Knowledge Base module, you can create and manage knowledge bases, upload files, monitor processing, maintain chunks, and generate summaries. Administrators and developers can share knowledge bases with user groups, while regular users can create and manage private knowledge bases.
+When you upload a document to a built-in Nexent knowledge base, Nexent splits it into searchable passages called chunks. To get started, create a knowledge base, wait for the document to show **Ready**, then add the knowledge base to an agent. To connect an existing AIDP knowledge base, see [AIDP knowledge bases](./aidp-knowledge).
 
-Regular users can view **Personal Knowledge Base Capacity** at the bottom of the knowledge-base list, including current usage and the effective quota. If no limit is configured, the page shows **Unlimited**. When the quota is reached, Nexent blocks subsequent file uploads but does not delete existing data.
+## Find or create a knowledge base
 
-## 🔧 Create a Knowledge Base
+Open **Knowledge Base Configuration** in the left navigation. To add documents to an existing knowledge base, search by name or description, or click **Filter by tags**. Each card shows the embedding model, storage usage, document count, and chunk count. Click a card to open its details.
 
-1. Click **Create Knowledge Base** at the top of the left-side list
-2. In the creation panel, fill in the following fields:
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/knowledge-base/knowledge-catalog.png" alt="Search, tag filter, and Create knowledge base in the catalog" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="38" y="34" width="532" height="22" rx="3" />
+    <rect x="851" y="34" width="101" height="22" rx="3" />
+  </svg>
+</figure>
 
-| Field | Description |
-|-------|-------------|
-| **Name** | Required. Must be unique and can only contain Chinese characters or lowercase letters. Spaces, slashes, and other special characters are not allowed. The system automatically checks for duplicates as you type |
-| **Embedding Model** | Choose the vector model used to embed your documents. Models fall into two groups: **Text Embedding (embedding)** and **Multimodal Embedding (multi_embedding)**. Selecting a multimodal model automatically enables vectorization of non-text content such as images. See [Embedding Model Types](#embedding-model-types) |
-| **User Groups** | Select which user groups can access this knowledge base (multi-select) |
-| **In-Group Permission** | Controls what group members can do: **Edit** — upload and delete files; **Read Only** — view and search only; **Private** — only the creator can access |
-| **Preserve Source File** | When enabled, uploaded files are kept in the system for later re-processing or download. When disabled, only the vectorized data is stored |
-| **Storage Quota** | Optional. Set a storage cap for the knowledge base (switchable between GB and MB). The system raises a warning when storage usage approaches the quota |
+1. Click **Create knowledge base** in the upper right. In the panel that opens, enter a unique **Knowledge base name**.
+2. Select an **Embedding model**. Choose a text embedding model for text documents or a compatible multimodal model for content that includes images. The model stays associated with the knowledge base after creation. Click **Model parameters** to check its settings first.
+3. Under **Upload documents**, click to select files or drag them into the drop zone. **Select at least one file.** You can add several at once.
+4. Under **Advanced settings**, choose whether to keep document copies and optionally enter a storage quota. Keep copies if you want to preview the originals online.
+5. Review **Access permissions**. The default is **Private**. To share the knowledge base, follow the [access instructions](#set-access-permissions) below.
+6. Click **Create and enter** and track progress under **Documents**. If the button is disabled, check that the name is unique and that you selected a model and a file. If you chose **Selected groups**, select at least one group.
 
-3. After configuring the fields above, select files to upload in the upload area below (or skip and upload later)
-4. Once files are uploaded, the knowledge base is created and processing begins automatically
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/knowledge-base/create-knowledge-base.png" alt="Creation panel with the name, embedding model, required file upload, and Private selected" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="591" y="46" width="362" height="232" rx="3" />
+    <rect x="591" y="428" width="362" height="57" rx="3" />
+  </svg>
+</figure>
 
+To rename a knowledge base, hover over its name at the top of the details page and click the pencil icon. Press **Enter** or click outside the field to save. Press **Esc** to cancel. Renaming requires editing access.
 
-![Create Knowledge Base](./assets/knowledge-base/create-knowledge-base.png)
+### Choose a document copy policy and storage quota
 
-## 📁 Upload Files
+- **Preserve document copy** lets you preview the original online. **Keep chunks only** saves space but disables original file previews for those documents. After creation, you can change **Retain document copies** on the right of the details page. The change applies only to documents processed afterward.
+- **Storage quota** accepts GB or MB. Leave it blank for no separate limit on this knowledge base. Private knowledge bases enforce this limit, and 0 blocks uploads. Shared knowledge bases display it for reference.
+- Regular users can check their personal knowledge base usage at the bottom of the catalog. Personal or tenant limits may still apply even if the card shows **Unlimited**. Reaching a limit does not delete existing content. See [Knowledge base capacity and quotas](./resource-management#_4-4-knowledge-base-capacity-and-quotas).
 
-### Upload Files
+## Set access permissions
 
-1. Select a knowledge base from the list
-2. Click the upload area to pick files (multi-select supported) or drag them in directly
-3. Nexent automatically parses files, extracts text, and vectorizes the content
-4. Track the processing status in the document list
+Look for **Access permissions** at the bottom of the creation panel or on the right of the details page. Available settings depend on your account permissions. **Create and enter** applies the initial settings. On the details page, valid changes save automatically. If a change would remove your viewing or editing access, review the confirmation carefully.
 
-:::tip File Size Limit
-The default upload limit for a single knowledge-base file is **100 MB**. The actual limit is controlled by the `MAX_KNOWLEDGE_FILE_SIZE_MB` system parameter and can be changed under [System Configuration → System Parameters](./operations/configuration#file-upload). If the deployment gateway or reverse proxy has a lower limit, adjust that component as well.
-:::
+| Scope | Who can use the knowledge base |
+| --- | --- |
+| **Private** | The creator can use it without sharing it with any group. |
+| **Selected groups** | Choose **View** or **Edit** for each group. View allows members to read and search content. Edit also lets them maintain content within the limits of their role. |
+| **Everyone in this tenant** | All current and future tenant members can view and use the knowledge base. This option grants no editing rights. |
 
-Before upload, shared knowledge bases are checked against tenant capacity and their own quota. Private knowledge-base uploads also check the uploader's personal knowledge-base capacity. If the page reports insufficient capacity, delete files you no longer need or ask an administrator to adjust the relevant quota.
+For example, to let only the Finance group look up expense policies, choose **Selected groups**, select Finance, and keep **View**. The creator can still manage the knowledge base even if they are outside Finance. Other members of the creator’s own group do not automatically gain access.
 
-For management entries, precedence, and warning rules for platform, tenant, personal, and individual knowledge-base quotas, see [Knowledge Base Capacity and Quotas](./resource-management#44-knowledge-base-capacity-and-quotas). Reaching a limit never automatically deletes historical content. Delete files you no longer need to release capacity, or ask an administrator to adjust the quota before the next upload.
+1. Choose **Selected groups**, search by group name, and select the groups to share with. Parent and child groups have independent permissions. Selecting a parent does not grant access to its children.
+2. Adjust each row in the **Permission** column or use **Set permissions in bulk** to change all selected groups together. Check the selected group count before applying a bulk change.
+3. To remove all group grants, choose **Private**. **Selected groups** requires at least one group.
 
-### Document Processing Status
+The header checkbox selects across pages. Previously checked groups still receive bulk changes even if a search hides them. See [Grant access to groups](./users-and-permissions#grant-groups) for an example.
 
-Uploaded files go through multiple stages. There are 6 distinct statuses:
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/knowledge-base/knowledge-base-permission.png" alt="Group permissions, the bulk permissions menu, and Retain document copies in the details panel" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="661" y="282" width="220" height="198" rx="3" />
+    <rect x="661" y="482" width="220" height="28" rx="3" />
+  </svg>
+</figure>
 
-| Status | Description |
-|--------|-------------|
-| Waiting | File uploaded and queued for processing |
-| **Parsing** | System is extracting text content from the file |
-| **Ingesting** | Text is being vectorized and written into the vector database |
-| **Ready** | Processing complete — the document is available for retrieval |
-| **Parse Failed** | An error occurred during parsing. Hover over the status icon to see the detailed error reason and troubleshooting suggestions |
-| **Ingest Failed** | An error occurred during vectorization. Hover over the status icon to see the detailed error reason and troubleshooting suggestions |
+## Upload documents and check their status
 
-Hover over the status icon to view progress, such as “23/50 chunks processed.” For parsing or ingestion failures, the tooltip also provides a cause and suggested action. Common causes include:
+1. Open the knowledge base and click **Upload documents** in the upper right. Select files or drag them into the drop zone. Hover over the question mark next to the button to check supported formats and the current per-file size limit.
+2. Under **Documents**, search by filename or click **Filter by tags**. Use **Add Tag** under the knowledge base name to categorize the entire knowledge base. Tags on a document row apply only to that file.
+3. Check the status and chunk count. You can leave after uploading. Status updates resume for unfinished documents when you return. Click **Refresh** to check immediately.
 
-- The file does not exist, exceeds the current file-size limit, or uses an unsupported type
-- No valid text can be extracted, or the file contains an unsupported line-break format
-- The embedding model is busy, its dimensions do not match, or the number of chunks exceeds its concurrency limit
-- Elasticsearch, object storage, or the data-processing service is unavailable
-- The knowledge base, tenant, or personal knowledge-base quota has been reached
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/knowledge-base/document-formats.png" alt="Supported file formats next to Upload documents and the View chunks action on a ready document" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="603" y="40" width="149" height="164" rx="3" />
+    <rect x="532" y="200" width="38" height="20" rx="3" />
+  </svg>
+</figure>
 
-Fix the issue shown in the tooltip and upload the file again. If the issue points to a platform service or storage capacity, contact an administrator instead of repeatedly submitting the same file.
+### Supported file formats
 
-### Supported File Formats
+- Documents and e-books include `.pdf`, `.doc`, `.docx`, `.ppt`, `.pptx`, and `.epub`.
+- Spreadsheets and data files include `.xls`, `.xlsx`, `.csv`, `.json`, and `.xml`.
+- Text and web pages include `.txt`, `.md`, `.html`, and `.htm`.
 
-The upload area currently supports:
+The default limit is **100 MB per file**. Administrators can change `MAX_KNOWLEDGE_FILE_SIZE_MB` in [system settings](./operations/configuration#file-upload). A gateway or reverse proxy may impose a lower limit. For scanned PDFs containing only images, run optical character recognition first and upload a searchable copy.
 
-- **Text and structured data:** `.txt`, `.md`, `.csv`, `.json`, `.xml`
-- **Web pages:** `.html`
-- **PDF and e-books:** `.pdf`, `.epub`
-- **Word:** `.doc`, `.docx`
-- **PowerPoint:** `.pptx`
-- **Excel:** `.xlsx`
+### Document processing status
 
-A supported extension does not guarantee that valid content can be extracted. For example, an image-only scanned PDF may require OCR or another image-capable processing method.
+| Status | What to do |
+| --- | --- |
+| Waiting to Process, Waiting to Forward | The file is queued. Avoid uploading it again. |
+| Waiting for ingestion service to recover | Wait for recovery. Contact an administrator if the status persists. |
+| Processing, Forwarding | Nexent is extracting content or indexing chunks. Hover over the status icon for progress. |
+| Ready | You can search the document. Click **View chunks** to check the extracted content. |
+| Process Failed, Forward Failed | Hover over the question mark next to the status for details. Check the file content, format, size, and available storage. Contact an administrator for embedding model or storage service errors. |
 
-## 📊 Knowledge Base Summary
+## View and maintain chunks
 
-Give every knowledge base a clear summary so agents can pick the right source during retrieval.
+Under **Documents**, click **View chunks** on a row to inspect that file. You can also open **Chunk Details** and select a file from the document list.
 
-### Generate and Edit Summaries Manually
+- Enter a question or keywords in **Search chunk content** to search the entire knowledge base. Results can include other files even when you have selected a document. Clear the search to return to that document.
+- If you have editing access, select a specific document and click **Create chunk** to add missing content. You can also edit or delete a chunk. Search again to check the result.
+- Use the download button on a chunk to save its text as a `.txt` file.
 
-1. Click **Details** to the right of the knowledge base name to open the overview page
-2. In the overview page, choose an LLM model and click **Auto Summary** to generate a description
-3. Edit the generated text to improve accuracy
-4. Click **Save** to store your changes
+## Write a knowledge base summary
 
-![Content Summary](./assets/knowledge-base/summary-knowledge-base.png)
+The summary helps the agent decide when to search this knowledge base. Describe the scope and the questions it covers. For example, “This knowledge base covers the 2026 domestic travel policy, including accommodation limits, transport reimbursement, and approvals. It excludes international travel.”
 
-### Scheduled Auto-Summary
+1. Under **Knowledge Base Summary** on the right, select a language model and click **Summarize Now**. Nexent saves the summary after generation.
+2. To write or revise the summary yourself, edit the text and click outside the box to save. If saving fails, stay on the page, review the retained draft, and click **Retry**.
+3. For frequently updated content, change **Auto summary** from **Off** to every 1, 3, or 6 hours, every day, or every week.
 
-In addition to manual triggers, you can configure **scheduled auto-summary** to let the system periodically regenerate the knowledge base summary in the background:
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/knowledge-base/summary-knowledge-base.png" alt="Model selection, Summarize Now, and the expanded Auto summary schedule" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="661" y="129" width="220" height="155" rx="3" />
+  </svg>
+</figure>
 
-| Frequency | Description |
-|-----------|-------------|
-| 1 Hour | High-frequency updates — suitable for knowledge bases with frequent content changes |
-| 3 Hours | Medium-high frequency updates |
-| 6 Hours | Medium frequency updates |
-| 1 Day | Once a day — suitable for most scenarios |
-| 1 Week | Once a week — suitable for mostly static knowledge bases |
+## Test retrieval with an agent
 
-Select the frequency in the summary section of the overview page. The system intelligently checks whether the knowledge base has received document updates since the last run; if no new documents have been added or changed, the generation is skipped to save resources.
+Open [agent configuration](./agent-configuration) and add the knowledge base under **Knowledge base management**. [Start a chat](./start-chat), ask a question with a clear answer in a document, and check whether the retrieval results contain the expected chunk. Compare the response with the source. **Ready** means the document is searchable, but individual queries may return no matches.
 
-## 📂 Chunk Management
+If the creator can retrieve content but a colleague cannot, check access to both the agent and the knowledge base. **Sharing an agent does not automatically share its private knowledge bases.** Grant the colleague’s group **View** access to the knowledge base separately.
 
-After upload, each document is split into multiple **Chunks**. Each chunk contains a segment of text and has a corresponding vector index entry. You can perform fine-grained management on chunks.
+## Delete documents or knowledge bases
 
-### Viewing Chunks
+Back up any content you need and check which agents still use the knowledge base. **Deleting a knowledge base is irreversible.**
 
-1. Click a knowledge base name to open the document list
-2. Click the **Chunk Details** tab at the top
-3. All documents in the knowledge base are listed at the top of the page. Click any document to view all of its chunks
-4. Chunks are displayed as cards showing the chunk content and the source file name
+- To delete one document, find its row under **Documents**, click **Delete**, and confirm.
+- To delete the entire knowledge base, click **Delete knowledge base** in the upper right of its details page. Check the name and affected agents before confirming.
+- To delete several knowledge bases, return to the catalog, click **Manage in bulk**, select the targets, and click **Delete selected**. **Select this page** applies only to the current page. If a request fails, the affected knowledge base stays selected. Check the reason before retrying.
 
-### Searching Chunks
-
-Use the search box on the Chunk Details page to search for chunks. The system performs a hybrid search combining keyword and semantic matching, then ranks results by overall relevance. Clear the search box to return to the paginated list for the current document.
-
-### Manually Managing Chunks
-
-| Action | Description |
-|--------|-------------|
-| **Create** | Add a custom chunk on the Chunk Details page, then go to the last page to view it |
-| **Edit** | Modify chunk text and regenerate its vector |
-| **Delete** | Remove a chunk and update the knowledge base's chunk count |
-| **Download** | Download one chunk as a `.txt` file |
-
-:::warning Model Compatibility Restriction
-Chunk edit and create operations depend on embedding model consistency. If the model configuration has changed, these operations may be automatically disabled to prevent incompatible vector data from being written.
-:::
-
-![Chunk Management](./assets/knowledge-base/chunk_management.png)
-
-
-
-## 🧩 Embedding Model Types
-
-Embedding models in the system are divided into two categories:
-
-- **Text Embedding models (embedding)**: For vectorizing pure text documents (e.g., BGE, M3E)
-- **Multimodal Embedding models (multi_embedding)**: Can process both text and image content (e.g., DashScope, Jina)
-
-The embedding model selected when a knowledge base is created remains bound to that knowledge base for its entire lifecycle. Choose the appropriate model type based on your document content when creating a knowledge base.
-
-## 🔧 Using Knowledge Bases
-
-Nexent supports binding knowledge bases to agents. When creating an agent, enable the relevant knowledge retrieval tool under **Advanced Settings** in the tool configuration area and select the associated knowledge bases.
-
-For Nexent-native knowledge bases, enable the **knowledge_base_search** tool:
-
-![Tool 1](./assets/knowledge-base/knowledge-tool1.png)
-
-![Tool 2](./assets/knowledge-base/knowledge-tool2.png)
-
-Inside the tool configuration modal, you will see the list of bound knowledge bases with search and multi-select support. Each knowledge base displays its embedding model name so you can confirm compatibility before binding.
-
-## 🔍 Knowledge Base Management
-
-### View Knowledge Bases
-
-1. **Knowledge Base List**
-   - The left column lists every created knowledge base
-   - Supports searching by name and filtering by knowledge source or embedding model
-   - Each knowledge base card shows the following information:
-
-   | Info | Description |
-   |------|-------------|
-   | Name | The name set at creation time |
-   | Document Count | Total number of uploaded documents |
-   | Chunk Count | Total number of document chunks after splitting |
-   | Source | Knowledge base origin (Nexent native / external source) |
-   | Created At | Date when the knowledge base was created |
-   | Embedding Model | Name of the bound embedding model |
-   | Multimodal Badge | Shown if multimodal support is enabled |
-   | User Group Tags | Names of the user groups this knowledge base is visible to |
-   | Permission Icon | Your current access level for this knowledge base (hover over the icon to see details) |
-   | No Source File Badge | Shown when "Preserve Source File" is disabled |
-
-2. **Knowledge Base Details**
-   - Click a knowledge base name to view all documents
-   - Click **Details** to open the overview page for viewing and editing the summary
-
-> Click **Edit** to manage the knowledge base name, visible user groups, and in-group permissions
-
-<img src="./assets/knowledge-base/knowledge-base-permission.png" alt="Knowledge Base Permissions" style="width:50%;">
-
-### Edit Knowledge Bases
-
-1. **Delete Knowledge Base**
-   - Click **Delete** to the right of the knowledge base row
-   - Confirm the deletion (irreversible)
-
-2. **Delete or Add Files**
-   - Inside the document list, click **Delete** to remove a document
-   - Use the upload area below the document list to add new files
-
-## 🚀 Next Steps
-
-After completing knowledge base configuration, we recommend you continue with:
-
-1. **[Agent Development](./agent-configuration)** – Create and configure agents
-2. **[Start Chat](./start-chat)** – Interact with your agent
-
-Need help? Check the **[FAQ](../quick-start/faq.md)** or open a thread in [GitHub Discussions](https://github.com/ModelEngine-Group/nexent/discussions).
+You can leave after seeing “Deletion requested.” Storage is released when background cleanup finishes. If some files still cannot be cleaned up, contact an administrator. For other issues, see the [FAQ](../quick-start/faq.md).

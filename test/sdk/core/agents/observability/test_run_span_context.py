@@ -26,6 +26,22 @@ run_module = importlib.import_module("nexent.core.agents.orchestration.entry")
 runner_module = importlib.import_module("nexent.core.agents.cores.smolagents.runner")
 
 
+@pytest.mark.parametrize(("config", "expected"), [({}, "smolagents"), ({"agent_core": "jiuwen"}, "jiuwen")])
+def test_worker_records_selected_core_before_setup(spans, monkeypatch, config, expected):
+    metadata = AgentRunMetadata(extra_metadata={"core_type": "stale", "app_version": "test"})
+    info = SimpleNamespace(agent_config=SimpleNamespace(**config), query="test")
+
+    def worker(info, **kwargs):
+        assert get_agent_monitoring_context().extra_metadata == {"core_type": expected, "app_version": "test"}
+        raise RuntimeError("setup failed")
+
+    monkeypatch.setattr(run_module, "_agent_run_thread", worker)
+    with agent_monitoring_context(metadata), pytest.raises(RuntimeError, match="setup failed"):
+        run_module.agent_run_thread(info)
+    assert metadata.extra_metadata["core_type"] == "stale"
+    assert by_name(spans)["agent.run"].attributes["nexent.core_type"] == expected
+
+
 def test_ut_sdk_trace_001_deferred_binding_restores_request_and_worker_manager(spans, threads, monkeypatch):
     deferred = run_module.DeferredAgentRun()
     info = SimpleNamespace(cancellation_scope=RunCancellationScope())

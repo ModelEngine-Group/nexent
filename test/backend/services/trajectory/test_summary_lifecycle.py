@@ -2,12 +2,13 @@
 """Lifecycle, row serialization and publication are isolated from live PG."""
 
 from contextlib import contextmanager
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
@@ -64,7 +65,7 @@ def test_cleanup_publishes_expired_pg_only_after_durable_manifest(tmp_path, iden
         assert meta["runs"][0]["capture_state"] == "expired"
 
     store.expire_callback = Mock(side_effect=expire)
-    store.cleanup(identity, force_reason="conversation_deleted")
+    store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))
     store.expire_callback.assert_called_once()
     assert not (tmp_path / "t/u/7/123" / f"{run}.otlp.jsonl").exists()
 
@@ -72,8 +73,8 @@ def test_cleanup_publishes_expired_pg_only_after_durable_manifest(tmp_path, iden
 def test_lifecycle_allocates_one_id_and_reuses_it_for_capture_even_when_disabled(
     mocker, identity
 ):
-    from infrastructure.trace.trajectory_execution import execution_observer
     from nexent.monitor import AgentRunMetadata
+    from runtime.execution.trajectory_observer import execution_observer
 
     repository = mocker.patch(
         "infrastructure.rdb.trajectory.repository.ExecutionRepository"
@@ -132,7 +133,8 @@ def test_summary_worker_failure_retries_without_publishing_partial(mocker):
     mocker.patch(
         "ops.services.trajectory.statistics.TrajectoryCatalog"
     ).return_value.tenants.return_value = ["t"]
-    worker.refresher = Mock()
+    mocker.patch("ops.db.trajectory.statistics.scope_inputs", return_value={"t": (1, "active")})
+    worker.refresher = Mock(unchanged=0)
     worker.refresher.refresh.side_effect = ValueError("controlled")
     worker.tick()
     assert worker.refresher.refresh.call_count == 2
@@ -187,7 +189,7 @@ def test_out_of_order_file_registration_keeps_highest_turn_latest(tmp_path, iden
 
 
 def test_pending_notifications_are_coalesced_and_repaired_by_the_projection_worker(
-    mocker, identity
+    identity,
 ):
     from ops.services.trajectory.statistics import SummaryWorker
 
@@ -196,10 +198,11 @@ def test_pending_notifications_are_coalesced_and_repaired_by_the_projection_work
     repository = Mock()
     worker = SummaryWorker(store, repository)
     worker.projector = Mock()
-    worker.notify(identity)
-    worker.notify(identity)
+    run = str(uuid4())
+    worker.notify(identity, run)
+    worker.notify(identity, run)
     worker.tick()
-    worker.projector.sync.assert_called_once_with(identity, worker.check)
+    worker.projector.sync.assert_called_once_with(identity, worker.check, trajectory_id=run)
     assert worker._pending == {}
     repository.placeholders.assert_called_once()
     repository.compact.assert_called_once()
@@ -259,7 +262,8 @@ def test_statistics_publication_is_atomic_and_preserves_newer_source_revision(mo
     assert session.execute.call_count == previous + 2
 
 
-def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, mocker):
+@pytest.mark.parametrize("targeted", [False, True])
+def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, mocker, targeted):
     from ops.services.trajectory.projection import Projector
 
     store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
@@ -268,7 +272,7 @@ def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, 
         writer.finish("completed")
 
     def parsed(*args, **kwargs):
-        store.cleanup(identity, force_reason="conversation_deleted")
+        store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))
         return (
             [{"id": "root", "kind": "agent", "duration_ms": 100}],
             "root",
@@ -279,8 +283,30 @@ def test_delayed_parser_cannot_republish_after_file_cleanup(tmp_path, identity, 
         "ops.services.trajectory.projection.build_nodes", side_effect=parsed
     )
     repository = Mock()
-    Projector(store, repository).sync(identity)
+    Projector(store, repository).sync(identity, trajectory_id=run if targeted else None)
     assert repository.sync.call_args.args[1]["status"] == "expired"
+
+
+def test_projection_keeps_summary_when_run_disappears_without_cleanup_marker(tmp_path, identity, mocker):
+    from ops.services.trajectory.projection import Projector
+
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    run_id = str(uuid4())
+    with store.start(identity, run_id, str(uuid4()), core_type="smolagents") as writer:
+        writer.finish("completed")
+
+    def missing_on_recheck(*args, **kwargs):
+        with store._session(identity) as directory:
+            meta = directory.read_json("meta.json")
+            meta["runs"] = []
+            store._save_manifest(directory, meta)
+        return [], None, {"complete": False}
+
+    mocker.patch("ops.services.trajectory.projection.build_nodes", side_effect=missing_on_recheck)
+    repository = Mock()
+    Projector(store, repository).sync(identity, trajectory_id=run_id)
+    repository.sync.assert_not_called()
+    assert all(run_id not in call.args[1] for call in repository.expire.call_args_list)
 
 
 def test_corrupt_archives_are_projected_explicitly_without_stalling_other_runs(
@@ -322,8 +348,7 @@ def test_statistics_duration_queries_include_retained_expired_metrics(mocker):
     from ops.db.trajectory.statistics import duration_statistics
 
     session = Mock()
-    session.execute.return_value.mappings.return_value.one.return_value = {}
-    session.execute.return_value.scalar.return_value = 3
+    session.execute.return_value.mappings.return_value.one.return_value = {"conversation_count": 3}
 
     @contextmanager
     def scoped():
@@ -332,7 +357,8 @@ def test_statistics_duration_queries_include_retained_expired_metrics(mocker):
     mocker.patch("ops.db.trajectory.statistics.get_db_session", scoped)
     assert duration_statistics(["t"], datetime.now(UTC))["conversation_count"] == 3
     sql = str(session.execute.call_args_list[1].args[0])
-    assert "percentile_cont(0.99)" in sql
+    assert sql.count("percentile_cont(ARRAY[0.5,0.9,0.99])") == 2
+    assert "e.*" not in sql and "SELECT *" not in sql
     assert "status IN ('success','error','cancelled','partial','expired')" in sql
     assert "count(*)=count(duration_ms)" in sql
     assert "update_time<=:asof" in sql
@@ -355,6 +381,7 @@ def test_statistics_archive_query_includes_cancelled_with_bound_pagination(mocke
     query, params = session.execute.call_args.args
     sql = str(query)
     assert "e.status IN ('success','error','cancelled','partial')" in sql
+    assert "e.ttft_samples IS NULL" in sql and "e.*" not in sql
     assert params["tenants"] == ["t"] and params["limit"] == 7
     assert "e.trajectory_id>:after" in sql and "e.update_time<=:asof" in sql
 
@@ -368,7 +395,7 @@ def test_pruned_latest_expired_fact_is_backfilled_without_fabricated_metrics(
     run = str(uuid4())
     with store.start(identity, run, str(uuid4()), core_type="smolagents") as writer:
         writer.finish("completed")
-    store.cleanup(identity, force_reason="conversation_deleted")
+    store.cleanup(identity, before_days=1, now=store.clock() + timedelta(days=2))
     with store._session(identity) as directory:
         meta = directory.read_json("meta.json")
         meta["runs"] = []
@@ -396,8 +423,8 @@ def test_tenant_migration_revokes_summaries_and_marks_both_scopes_dirty(mocker):
 
 
 def test_lifecycle_still_registers_latest_request_when_archive_is_unreadable(mocker):
-    from infrastructure.trace.trajectory_execution import execution_observer
     from nexent.monitor import AgentRunMetadata
+    from runtime.execution.trajectory_observer import execution_observer
 
     repository = mocker.patch(
         "infrastructure.rdb.trajectory.repository.ExecutionRepository"
@@ -414,13 +441,13 @@ def test_lifecycle_still_registers_latest_request_when_archive_is_unreadable(moc
 
 def test_pg_reader_construction_never_opens_or_provisions_the_file_root(mocker):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     mocker.patch.object(runtime, "_service", None)
     mocker.patch.object(environment, "TRAJECTORY_READ_ENABLED", True)
     mocker.patch.object(environment, "REDIS_BACKEND_URL", "redis://test/1")
     provision = mocker.patch(
-        "infrastructure.trace.trajectory_store.TrajectoryFileStore.provision",
+        "nexent.monitor.trajectory.store.TrajectoryFileStore.provision",
         side_effect=AssertionError("List construction touched storage"),
     )
     service = runtime.get_service()

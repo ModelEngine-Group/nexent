@@ -5,6 +5,7 @@ case:
   case_id: CHAT-TRAJECTORY-TTFT-D3-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-TTFT-REASONING-20261214
   - CHAT-TRAJECTORY-TTFT-20261110
   - CHAT-TRAJECTORY-BACKEND-20261110
   business_rule_ids:
@@ -24,8 +25,8 @@ case:
     profile: mock
   steps:
   - order: 1
-    action: 通过同步/异步ModelService与OpenAIModel接收role、空块和usage，再分别接收回答、思考和工具参数。
-    expected: 实际同步/异步ModelService及OpenAIModel忽略role/空/usage/工具名与ID，首个非空回答、思考或工具参数只计一次；最终回答及请求次数保持。
+    action: 通过同步/异步ModelService与OpenAIModel接收role、空块和usage，再分别接收回答、思考和工具参数。分别先发送 reasoning_content、reasoning 或 reasoning_details 中的有效思考文本，延迟发送正文。
+    expected: 实际同步/异步ModelService及OpenAIModel忽略role/空/usage/工具名与ID，首个非空回答、思考或工具参数只计一次。三种思考格式均在正文前计时，空文本及加密元数据不触发，最终回答及请求次数保持。
   - order: 2
     action: 在Agent父Span下采集模型并插入工具Span；刷盘后读取OTLP JSONL并核对Span、事件和时间。
     expected: 模型Span、首Token事件与本地OTLP保留相同有限非负TTFT，且不超过调用总耗时；父Agent和工具没有TTFT。
@@ -33,10 +34,10 @@ case:
     action: 执行无输出、非流式、首输出前及之后失败，关闭全部自建资源并检查。
     expected: 无首输出、非流式或输出前失败保持未知；输出后失败保留已测值；关闭客户端/HTTP服务/写线程并确认资源释放。
   - order: 4
-    action: 让首个物理请求返回思考后空回答触发重试，并让旧入口首个请求拒绝采样参数后回退；逐一核对持久化attempt与Histogram。
+    action: 让首个物理请求返回思考后空回答触发重试，并让旧入口首个请求拒绝采样参数后回退；按归档协议还原分块正文后，逐一核对持久化attempt与Histogram。
     expected: 每个物理请求独立保存安全最终请求、输出及失败关联；各attempt首输出只计一次，逻辑包装Span不重复计算TTFT，采样回退的无输出请求保持未知，Provider调用数与实际attempt相等。
   expected_results:
-  - 实际同步/异步ModelService及OpenAIModel忽略role/空/usage/工具名与ID，首个非空回答、思考或工具参数只计一次；最终回答及请求次数保持。
+  - 实际同步/异步ModelService及OpenAIModel忽略role/空/usage/工具名与ID，首个非空回答、思考或工具参数只计一次。三种思考格式均在正文前计时，空文本及加密元数据不触发，最终回答及请求次数保持。
   - 模型Span、首Token事件与本地OTLP保留相同有限非负TTFT，且不超过调用总耗时；父Agent和工具没有TTFT。
   - 无首输出、非流式或输出前失败保持未知；输出后失败保留已测值；关闭客户端/HTTP服务/写线程并确认资源释放。
   - 每个物理请求独立保存安全最终请求、输出及失败关联；各attempt首输出只计一次，逻辑包装Span不重复计算TTFT，采样回退的无输出请求保持未知，Provider调用数与实际attempt相等。
@@ -45,7 +46,7 @@ case:
   - 不保留HTTP服务、客户端或写线程，不改动范围外文件。
   acceptance:
   - id: AC-01
-    description: 实际同步/异步ModelService及OpenAIModel忽略role/空/usage/工具名与ID，首个非空回答、思考或工具参数只计一次；最终回答及请求次数保持。
+    description: 实际同步/异步ModelService及OpenAIModel忽略role/空/usage/工具名与ID，首个非空回答、思考或工具参数只计一次。三种思考格式均在正文前计时，空文本及加密元数据不触发，最终回答及请求次数保持。
     steps:
     - 1
     expected_results:

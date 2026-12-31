@@ -42,6 +42,35 @@ class LongTermMemoryService:
             if value is None: raise LongTermMemoryConflict("active version changed")
             return value
 
+    def get_draft(self, tenant_id, user_id, scope):
+        return memory_long_term_db.get_draft(tenant_id, scope, subject_id_for(scope, tenant_id, user_id))
+
+    def save_draft(self, tenant_id, user_id, scope, content, expected_revision, parent_version_id):
+        if len(content) > MAX_LONG_TERM_CHARS:
+            raise LongTermMemoryError("content exceeds 10000 characters")
+        subject_id = subject_id_for(scope, tenant_id, user_id)
+        with try_scope_lock(tenant_id, subject_id, f"long-term:{scope}") as acquired:
+            if not acquired:
+                raise LongTermMemoryConflict("scope is busy")
+            draft = memory_long_term_db.save_draft(
+                tenant_id, scope, subject_id, content, expected_revision, parent_version_id,
+            )
+            if draft is None:
+                raise LongTermMemoryConflict("draft changed")
+            return draft
+
+    def publish_draft(self, tenant_id, user_id, scope, revision, expected_active_version_id):
+        subject_id = subject_id_for(scope, tenant_id, user_id)
+        with try_scope_lock(tenant_id, subject_id, f"long-term:{scope}") as acquired:
+            if not acquired:
+                raise LongTermMemoryConflict("scope is busy")
+            version = memory_long_term_db.publish_draft(
+                tenant_id, scope, subject_id, user_id, revision, expected_active_version_id,
+            )
+            if version is None:
+                raise LongTermMemoryConflict("draft or published version changed")
+            return version
+
     def activate(self, tenant_id: str, user_id: str, scope: str, version_id: int,
                  expected_active_version_id: Optional[int]):
         subject_id = subject_id_for(scope, tenant_id, user_id)

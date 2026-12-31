@@ -6,67 +6,72 @@ case:
   feature_id: V5-REL-03
   business_rule_ids:
   - V5-REL-03-RULE-01
-  title: MinIO/Data-process临时不可用
+  title: 知识库源文件暂时不可用时记录失败，恢复后删除失败文件并重新上传入库
   type: RELIABILITY
   priority: P0
   status: active
   automation: automated
-  objective: 上传与处理的半失败恢复
+  objective: 知识库源文件暂时不可用时记录失败，恢复后删除失败文件并重新上传入库
   preconditions:
-  - '- ${NEXENT_TEST_HOME}/assets/knowledge/
-
-    - ${NEXENT_TEST_HOME}/assets/expected/kb_expected.json
-
-    - ${NEXENT_TEST_HOME}/assets/documents/
-
-    - ${NEXENT_TEST_HOME}/config/environment.yaml'
+  - 具备知识库、模型、管理服务、运行时、PostgreSQL 和 MinIO 的隔离部署，允许对自建文件注入故障。
   test_data:
-    legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/assets/knowledge/
-
-      - ${NEXENT_TEST_HOME}/assets/expected/kb_expected.json
-
-      - ${NEXENT_TEST_HOME}/assets/documents/
-
-      - ${NEXENT_TEST_HOME}/config/environment.yaml'
+    fixture: 具备知识库、模型、管理服务、运行时、PostgreSQL 和 MinIO 的隔离部署，允许对自建文件注入故障。
   steps:
   - order: 1
-    action: 先在无故障情况下执行“MinIO/Data-process临时不可用”基线并确认正常通过。
-    expected: lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
+    action: 创建独立知识库并上传文本，核对文件状态、对象键和下载内容的 SHA-256。
+    expected: 状态为 UPLOADED，对象键与上传结果一致，内容摘要与持久化来源一致。
   - order: 2
-    action: 上传后让data-process失败、MinIO短暂失败再恢复。
-    expected: lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
+    action: 只移除本次上传的对象，提交处理并按任务 ID 与处理次数轮询。
+    expected: 处理请求返回 201，任务在 330 秒内进入 FAILED，清洗子任务失败且错误码为 CLEANSE_FAILED。
   - order: 3
-    action: 故障注入期间持续记录 run/task/connection 状态和前端/后端日志。
-    expected: lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
-  - order: 4
-    action: 恢复依赖后等待系统自恢复，检查锁、重试、状态机、未完成任务和用户可见状态是否收敛。
-    expected: lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
-  - order: 5
-    action: 再执行一次正常请求验证系统没有进入永久坏状态。
-    expected: lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
-  - order: 6
-    action: 保存故障开始/结束时间、恢复耗时、关键日志与状态快照。
-    expected: lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
+    action: 恢复测试对象并校验 ETag。通过文件删除接口清理失败记录，等待删除完成，再向原知识库重新上传同一个文件并处理新记录。
+    expected: 原对象恢复后 ETag 不变，失败文件删除完成。同名同内容文件重新上传后获得新的文件 ID 和任务 ID，最终状态为 COMPLETED 且无错误码。
   expected_results:
-  - lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
-  forbidden_side_effects: []
+  - 状态为 UPLOADED，对象键与上传结果一致，内容摘要与持久化来源一致。
+  - 处理请求返回 201，任务在 330 秒内进入 FAILED，清洗子任务失败且错误码为 CLEANSE_FAILED。
+  - 原对象恢复后 ETag 不变，失败文件删除完成。同名同内容文件重新上传后获得新的文件 ID 和任务 ID，最终状态为 COMPLETED 且无错误码。
+  forbidden_side_effects:
+  - 不得操作其他文件，不得对失败记录再次提交处理请求，也不得将旧任务状态当作新文件的处理结果。
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 04_安全性能可靠性
     legacy_row: 24
   risk_type: RELIABILITY
-  risk: 上传与处理的半失败恢复
+  risk: 不得操作其他文件，不得对失败记录再次提交处理请求，也不得将旧任务状态当作新文件的处理结果。
   condition:
-  - '- ${NEXENT_TEST_HOME}/assets/knowledge/
-
-    - ${NEXENT_TEST_HOME}/assets/expected/kb_expected.json
-
-    - ${NEXENT_TEST_HOME}/assets/documents/
-
-    - ${NEXENT_TEST_HOME}/config/environment.yaml'
+  - 具备知识库、模型、管理服务、运行时、PostgreSQL 和 MinIO 的隔离部署，允许对自建文件注入故障。
   metrics:
-  - lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
+  - 状态为 UPLOADED，对象键与上传结果一致，内容摘要与持久化来源一致。
+  - 处理请求返回 201，任务在 330 秒内进入 FAILED，清洗子任务失败且错误码为 CLEANSE_FAILED。
+  - 原对象恢复后 ETag 不变，失败文件删除完成。同名同内容文件重新上传后获得新的文件 ID 和任务 ID，最终状态为 COMPLETED 且无错误码。
   thresholds:
-  - lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
+  - 状态为 UPLOADED，对象键与上传结果一致，内容摘要与持久化来源一致。
+  - 处理请求返回 201，任务在 330 秒内进入 FAILED，清洗子任务失败且错误码为 CLEANSE_FAILED。
+  - 原对象恢复后 ETag 不变，失败文件删除完成。同名同内容文件重新上传后获得新的文件 ID 和任务 ID，最终状态为 COMPLETED 且无错误码。
   recovery_expectations:
-  - lifecycle状态不悬空；可重试；无孤儿对象或可被cleanup。
+  - 原对象恢复后 ETag 不变，失败文件删除完成。同名同内容文件重新上传后获得新的文件 ID 和任务 ID，最终状态为 COMPLETED 且无错误码。
+  acceptance:
+  - id: AC-01
+    description: 状态为 UPLOADED，对象键与上传结果一致，内容摘要与持久化来源一致。
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: 处理请求返回 201，任务在 330 秒内进入 FAILED，清洗子任务失败且错误码为 CLEANSE_FAILED。
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 1
+  - id: AC-03
+    description: 原对象恢复后 ETag 不变，失败文件删除完成。同名同内容文件重新上传后获得新的文件 ID 和任务 ID，最终状态为 COMPLETED 且无错误码。
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 1

@@ -136,7 +136,7 @@ export function ModelParameterField({
                 popup: {
                   root: {
                     zIndex: 1200,
-                    minWidth: 112,
+                    width: 128,
                     maxWidth: "calc(100vw - 24px)",
                   },
                 },

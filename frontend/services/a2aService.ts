@@ -760,10 +760,11 @@ export const a2aClientService = {
     message?: string;
   }> {
     try {
+      const hasMetadata = metadata !== undefined && Object.keys(metadata).length > 0;
       const response = await fetchWithErrorHandling(API_ENDPOINTS.a2a.agentChat(agentId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, ...(metadata !== undefined ? { metadata } : {}) }),
+        body: JSON.stringify({ message, ...(hasMetadata ? { metadata } : {}) }),
       });
       const data = await response.json();
 
@@ -774,6 +775,16 @@ export const a2aClientService = {
       return { success: false, message: data.detail || t('a2a.service.chatFailed') };
     } catch (error) {
       log.error('Failed to send chat message:', error);
+
+      if (error instanceof ApiError) {
+        if (error.message === 'Configured credentials do not satisfy the Agent Card security requirements') {
+          return { success: false, message: t('a2a.service.chatCredentialsRequired') };
+        }
+        if (error.message === 'External agent authentication failed (HTTP 401). Check the configured security credentials.') {
+          return { success: false, message: t('a2a.service.chatCredentialsRejected') };
+        }
+      }
+
       return { success: false, message: t('a2a.service.chatFailed') };
     }
   },

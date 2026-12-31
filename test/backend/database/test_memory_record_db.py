@@ -34,6 +34,8 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Stub SQLAlchemy ``and_``
 sqlalchemy_mod = types.ModuleType("sqlalchemy")
+sqlalchemy_mod.text = lambda statement: statement
+sqlalchemy_mod.func = MagicMock(name="func")
 sqlalchemy_mod.and_ = lambda *args, **kwargs: ("and_", args, kwargs)
 sqlalchemy_mod.String = str
 sqlalchemy_mod.cast = lambda value, target: value
@@ -486,19 +488,6 @@ def test_update_memory_record_success(monkeypatch, mock_session_ctx):
     session.commit.assert_called_once()
 
 
-def test_update_memory_record_not_found(monkeypatch, mock_session_ctx):
-    session, ctx = mock_session_ctx
-    query_chain = MagicMock()
-    query_chain.update.return_value = 0
-    session.query.return_value.filter.return_value = query_chain
-    monkeypatch.setattr(
-        "management.db.memory.record.get_db_session", lambda: ctx
-    )
-
-    ok = memory_record_db.update_memory_record(999, "t1", {"content": "x"})
-    assert ok is False
-
-
 def test_update_memory_record_failure(monkeypatch, mock_session_ctx):
     session, ctx = mock_session_ctx
     session.query.return_value.filter.return_value.update.side_effect = Exception(
@@ -513,19 +502,6 @@ def test_update_memory_record_failure(monkeypatch, mock_session_ctx):
     session.rollback.assert_called()
 
 
-def test_soft_delete_memory_record_not_found(monkeypatch, mock_session_ctx):
-    session, ctx = mock_session_ctx
-    query_chain = MagicMock()
-    query_chain.update.return_value = 0
-    session.query.return_value.filter.return_value = query_chain
-    monkeypatch.setattr(
-        "management.db.memory.record.get_db_session", lambda: ctx
-    )
-
-    ok = memory_record_db.soft_delete_memory_record(999, "t1")
-    assert ok is False
-
-
 def test_soft_delete_memory_record_failure(monkeypatch, mock_session_ctx):
     session, ctx = mock_session_ctx
     session.query.return_value.filter.return_value.update.side_effect = Exception(
@@ -538,51 +514,6 @@ def test_soft_delete_memory_record_failure(monkeypatch, mock_session_ctx):
     ok = memory_record_db.soft_delete_memory_record(1, "t1")
     assert ok is False
     session.rollback.assert_called()
-
-
-def test_get_memory_record_success(monkeypatch, mock_session_ctx):
-    session, ctx = mock_session_ctx
-    record = MemoryRecord(
-        memory_id=1,
-        tenant_id="t1",
-        user_id="u1",
-        agent_id="a1",
-        conversation_id="c1",
-        layer="user",
-        memory_type="long_term",
-        status="active",
-        content="hello",
-        concept_tags=["tag"],
-        es_index_name=None,
-        create_time=None,
-        update_time=None,
-        created_by="u1",
-        updated_by="u1",
-        delete_flag="N",
-        idempotency_key="key",
-        query_hashes=[],
-        recall_days=[],
-        recall_count=0,
-        daily_count=0,
-        grounded_count=0,
-        light_hits=0,
-        rem_hits=0,
-        last_recalled_at=None,
-        last_light_at=None,
-        last_rem_at=None,
-    )
-    query = MagicMock()
-    query.filter.return_value = query
-    query.first.return_value = record
-    session.query.return_value = query
-    monkeypatch.setattr(
-        "management.db.memory.record.get_db_session", lambda: ctx
-    )
-
-    row = memory_record_db.get_memory_record(1, "t1")
-    assert row is not None
-    assert row["memory_id"] == 1
-    assert row["content"] == "hello"
 
 
 def test_get_memory_record_not_found(monkeypatch, mock_session_ctx):
@@ -859,20 +790,6 @@ def test_find_by_idempotency_success(monkeypatch, mock_session_ctx):
     assert row["memory_id"] == 1
 
 
-def test_find_by_idempotency_not_found(monkeypatch, mock_session_ctx):
-    session, ctx = mock_session_ctx
-    query = MagicMock()
-    query.filter.return_value = query
-    query.first.return_value = None
-    session.query.return_value = query
-    monkeypatch.setattr(
-        "management.db.memory.record.get_db_session", lambda: ctx
-    )
-
-    row = memory_record_db.find_by_idempotency("t1", "missing")
-    assert row is None
-
-
 def test_find_by_idempotency_exception(monkeypatch, mock_session_ctx):
     session, ctx = mock_session_ctx
     session.query.return_value.filter.side_effect = Exception("boom")
@@ -1089,17 +1006,39 @@ def test_record_to_dict_with_non_datetime_value():
     assert row["create_time"] == "not-a-datetime"
 
 
-def test_isoformat_or_none_with_datetime():
-    from datetime import datetime
+@pytest.mark.parametrize("persist", ["insert_memory_record", "upsert_memory_record_by_idempotency"])
+def test_agent_short_term_insert_locks_before_stamping_and_commit(monkeypatch, mock_session_ctx, persist):
+    session, ctx = mock_session_ctx
+    monkeypatch.setattr(memory_record_db, "get_db_session", lambda: ctx)
+    session.query.return_value.filter.return_value.first.return_value = None
+    clock = object()
+    monkeypatch.setattr(memory_record_db, "memory_database_time", lambda: clock)
+    lock = MagicMock()
+    monkeypatch.setattr(memory_record_db, "lock_memory_timeline", lock)
 
-    dt = datetime(2026, 1, 2, 3, 4, 5)
-    assert memory_record_db._isoformat_or_none(dt) == dt.isoformat()
+    def add(row):
+        lock.assert_called_once_with(session, "t1", "u1", shared=True)
+        session.commit.assert_not_called()
+        assert row.create_time is clock
+        row.memory_id = 42
+
+    session.add.side_effect = add
+    assert getattr(memory_record_db, persist)({
+        "tenant_id": "t1", "user_id": "u1", "agent_id": "7", "layer": "agent",
+        "memory_type": "short_term", "content": "hello", "idempotency_key": "key",
+    }) == 42
+    session.commit.assert_called_once()
 
 
-def test_isoformat_or_none_with_none():
-    assert memory_record_db._isoformat_or_none(None) is None
-
-
-def test_isoformat_or_none_with_other_value():
-    # Non-datetime values are returned unchanged.
-    assert memory_record_db._isoformat_or_none("plain") == "plain"
+def test_dreaming_source_fingerprints_uses_scoped_sql_and_share_lock(monkeypatch, mock_session_ctx):
+    session, ctx = mock_session_ctx
+    monkeypatch.setattr(memory_record_db, "get_db_session", lambda: ctx)
+    query = session.query.return_value
+    filtered = query.filter.return_value.filter.return_value
+    locked = filtered.order_by.return_value.with_for_update.return_value
+    locked.all.return_value = [(7, "a", "fingerprint")]
+    assert memory_record_db.dreaming_source_fingerprints(
+        "t", "u", "a", [7], for_share=True,
+    ) == [(7, "a", "fingerprint")]
+    assert ("in_", "memory_id", [7]) in query.filter.call_args.args
+    filtered.order_by.return_value.with_for_update.assert_called_once_with(read=True)

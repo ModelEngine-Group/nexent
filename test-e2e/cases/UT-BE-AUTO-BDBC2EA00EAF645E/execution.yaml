@@ -4,4 +4,4 @@ implementations:
 - framework: pytest
   file: test.py
   selector: UT-BE-AUTO-BDBC2EA00EAF645E
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Rebased on the current base_deletion public projection; KNOWLEDGE_DELETE_BLOCKED now carries blocking_files=[] while cleanup is unfinished and block_reason is exposed by the status projection (the per-document status pre-check was retired with Data Process).

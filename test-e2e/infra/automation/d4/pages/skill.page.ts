@@ -7,36 +7,26 @@ export class SkillPage {
   constructor(readonly page: Page) {}
 
   async open(tab: "仓库" | "我的 Skill" | "审核中心" = "我的 Skill"): Promise<void> {
-    await this.page.goto(appPath("/skill-space"), { waitUntil: "domcontentloaded" });
-    await this.page.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
+    const query = tab === "审核中心"
+      ? "tab=review&resource_type=skill"
+      : `tab=skill&view=${tab === "仓库" ? "repository" : "mine"}`;
+    await this.page.goto(appPath(`/resource-space?${query}`), { waitUntil: "domcontentloaded" });
   }
 
   async search(name: string): Promise<void> {
-    const reviewTab = this.page.getByRole("tab", { name: /^审核中心/ });
-    if (await reviewTab.count() && await reviewTab.getAttribute("aria-selected") === "true") {
-      // Review has a paginated list, not the Mine/Repository search input.
-      const target = this.page.getByRole("heading", { name, exact: true });
-      const headings = this.page.getByRole("heading", { level: 3 });
-      await expect(headings.first()).toBeVisible();
-      for (let index = 0; index < 100; index += 1) {
-        if (await target.isVisible()) return;
-        const next = this.page.getByRole("button", { name: "下一页", exact: true });
-        if (!(await next.isVisible()) || !(await next.isEnabled())) break;
-        const before = await headings.allTextContents();
-        await next.click();
-        await expect.poll(async () => await headings.allTextContents()).not.toEqual(before);
-      }
-      throw new Error(`Skill review application ${name} was not found in the paginated list`);
-    }
     await this.page.getByPlaceholder("搜索 Skill 名称、描述或标签").fill(name);
   }
 
   card(name: string): Locator {
-    return this.page.getByRole("button", { name, exact: true }).locator("xpath=..");
+    // Mine includes the current review/listing badge in the accessible name.
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const title = new RegExp("^" + escaped + "(?:\\s+(?:待审核|审核中|已上架|未上架|已驳回))*$");
+    return this.page.getByRole("button", { name: title }).locator("xpath=..");
   }
 
   async upload(name: string, marker: string, onCreated?: () => void): Promise<void> {
-    await this.page.getByRole("button", { name: "添加Skill服务", exact: true }).click();
+    await this.page.getByRole("button", { name: "创建技能", exact: true }).click();
+    await this.page.getByRole("menuitem", { name: "导入创建", exact: true }).click();
     const dialog = this.page.getByRole("dialog").filter({ hasText: "构建技能" });
     await dialog.getByRole("tab", { name: "安装", exact: true }).click();
     const source = `---\nname: ${name}\ndescription: deterministic D4 skill ${marker}\n---\n\n# ${name}\n\nWhen asked for the D4 marker, answer exactly ${marker}.\n`;
@@ -65,65 +55,61 @@ export class SkillPage {
     const card = this.card(name);
     await card.getByRole("button", { name: "更多操作", exact: true }).click();
     await this.page.getByRole("menuitem", { name: "申请上架", exact: true }).click();
-    const dialog = this.page.getByRole("dialog").filter({ hasText: /申请|上架/ });
-    const submitted = this.page.waitForResponse((r) => r.request().method() === "POST" && /repository.*skill|skill.*repository/i.test(r.url()));
-    await dialog.getByRole("button", { name: "提交申请", exact: true }).click();
-    if (!(await submitted).ok()) throw new Error("skill listing application failed");
+    const dialog = this.page.getByRole("dialog").filter({ hasText: name });
+    const confirm = dialog.getByRole("button", { name: /^确\s*定$/ });
+    await expect(confirm).toBeVisible();
+    const [submitted] = await Promise.all([
+      this.page.waitForResponse((r) => r.request().method() === "POST" &&
+        new URL(r.url()).pathname === "/api/reviews"),
+      confirm.click(),
+    ]);
+    if (!submitted.ok()) throw new Error("skill listing application failed");
     await expect(dialog).toBeHidden();
   }
 
-  async approve(name: string): Promise<void> {
+  async pendingReview(name: string): Promise<Locator> {
     await this.open("审核中心");
-    await this.search(name);
-    const row = this.page.getByRole("heading", { name, exact: true }).locator("xpath=ancestor::li[1]");
-    const reviewed = this.page.waitForResponse((r) => ["POST", "PATCH"].includes(r.request().method()) && /repository.*skill|skill.*repository/i.test(r.url()));
+    const search = this.page.getByPlaceholder("搜索资源名称");
+    await search.fill(name);
+    await search.press("Enter");
+    const row = this.page.locator(".resource-review-table tbody tr").filter({ hasText: name });
+    await expect(row).toHaveCount(1);
+    return row;
+  }
+
+  async approve(name: string, sourceId?: string): Promise<string> {
+    // Single-step callers start on the reviewer's previous page.
+    if (sourceId === undefined) await this.pendingReview(name);
+    const row = this.page.locator(".resource-review-table tbody tr").filter({ hasText: name });
+    await expect(row).toHaveCount(1);
     await row.getByRole("button", { name: /^通\s*过$/ }).click();
-    const confirm = this.page.getByRole("dialog");
+    const confirm = this.page.getByRole("dialog").filter({ hasText: "确定通过审核" });
     await expect(confirm).toBeVisible();
-    await confirm.getByRole("button", { name: /^通\s*过$/ }).click();
-    if (!(await reviewed).ok()) throw new Error("skill review approval failed");
+    const reviewed = this.page.waitForResponse((r) =>
+      r.request().method() === "POST" && /\/api\/reviews\/[^/]+\/decision$/.test(new URL(r.url()).pathname)
+    );
+    await confirm.getByRole("button", { name: /^确\s*定$/ }).click();
+    const response = await reviewed;
+    if (!response.ok()) throw new Error("skill review approval failed");
+    const result = await response.json();
+    expect(result.resource_type).toBe("skill");
+    if (sourceId !== undefined) expect(result.source_resource_id).toBe(sourceId);
+    expect(result.status).toBe("approved");
+    expect(result.repository_id).toMatch(/^[1-9][0-9]*$/);
+    return result.repository_id;
   }
 
   async install(name: string, targetName: string, onInstalled?: () => void): Promise<void> {
     await this.open("仓库"); await this.search(name);
     const card = this.card(name);
-    await card.getByRole("button", { name: /^复\s*制$/ }).click();
-    const dialog = this.page.getByRole("dialog").filter({ hasText: "复制为我的 Skill" });
+    await card.getByRole("button", { name: /^安\s*装$/ }).click();
+    const dialog = this.page.getByRole("dialog").filter({ hasText: "安装技能" });
     await dialog.getByPlaceholder("请输入 Skill 名称").fill(targetName);
     const installed = this.page.waitForResponse((r) => r.request().method() === "POST" && /skill.*install|install.*skill/i.test(r.url()));
-    await dialog.getByRole("button", { name: /^复\s*制$/ }).click();
+    await dialog.getByRole("button", { name: /^安\s*装$/ }).click();
     if (!(await installed).ok()) throw new Error("skill copy/install failed");
     onInstalled?.();
     await expect(dialog).toBeHidden();
-  }
-
-  async setNotShared(name: string): Promise<void> {
-    await this.open("我的 Skill");
-    await this.search(name);
-    const card = this.card(name);
-    if (!(await card.count())) return;
-    await card.getByRole("button", { name: "更多操作", exact: true }).click();
-    const review = this.page.getByRole("menuitem", { name: "查看审批进度", exact: true });
-    if (!(await review.count())) return;
-    await review.click();
-    const statusDialog = this.page.getByRole("dialog", { name: "审核状态", exact: true }).filter({ hasText: name });
-    await expect(statusDialog).toBeVisible();
-    const action = statusDialog.getByRole("button", { name: /下\s*架|取消申请/ });
-    if (!(await action.count())) {
-      await statusDialog.getByRole("button", { name: "关闭", exact: true }).click();
-      return;
-    }
-    await action.click();
-    const confirm = this.page.locator(".ant-modal-confirm:visible");
-    await expect(confirm).toHaveCount(1);
-    const response = this.page.waitForResponse(
-      (r) => ["POST", "PATCH"].includes(r.request().method()) && /repository.*skill|skill.*repository/i.test(r.url()),
-      { timeout: 120_000 },
-    );
-    await confirm.getByRole("button", { name: /下\s*架|取消申请/ }).click();
-    if (!(await response).ok()) throw new Error("skill unpublish/withdraw failed");
-    await expect(confirm).toBeHidden({ timeout: 120_000 });
-    await expect(statusDialog).toBeHidden({ timeout: 120_000 });
   }
 
   async delete(name: string): Promise<void> {

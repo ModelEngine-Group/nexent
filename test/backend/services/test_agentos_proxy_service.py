@@ -7,11 +7,12 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from contracts.agentos import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
+from agentos.protocol import AgentOperation, PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal, verify_call
-from management.services.agent import runtime_client as proxy
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import verify_call
+from management.services.agent.runtime import client as proxy
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 
 
@@ -22,7 +23,7 @@ def agentos_key(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_prepared_northbound_turn(monkeypatch):
-    from management.services.agent import prepared_turn
+    from management.services.agent.prepared import turn as prepared_turn
 
     monkeypatch.setattr(prepared_turn, "find_pending_turn", AsyncMock(return_value=None))
 
@@ -273,7 +274,7 @@ async def test_forward_agent_run_closes_upstream_when_consumer_stops(monkeypatch
 
 @pytest.mark.asyncio
 async def test_agentos_stream_can_be_closed_before_reading(monkeypatch):
-    from contracts.agentos import AgentResume
+    from agentos.protocol import AgentResume
 
     stream = TrackingStream([b"data: one\n\n"])
 

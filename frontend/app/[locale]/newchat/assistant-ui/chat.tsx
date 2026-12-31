@@ -21,6 +21,7 @@ export interface ChatProps {
   welcomeTitle?: string;
   welcomeSuggestions?: readonly WelcomeSuggestion[];
   conversationId?: number;
+  firstTurnPending?: "local" | "restoring";
   modelPreferenceConversationId?: number;
   isLoadingAgents?: boolean;
   selectedAgent: Agent | null;
@@ -79,6 +80,7 @@ export const Chat: FC<ChatProps> = ({
   welcomeSuggestions,
   conversationId,
   modelPreferenceConversationId,
+  firstTurnPending,
   isLoadingAgents = false,
   selectedAgent,
   onAgentSelected,
@@ -140,6 +142,7 @@ export const Chat: FC<ChatProps> = ({
           agent={workbenchPlaceholderAgent}
           generatedTitle={generatedTitle}
           conversationId={conversationId}
+          firstTurnPending={firstTurnPending}
           modelPreferenceConversationId={modelPreferenceConversationId}
           newChatDesign={newChatDesign}
           welcomeContent={landingContent}
@@ -179,6 +182,7 @@ export const Chat: FC<ChatProps> = ({
       welcomeTitle={welcomeTitle}
       welcomeSuggestions={welcomeSuggestions}
       conversationId={conversationId}
+      firstTurnPending={firstTurnPending}
       modelPreferenceConversationId={modelPreferenceConversationId}
       newChatDesign={newChatDesign}
       onBack={onBack}

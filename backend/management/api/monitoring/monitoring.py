@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from contracts.constants.environment import ENABLE_TELEMETRY, MONITORING_DASHBOARD_ALLOWED_ROLES, MONITORING_DASHBOARD_URL, MONITORING_PROVIDER
-from contracts.conversation import ConversationResponse
+from contracts.conversation.messages import ConversationResponse
 
 router = APIRouter(prefix="/monitoring")
 

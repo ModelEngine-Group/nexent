@@ -25,17 +25,17 @@ class RejectServices(importlib.abc.MetaPathFinder):
         if fullname.split('.')[0] in {'ops', 'management', 'runtime'}:
             raise AssertionError('Shared code imported ' + fullname)
 sys.meta_path.insert(0, RejectServices())
-from backend.http.server.app_factory import create_app
-from infrastructure.monitoring.runtime import Producer
+from web.server.app_factory import create_app
+from web.server.monitoring.producer import Producer
 assert create_app()
-assert Producer.__module__ == 'infrastructure.monitoring.runtime'
+assert Producer.__module__ == 'web.server.monitoring.producer'
 """], cwd=ROOT, env=environment, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_producer_retries_the_same_batch_before_draining_next_events():
-    from infrastructure.monitoring.contracts import Fact
-    from infrastructure.monitoring.runtime import Producer
+    from contracts.monitoring.events import Fact
+    from web.server.monitoring.producer import Producer
 
     store = Mock()
     store.enqueue.side_effect = [RuntimeError("unavailable"), None]
@@ -53,8 +53,8 @@ def test_producer_retries_the_same_batch_before_draining_next_events():
 
 @pytest.mark.parametrize("failed", [False, True])
 def test_shutdown_drains_queued_events_and_reports_storage_failure(failed, caplog):
-    from infrastructure.monitoring.contracts import Fact
-    from infrastructure.monitoring.runtime import Producer
+    from contracts.monitoring.events import Fact
+    from web.server.monitoring.producer import Producer
 
     store = Mock()
     if failed:
@@ -73,7 +73,7 @@ def test_shutdown_drains_queued_events_and_reports_storage_failure(failed, caplo
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("body_failed", [False, True])
 async def test_producer_lifetime_owns_sink_and_resources(monkeypatch, enabled, body_failed):
-    from infrastructure.monitoring import runtime
+    from web.server.monitoring import producer as runtime
     from nexent.monitor.facts import get_fact_sink
 
     monkeypatch.setattr(runtime, "OPS_MONITORING_ENABLED", enabled)

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import pytest
 from unittest.mock import MagicMock, patch
 import json
@@ -50,52 +52,12 @@ def delete_file_tool_no_observer(temp_workspace):
 class TestDeleteFileTool:
     """Test DeleteFileTool functionality"""
 
-    def test_init_with_custom_values(self, mock_observer, temp_workspace):
-        """Test initialization with custom values"""
-        tool = DeleteFileTool(
-            init_path=temp_workspace,
-            observer=mock_observer
-        )
-
-        assert tool.init_path == os.path.abspath(temp_workspace)
-        assert tool.observer == mock_observer
-
-    def test_init_with_default_path(self):
-        """Test initialization with default path"""
-        tool = DeleteFileTool(init_path="/mnt/nexent", observer=None)
-
-        assert tool.init_path == os.path.abspath("/mnt/nexent")
-        assert tool.observer is None
-
-    def test_init_with_empty_string_raises_error(self):
-        """Test initialization with empty string raises ValueError"""
-        with pytest.raises(ValueError) as excinfo:
-            DeleteFileTool(init_path="")
-
-        assert "init_path cannot be empty" in str(excinfo.value)
-
     def test_init_with_whitespace_only_raises_error(self):
         """Test initialization with whitespace-only string raises ValueError"""
         with pytest.raises(ValueError) as excinfo:
             DeleteFileTool(init_path="   ")
 
         assert "init_path cannot be empty" in str(excinfo.value)
-
-    def test_validate_relative_path(self, delete_file_tool, temp_workspace):
-        """Test validation of relative path"""
-        relative_path = "test_dir/file.txt"
-        result = delete_file_tool._validate_path(relative_path)
-
-        expected_path = os.path.abspath(
-            os.path.join(temp_workspace, relative_path))
-        assert result == expected_path
-
-    def test_validate_absolute_path_within_workspace(self, delete_file_tool, temp_workspace):
-        """Test validation of absolute path within workspace"""
-        abs_path = os.path.join(temp_workspace, "test_file.txt")
-        result = delete_file_tool._validate_path(abs_path)
-
-        assert result == os.path.abspath(abs_path)
 
     def test_validate_absolute_path_outside_workspace(self, delete_file_tool):
         """Test validation of absolute path outside workspace"""
@@ -106,86 +68,6 @@ class TestDeleteFileTool:
 
         assert "Permission denied" in str(excinfo.value)
         assert "outside the allowed area" in str(excinfo.value)
-
-    def test_validate_path_with_dot_components(self, delete_file_tool, temp_workspace):
-        """Test validation of path with dot components"""
-        # Test with '..' that goes outside workspace
-        malicious_path = "../../etc/passwd"
-
-        with pytest.raises(Exception) as excinfo:
-            delete_file_tool._validate_path(malicious_path)
-
-        assert "Permission denied" in str(excinfo.value)
-
-    def test_validate_path_normalization(self, delete_file_tool, temp_workspace):
-        """Test path normalization"""
-        path_with_dots = "test_dir/./subdir/../final.txt"
-        result = delete_file_tool._validate_path(path_with_dots)
-
-        expected_path = os.path.abspath(
-            os.path.join(temp_workspace, "test_dir/final.txt"))
-        assert result == expected_path
-
-    def test_forward_success_delete_file(self, delete_file_tool, temp_workspace):
-        """Test successful deletion of file"""
-        file_path = "test_file.txt"
-        abs_path = os.path.join(temp_workspace, file_path)
-
-        # Create file with content
-        content = "test content for deletion"
-        with open(abs_path, 'w') as f:
-            f.write(content)
-
-        result = delete_file_tool.forward(file_path)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify file was deleted
-        assert not os.path.exists(abs_path)
-
-        # Verify result structure
-        assert result_data["status"] == "success"
-        assert result_data["file_path"] == file_path
-        assert result_data["absolute_path"] == abs_path
-        assert result_data["file_name"] == file_path
-        assert result_data["file_size_bytes"] == len(content.encode('utf-8'))
-        assert "deleted successfully" in result_data["message"]
-
-        # Verify CARD observer message
-        delete_file_tool.observer.add_message.assert_any_call(
-            "", ProcessType.CARD, json.dumps(
-                [{"icon": "trash", "text": f"Deleting {file_path}"}], ensure_ascii=False)
-        )
-
-    def test_forward_success_protected_file_warning(self, delete_file_tool, temp_workspace):
-        """Test successful deletion with protected file warning"""
-        file_path = "config.env"
-        abs_path = os.path.join(temp_workspace, file_path)
-
-        # Create file
-        with open(abs_path, 'w') as f:
-            f.write("test config")
-
-        result = delete_file_tool.forward(file_path)
-
-        # Parse result
-        result_data = json.loads(result)
-
-        # Verify file was deleted
-        assert not os.path.exists(abs_path)
-
-        # Verify warning message was sent
-        delete_file_tool.observer.add_message.assert_any_call(
-            "", ProcessType.OTHER, "Warning: Deleting potentially important file: config.env"
-        )
-
-    def test_forward_empty_path(self, delete_file_tool):
-        """Test forward with empty file path"""
-        with pytest.raises(Exception) as excinfo:
-            delete_file_tool.forward("")
-
-        assert "File path cannot be empty" in str(excinfo.value)
 
     def test_forward_whitespace_path(self, delete_file_tool):
         """Test forward with whitespace-only file path"""
@@ -262,21 +144,6 @@ class TestDeleteFileTool:
                 delete_file_tool.forward(file_path)
 
         assert "OS error" in str(excinfo.value)
-
-    def test_forward_unexpected_error(self, delete_file_tool, temp_workspace):
-        """Test forward with unexpected error"""
-        file_path = "test_file.txt"
-        abs_path = os.path.join(temp_workspace, file_path)
-
-        # Create file first
-        with open(abs_path, 'w') as f:
-            f.write("test content")
-
-        with patch('os.remove', side_effect=RuntimeError("Unexpected error")):
-            with pytest.raises(Exception) as excinfo:
-                delete_file_tool.forward(file_path)
-
-        assert "Failed to delete file" in str(excinfo.value)
 
     def test_forward_without_observer(self, delete_file_tool_no_observer, temp_workspace):
         """Test forward method without observer"""

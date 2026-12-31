@@ -1,0 +1,50 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-ZERO-VALUES
+  change_type: bugfix
+  bug_id: AIDP-ZERO-VALUES
+  title: Use endpoint-specific AIDP fields and preserve zero identifiers and counts
+  description: Read the documented fields for each knowledge and ontology operation. Preserve reported zero values in the UI and northbound queries.
+  observed_behavior: Speculative field aliases hid mismatched response shapes. Truth checks discarded zero IDs, skipped entity relations, treated async acknowledgments as synchronous results and replaced zero counts with older values. Chunk pagination treated the file total as a page count and offered an extra page after a full last page.
+  expected_behavior: Read only the fields defined by each endpoint. Keep zero identifiers addressable, write requested relationships, handle task zero asynchronously and display the latest counts including zero. Use the full chunk count for navigation after creation and deletion.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_assertion
+    description: Some fixtures modeled alternate field names. Existing tests covered knowledge base ID zero but missed numeric zero in ontology responses, file identifiers and detail counts.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-111]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AIDP-TRIPLES-EDGES-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Map separate create, list and detail responses. Verify rules pagination, file history and graph counts.
+      - Check row-level edge totals during spreadsheet export, task error strings and upload history statuses and timestamps.
+      - Verify chunk totals for empty files, full final pages, a stale next link and files over 5000 chunks.
+      - Preserve zero identifiers in ontology lists, entity relationship writes, metadata and async task handling.
+      - Preserve file identities, folder information and sensitive word IDs. Use current counts even when the catalog contains older positive values.
+      - Preserve an AIDP error code of zero when no message is supplied.
+    test_selectors:
+      - test/backend/ext_components/aidp/test_aidp_ontology_services.py
+      - test/backend/ext_components/aidp/test_aidp_ontology_routes.py
+      - test/backend/ext_components/aidp/test_aidp_ontology_transform.py
+      - test/backend/ext_components/aidp/test_aidp_folder_service.py
+      - test/backend/ext_components/aidp/test_aidp_sensitive_word_service.py
+      - test/ext_components/aidp/test_aidp_mgmt_app_sensitive_chunks_a.py
+      - test/ext_components/aidp/test_aidp_graph_service.py
+      - test/ext_components/aidp/test_aidp_triple_spreadsheet.py
+      - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
+      - test/ext_components/aidp/test_aidp_mgmt_app.py
+      - test/ext_components/aidp/test_aidp_service.py
+      - test/ext_components/aidp/test_aidp_client.py
+      - test/backend/services/test_tag_resource_adapters.py
+      - test/backend/services/test_northbound_service.py
+    reason: Inject boundary values at the provider adapter and assert the resulting response and downstream calls.
+  notes: This restores the existing AIDP management contract. The regular file-list journey does not control upstream identifiers. Check the ontology screens separately with fixed zero and nonzero responses.

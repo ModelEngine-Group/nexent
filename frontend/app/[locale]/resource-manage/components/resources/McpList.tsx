@@ -2,6 +2,9 @@
 
 "use client";
 
+import { ResourceGrantAction } from "./ResourceGrantAction";
+import { updateMcpToolService } from "@/services/mcpToolsService";
+
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -575,7 +578,7 @@ export default function McpList({
     {
       title: t("mcpConfig.serverList.column.action"),
       key: "action",
-      width: "20%",
+      width: 244,
       render: (_: any, record: McpServer) => {
         const key = `${record.service_name}__${record.mcp_url}`;
         return (
@@ -611,6 +614,17 @@ export default function McpList({
                   disabled={actionsLocked}
                 />
               </Tooltip>
+            )}
+            {!readOnly && record.permission === "EDIT" && record.mcp_id > 0 && (
+              <ResourceGrantAction
+                tenantId={tenantId}
+                resourceType="mcp"
+                resourceId={String(record.mcp_id)}
+                name={record.service_name}
+                disabled={actionsLocked}
+                onSave={(grant) => updateMcpToolService({ mcp_id: record.mcp_id, grant })}
+                onSaved={loadServerList}
+              />
             )}
             {!readOnly && (
               <Tooltip title={t("mcpConfig.serverList.button.delete")}>
@@ -741,7 +755,7 @@ export default function McpList({
   ];
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex justify-between items-center mb-4 flex-shrink-0">
         <div />
         {!readOnly && (
@@ -751,7 +765,7 @@ export default function McpList({
         )}
       </div>
 
-      <div className="flex-1 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         <Title level={5} style={{ marginBottom: 12 }}>{t("mcpConfig.serverList.title")}</Title>
         <Table
           columns={serverColumns}
@@ -761,8 +775,6 @@ export default function McpList({
           size="small"
           pagination={{ pageSize: 7 }}
           locale={{ emptyText: t("mcpConfig.serverList.empty") }}
-          scroll={{ y: "calc(100vh - 560px)" }}
-          className="flex-1 [&_.ant-table]:h-full"
         />
 
         <Title level={5} style={{ marginTop: 24, marginBottom: 12 }}>{t("mcpConfig.containerList.title")}</Title>
@@ -774,8 +786,6 @@ export default function McpList({
           size="small"
           pagination={{ pageSize: 3 }}
           locale={{ emptyText: t("mcpConfig.containerList.empty") }}
-          scroll={{ y: 200 }}
-          className="[&_.ant-table]:h-full"
         />
 
         <Title level={5} style={{ marginTop: 24, marginBottom: 12 }}>{t("mcpConfig.openapiService.list.title")}</Title>
@@ -787,8 +797,6 @@ export default function McpList({
           size="small"
           pagination={{ pageSize: 5 }}
           locale={{ emptyText: t("mcpConfig.openapiService.list.empty") }}
-          scroll={{ y: 250 }}
-          className="[&_.ant-table]:h-full"
         />
       </div>
 

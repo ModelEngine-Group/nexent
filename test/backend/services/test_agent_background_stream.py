@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.conversation import MessageSource
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from management.services.agent import prepared_projection
+from contracts.conversation.messages import MessageSource
+from agentos.errors import RuntimeServiceUnavailableError
+from management.services.agent.prepared import projection as prepared_projection
 from .test_agentos_conversation_projection import REFERENCE, event, response
 
 

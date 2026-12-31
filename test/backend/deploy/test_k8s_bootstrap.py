@@ -16,6 +16,27 @@ def run(script):
     return run_shell(script)
 
 
+@pytest.mark.parametrize("mode,verified,allowed", [
+    ("lightweight", False, False), ("lightweight", True, True), ("disabled", False, True),
+])
+def test_network_policy_confirmation_is_explicit_for_preflight_and_release(mode, verified, allowed):
+    result = run(f"""
+source deploy/k8s/deploy.sh --help {'--sandbox-network-policy-verified' if verified else ''} >/dev/null
+DEPLOYMENT_SANDBOX_MODE={mode}
+read_runtime_chart_replicas || exit 1
+helm() {{ printf '%s\\n' "$@"; }}
+helm_application_chart false "" template
+helm_application_chart true "bootstrap" upgrade --install
+helm_application_chart false "" upgrade
+""")
+    if not allowed:
+        assert result.returncode != 0
+        assert "--sandbox-network-policy-verified" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("global.sandboxNetworkPolicyVerified=true") == (3 if verified else 0)
+
+
 def test_config_deployment_launches_as_python_module():
     helm = shutil.which("helm")
     assert helm, "Helm is required for Kubernetes deployment template tests"
@@ -31,7 +52,7 @@ def test_config_deployment_launches_as_python_module():
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load(result.stdout)["spec"]["template"]["spec"]["containers"][0]
     assert config["command"] == [
-        "/opt/nexent/scripts/start-backend.sh", "python", "-m", "backend.http.config_service"
+        "/opt/nexent/scripts/start-backend.sh", "python", "-m", "management.launcher"
     ]
 
 
@@ -105,6 +126,8 @@ require_runtime_rwx_claim nexent-workspace
 def test_application_stays_paused_until_bootstrap_success(failure):
     result = run(shell_function("k8s", "deploy_application_release") + r'''
 DEPLOYMENT_COMPONENTS=application
+RUNTIME_REPLICAS=1
+uuidgen() { printf '%s\n' '3134807a-85c2-46e4-b75e-063c0eeee25b'; }
 failure="''' + failure + r'''"
 deployment_csv_contains() { return 0; }
 stage() { echo "EVENT:$1"; [ "$failure" != "$1" ]; }
@@ -143,7 +166,7 @@ deploy_application_release
 
 def test_non_application_selection_does_not_stop_application_or_run_bootstrap():
     result = run(shell_function("k8s", "deploy_application_release") + r'''
-DEPLOYMENT_COMPONENTS=data-process
+DEPLOYMENT_COMPONENTS=infrastructure
 deployment_csv_contains() { return 1; }
 validate_application_release() { return 0; }
 stop_old_business_workloads() { echo UNEXPECTED; return 1; }

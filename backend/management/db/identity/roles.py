@@ -6,11 +6,11 @@ from contracts.errors.exceptions import (
     NotFoundException,
     RoleAssignmentConflict,
 )
-from contracts.roles import normalize_roles, primary_role, roles_from_record
+from contracts.access.roles import normalize_roles, primary_role, roles_from_record
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import set_account_profile
-from management.db.identity.membership import (
+from infrastructure.rdb.membership import (
     active_admin_count,
     api_only_account,
     check_admin_removal,
@@ -18,7 +18,9 @@ from management.db.identity.membership import (
     lock_tenants,
     locked_members,
 )
-from permissions.role_assignment import check_managed_target
+from permission.authorization.role_assignment import check_managed_target
+from contracts.access.roles import CUSTOM_ROLE_PATTERN
+from management.db.identity.custom_role import custom_roles_available
 
 
 def write_roles(session, member, roles, actor):
@@ -46,8 +48,12 @@ def replace_member_roles(actor_id, user_id, values, *, legacy=False):
         old = roles_from_record(target)
         if legacy and len(old) > 1:
             raise RoleAssignmentConflict("Use roles to update a user with multiple roles")
-        if api_only_account(session, user_id) and set(requested) - {"DEV", "USER"}:
-            raise ForbiddenError("API-only identities cannot receive administrative or operations roles")
+        if not custom_roles_available(session, target["tenant_id"], requested):
+            raise ValueError("Role does not exist in the tenant")
+        if api_only_account(session, user_id) and (
+            len(requested) != 1 or (requested[0] not in {"DEV", "USER"} and not CUSTOM_ROLE_PATTERN.fullmatch(requested[0]))
+        ):
+            raise ForbiddenError("API-only identities require one developer, user or custom role")
         check_admin_removal(session, target, old, requested, actor_id)
         if (
             "ADMIN" in requested

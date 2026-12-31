@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-MIGRATION-ALPINE-20261228
+  change_type: bugfix
+  bug_id: OPS-MIGRATION-ALPINE-20261228
+  title: 让独立 Ops 迁移计划兼容 Alpine 的临时文件创建方式
+  description: 在没有宿主 psql 的隔离测试环境中复用 PostgreSQL 服务镜像执行正式迁移脚本。
+  observed_behavior: BusyBox mktemp 拒绝在占位符后包含扩展名的计划文件模板，原预检另需 Debian 镜像，迁移容器启动命令曾超时。
+  expected_behavior: 与 GNU mktemp 兼容的同一份脚本在 Alpine 中可创建并清理计划，启动、重复迁移及等待流程只作用于独立 Ops 数据库。
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_boundary
+    description: 已有预检绕开 Alpine，D5 启动与等待步骤依赖宿主 psql，未验证无本地客户端时的完整执行。
+  feature_contract_changed: false
+  affected_features:
+    existing: [OPS-MODEL-MONITORING]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [OPS-MODEL-MONITORING-D3-001, OPS-MODEL-MONITORING-D5-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 迁移计划使用 BusyBox 与 GNU 均支持的唯一临时文件名，完成之后清理文件。
+    test_selectors:
+    - test/backend/deploy/test_ops_monitoring_bootstrap.py
+    reason: 单测验证脚本可移植性，D5 使用真实 PostgreSQL 证明启动、权限、并发初始化和独立数据库边界。
+  notes: >-
+    设计见 deploy-ops-migration-portability/design.md。对应 OPS-MODEL-MONITORING-RULE-01。
+    安装部署责任域的 D5 与运维看板 D3 复用隔离的 PostgreSQL 和 Elasticsearch 预检。
+    D5 独占数据库、角色和启动进程，执行后清理。原诊断仅能确认 docker run 整体超时。
+    同环境的 D3 通过当前权限表加载受控角色，继续核验租户隔离、统计发布与清理。

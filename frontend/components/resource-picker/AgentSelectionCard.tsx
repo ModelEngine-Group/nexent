@@ -26,7 +26,22 @@ import { CheckMark } from "./ResourceDrawer";
 import { ResourceAssignedTags } from "./ResourceAssignedTags";
 import styles from "./ResourcePickerDrawer.module.css";
 
-export function toLocalCard(agent: Agent): AgentCardItem {
+export function toLocalCard(
+  agent: Pick<
+    Agent,
+    | "id"
+    | "name"
+    | "display_name"
+    | "description"
+    | "icon_url"
+    | "update_time"
+    | "create_time"
+    | "version_name"
+    | "version_label"
+    | "current_version_no"
+    | "tags"
+  >
+): AgentCardItem {
   const updatedAt =
     agent.update_time || agent.create_time
       ? formatDate(agent.update_time ?? agent.create_time)

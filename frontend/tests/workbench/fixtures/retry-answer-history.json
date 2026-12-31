@@ -1,0 +1,6 @@
+[
+  { "type": "warning", "content": "Mixed code and answer" },
+  { "type": "step_count", "content": "Step 2 " },
+  { "type": "model_output_deep_thinking", "content": "Retry thought" },
+  { "type": "final_answer", "content": "Accepted" }
+]

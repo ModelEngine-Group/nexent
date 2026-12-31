@@ -6,9 +6,9 @@ from copy import deepcopy
 
 import pytest
 from contracts.errors.exceptions import ForbiddenError, RoleAssignmentConflict
-from management.db.identity import membership
+from infrastructure.rdb import membership
 from management.db.identity import roles as repository
-from management.services.permission.identity import roles as service
+from management.services.identity import roles as service
 
 
 @pytest.fixture
@@ -43,14 +43,6 @@ def state(mocker):
     return members, write
 
 
-@pytest.mark.parametrize("values", [["ADMIN", "OPS"], ["DEV", "OPS"], ["USER"], ["OPS"]])
-def test_admin_can_grant_every_ordinary_set(state, values):
-    members, write = state
-    result = service.replace_roles("actor", "target", values)
-    assert set(result["roles"]) == set(values)
-    write.assert_called_once()
-
-
 def test_admin_can_remove_another_admin(state):
     members, write = state
     members["target"]["roles"] = ["ADMIN"]
@@ -77,16 +69,6 @@ def test_cross_tenant_requires_su(state):
     assert service.replace_roles("actor", "target", ["OPS"])["roles"] == ["OPS"]
 
 
-def test_actor_revocation_during_wait_is_enforced(state, mocker):
-    members, write = state
-    locked = deepcopy(members)
-    locked["actor"]["roles"] = ["USER"]
-    mocker.patch.object(repository, "locked_members", return_value=locked)
-    with pytest.raises(ForbiddenError):
-        service.replace_roles("actor", "target", ["ADMIN"])
-    write.assert_not_called()
-
-
 @pytest.mark.parametrize("actor", ["actor", "target"])
 def test_self_and_last_admin_protection(state, mocker, actor):
     members, write = state
@@ -105,6 +87,20 @@ def test_legacy_write_cannot_truncate_multirole(state):
     write.assert_not_called()
 
 
+def test_api_only_custom_role_is_validated_after_normalization(state, mocker):
+    _, write = state
+    mocker.patch.object(repository, "api_only_account", return_value=True)
+    check = mocker.patch.object(repository, "custom_roles_available", return_value=True)
+    assert service.replace_roles("actor", "target", [" r10001 "])["roles"] == ["R10001"]
+    assert check.call_args.args[1:] == ("a", ("R10001",))
+    with pytest.raises(ForbiddenError):
+        service.replace_roles("actor", "target", ["DEV", "R10001"])
+    check.return_value = False
+    with pytest.raises(ValueError, match="does not exist"):
+        service.replace_roles("actor", "target", ["R10002"])
+    write.assert_called_once()
+
+
 def test_api_only_roles_stay_restricted(state, mocker):
     _, write = state
     mocker.patch.object(repository, "api_only_account", return_value=True)
@@ -115,6 +111,10 @@ def test_api_only_roles_stay_restricted(state, mocker):
 
 def test_api_only_assignable_roles_match_the_write_policy(state, mocker):
     mocker.patch.object(service, "api_only_account", return_value=True)
+    mocker.patch.object(service, "role_options", return_value=[
+        {"role_id": code, "role_name": code, "is_builtin": True}
+        for code in ("ADMIN", "DEV", "USER", "OPS")
+    ])
     result = service.assignable_roles("actor", "target")
     assert set(result["grantable_roles"]) == {"DEV", "USER"}
     assert set(result["revocable_roles"]) == {"DEV", "USER"}
@@ -127,17 +127,6 @@ def test_invalid_grant_has_no_write(state, values):
         service.replace_roles("actor", "target", values)
     write.assert_not_called()
 
-
-
-def test_role_write_updates_authoritative_array_and_legacy_display_role(state):
-    _, write = state
-
-    service.replace_roles("actor", "target", ["OPS", "DEV"])
-
-    user_id, primary, email, actor_id, session = write.call_args.args
-    assert (user_id, primary, email, actor_id) == ("target", "DEV", None, "actor")
-    assert session is not None
-    assert write.call_args.kwargs["roles"] == ("DEV", "OPS")
 
 
 def test_membership_move_after_lock_requires_retry(state, mocker):

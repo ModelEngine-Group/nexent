@@ -10,7 +10,7 @@ from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 
 
 def row(**changes):
@@ -44,8 +44,39 @@ def test_unmatched_model_automatically_uses_agreed_defaults_and_retains_identity
     assert "controlled-key" not in repr(profile.model_dump()) and original == before
 
 
+@pytest.mark.parametrize("tools_enabled, expected", [(True, "supported"), (False, "unsupported")])
+def test_migration_keeps_explicit_capabilities_and_original_review_revision(tools_enabled, expected):
+    profile = build(row(
+        model_name="deepseek-v4-flash", model_factory="deepseek", base_url="https://api.deepseek.com/v1",
+        config_revision=7, context_window_tokens=8192, reasoning_supported=False,
+        native_tool_call_supported=tools_enabled,
+    ))
+
+    assert profile.config_revision == 7
+    migration = profile.provenance.provider_metadata["migration"]
+    assert migration["migrated_revision"] == 7 and migration["reviewed_revision"] is None
+    assert profile.capabilities.reasoning.status == "unsupported"
+    assert profile.capabilities.reasoning.controls is None
+    assert profile.capabilities.tools.status == expected
+    # Catalog defaults larger than the operator's window cannot be retained.
+    assert profile.capabilities.context.combined_window == 8192
+    assert profile.capabilities.context.output_limit is None
+
+
+@pytest.mark.parametrize("extra, category", [
+    ({"thinking": {"type": "invalid"}}, "LEGACY_THINKING_FORMAT_INVALID"),
+    ({"thinking": {"type": "enabled"}, "chat_template_kwargs": {"enable_thinking": False}},
+     "LEGACY_PARAMETER_BINDING_CONFLICT"),
+])
+def test_migration_rejects_invalid_or_conflicting_thinking_controls(extra, category):
+    with pytest.raises(ModelOutletValidationError) as error:
+        build(row(extra_params={"__custom__": extra}))
+    assert error.value.category == category
+    assert error.value.path == "enable_thinking"
+
+
 def test_old_explicit_window_and_sampling_values_override_atom_suggestions():
-    from contracts.model import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import apply_outlet_patch
     from nexent.core.model_service.adapters.openai_chat import ModelAdapterError
 
@@ -86,13 +117,6 @@ def test_old_deepseek_toggle_and_custom_nested_body_survive_actual_adapter():
     assert profile.capabilities.reasoning.status == "supported"
 
 
-def test_disabled_unknown_thinking_remains_conservative_and_keeps_saved_false():
-    profile = build(row(extra_params={"enable_thinking": False}))
-    assert profile.parameter_values["enable_thinking"] is False
-    assert profile.capabilities.reasoning.status == "unsupported"
-    assert wire(profile)["enable_thinking"] is False
-
-
 def test_auto_effort_is_preserved_without_sending_an_auto_wire_field():
     profile = build(row(extra_params={"reasoning_effort": "auto"}))
     assert profile.parameter_values["reasoning_effort"] == "auto"
@@ -109,7 +133,7 @@ def test_repo_model_identity_and_legacy_large_output_alias_use_current_rules():
 def test_already_saved_row_is_not_recombined_with_current_toml(monkeypatch):
     profile = build(row())
     saved = encode_resolved_model_profile(profile, registered_references=model_service_references())
-    import management.services.model.outlet_migration as service
+    import management.services.model.outlet.migration as service
     monkeypatch.setattr(service, "build_outlet_draft", lambda *args, **kwargs: pytest.fail("Saved rows must not recompose"))
     assert build(saved) == profile
 
@@ -146,17 +170,17 @@ def test_runner_advances_past_failures_and_does_not_repeat_a_batch(monkeypatch, 
     import sys
     from types import ModuleType
     from unittest.mock import Mock
-    import management.services.model.outlet_migration as service
+    import management.services.model.outlet.migration as service
 
-    database = ModuleType("management.db.model.outlets")
+    database = ModuleType("infrastructure.rdb.outlets")
     database.migrate_legacy_model_records = Mock(side_effect=[
         [{"model_id": 2, "tenant_id": "tenant", "status": "failed", "category": "LEGACY_OUTLET_INVALID"}],
         [{"model_id": 3, "tenant_id": "tenant", "status": "ready" if dry_run else "migrated", "category": None}], [],
     ])
-    catalog = ModuleType("configs.model_catalog_loader")
+    catalog = ModuleType("contracts.model.catalog")
     catalog.resolve_reasoning_capability = Mock(return_value=None)
-    monkeypatch.setitem(sys.modules, "management.db.model.outlets", database)
-    monkeypatch.setitem(sys.modules, "configs.model_catalog_loader", catalog)
+    monkeypatch.setitem(sys.modules, "infrastructure.rdb.outlets", database)
+    monkeypatch.setitem(sys.modules, "contracts.model.catalog", catalog)
     result = service.migrate_legacy_outlets(dry_run=dry_run, batch_size=1)
     assert result["failed"] == 1
     assert result["ready" if dry_run else "migrated"] == 1

@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-PROGRESSIVE-TABLE-20261208
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-PROGRESSIVE-TABLE-20261208
+  title: 模型轨迹正文分块到达时显示部分表格
+  description: 首屏显示可读消息和已完整的 Markdown 行，按需续读并按展示预算分页。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 验证首屏最多两块、逐块 UTF-8 偏移、部分消息和 Markdown 行、双层包装、跨页预算和原文模式。
+    - 验证失败后保留已读内容、重试原偏移，切换节点取消请求、手动模式保持。
+    reason: 组件测试覆盖状态和解析边界，D4 在真实页面验证用户无需滚动即可看到大正文及手动续读的结果。
+    test_selectors:
+    - frontend/tests/component/trajectoryProgressiveTable.test.tsx
+    - frontend/tests/component/trajectoryModelBodyPreview.test.tsx
+    - frontend/tests/component/trajectoryBodyLoading.test.tsx
+    - frontend/tests/component/trajectoryComponents.test.tsx
+    - frontend/tests/component/trajectoryModelInput.test.tsx
+    - frontend/tests/component/trajectoryModelResult.test.tsx
+  notes: >-
+    责任域继承 CHAT-TRAJECTORY 的可观测性。D4 使用隔离浏览器上下文与用例内授权 HTTP 夹具，
+    无共享账号、归档、模型或服务准备；结束时释放当前上下文及其路由。

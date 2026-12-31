@@ -2,27 +2,33 @@
 
 """Cover Workbench policy and the authorized inputs sent to Runtime."""
 
+from permission.authorization import workbench_plan
 import json
 from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
+from agentos.errors import ConversationRunError
 from httpx import ASGITransport, AsyncClient
 from starlette.responses import StreamingResponse
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
-from contracts.agentos import CompatibilityConversationRun
+from agentos.identity import ServicePrincipal
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
+from agentos.protocol import CompatibilityConversationRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
-from contracts.knowledge import ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
-from infrastructure.agent_tool_config import AUTOMATION_PROPOSAL_TOOL
+from contracts.knowledge.scope import ResolvedKnowledgeScope
+from agentos.settings import ToolParamsRequest
+from nexent.core.agents.orchestration.builtin_tools import AUTOMATION_PROPOSAL_TOOL
 from management.api.agent import conversation_run
-from management.services.agent import conversation_submission, prepared_turn, runtime_client, workbench
+from web.server import conversation_submission
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
+from management.services.agent import workbench
 from management.services.agent.preparation import evaluation_snapshot
 from management.services.knowledge_base import mount, scope
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 from .test_agentos_raw_preparation import preparation
 from .test_prepared_public_turn import ACTOR, PAYLOAD, REFERENCE, flow
@@ -34,7 +40,7 @@ def plan():
     child = workbench.RuntimeAgentIdentity("agent:8:v5", 8, 5, "writer", "Writer", "PERSISTED")
     skill = workbench.ResolvedSkillMount(9, "skill-a", "A skill", (), {}, files=(("SKILL.md", b"# Skill"),))
     return workbench.ResolvedAgentPlan(
-        workbench.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None),
+        workbench_plan.PublishedRootDescriptor(root, {}), workbench.RootRuntimeOverlay(None, None, (), None),
         (skill,), child_mounts=(child,),
     )
 
@@ -52,7 +58,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
         desired_scope=config.knowledge_scope.model_dump(mode="json"), local_disabled=True, tool_params=ToolParamsRequest(),
     )
     mocker.patch.object(workbench, "ENABLE_AGENT_WORKBENCH", True)
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(config, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(config, plan))
     mocker.patch.object(run_controls, "validate_agent_model_selection")
     mocker.patch.object(run_controls, "preflight_agent_turn_controls")
     tree = mocker.patch.object(scope, "snapshot_runtime_knowledge_tree", return_value=[
@@ -65,7 +71,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
         request.model_parameter_preferences = settings
         result = await evaluation_snapshot.prepare_debug_snapshot(request, *ACTOR, language="en", timezone=None)
         assert result.workbench == config and result.knowledge is knowledge
-        resolve.assert_called_once_with(config, tenant_id=ACTOR[1], user_id=ACTOR[0], is_debug=True)
+        resolve.assert_called_once_with(config, ServicePrincipal(*ACTOR), is_debug=True)
     else:
         request.conversation_id = REFERENCE.conversation_id
         mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
@@ -74,7 +80,7 @@ async def test_workbench_compiler_receives_authorized_resources_and_pins_paramet
             request, REFERENCE, *ACTOR, workbench=portable, new_conversation=True,
             owned_conversation={"model_parameter_preferences": settings},
         )
-        resolve.assert_called_once_with(config, tenant_id=ACTOR[1], user_id=ACTOR[0])
+        resolve.assert_called_once_with(config, ServicePrincipal(*ACTOR))
     tree.assert_called_once_with(7, ACTOR[1], 2)
     records.assert_called_once_with([], config.knowledge_scope, ACTOR[1])
     assert authorize.call_args.kwargs["runtime_agent_tree"] == [{"agent_id": 7, "tools": tools}]
@@ -107,7 +113,7 @@ def existing_workbench(flow, plan, mocker):
     compile_snapshot.return_value.runtime_metadata_version = 4
     mocker.patch.object(workbench, "ENABLE_AGENT_WORKBENCH", True)
     mocker.patch.object(runtime_client, "ENABLE_AGENT_WORKBENCH", True)
-    resolve = mocker.patch.object(workbench, "resolve_workbench_config", return_value=(canonical, plan))
+    resolve = mocker.patch.object(workbench, "resolve_runtime_workbench_plan", return_value=(canonical, plan))
     reject = mocker.patch.object(prepared_turn, "reject_unstaged_turn")
     return SimpleNamespace(**locals())
 
@@ -119,7 +125,7 @@ async def test_existing_workbench_returns_the_confirmed_config_and_metadata_vers
     response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, state.client)
     chunks = [chunk async for chunk in response.body_iterator]
 
-    state.resolve.assert_called_once_with(state.stored, tenant_id=ACTOR[1], user_id=ACTOR[0])
+    state.resolve.assert_called_once_with(state.stored, ServicePrincipal(*ACTOR))
     assert state.operations == ["stage", "start", "confirm"]
     turn = prepared_turn.store.stage_turn.call_args.args[5]
     assert turn["workbench_update"] == {"config": state.canonical.model_dump(mode="json"), "expected_version": 2, "version": 3}
@@ -172,7 +178,7 @@ async def test_disabled_workbench_rejects_without_a_submission(mocker):
     submit = mocker.patch.object(conversation_submission, "submit_conversation")
     payload = CompatibilityConversationRun(request={**PAYLOAD.request, "entrypoint": "workbench"})
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await runtime_client.forward_conversation_run(payload, *ACTOR)
 
     assert (error.value.status_code, error.value.detail) == (404, {"code": "WORKBENCH_DISABLED"})
@@ -187,7 +193,7 @@ async def test_native_and_workbench_entrypoints_cannot_access_other_conversation
         del state.conversation["workbench_config"]
     request = AgentRequest.model_validate({**PAYLOAD.request, "entrypoint": None if stored_workbench else "workbench"})
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(ConversationRunError) as error:
         await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, state.client)
 
     assert error.value.status_code == 403

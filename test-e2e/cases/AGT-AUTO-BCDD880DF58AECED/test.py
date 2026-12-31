@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 
 
 CASE_ID = 'AGT-AUTO-BCDD880DF58AECED'

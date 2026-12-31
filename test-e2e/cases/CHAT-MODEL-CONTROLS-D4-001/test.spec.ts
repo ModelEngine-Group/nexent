@@ -10,7 +10,7 @@ journey("CHAT-MODEL-CONTROLS-D4-001", async ({ page, contract }) => {
   for (const id of contract.expectedIds("preconditions")) await contract.precondition(id, async () => {
     await enter(page, "workbench");
     await expect(trigger(page)).toContainText("Default A");
-    expect(state.authorization.permissions).toEqual(["agent:create", "skill:create"]);
+    expect(state.authorization.permissions).toEqual(["agent:create", "skill:create", "skill:view"]);
   });
   await contract.step(contract.expectedIds("steps")[0], async () => {
     for (const entry of creatorEntries) {
@@ -61,7 +61,7 @@ journey("CHAT-MODEL-CONTROLS-D4-001", async ({ page, contract }) => {
       await page.keyboard.press("Escape");
       expect((await send(page, state)).effective.enable_thinking).toBe(false);
       await chooseModel(page, "Budget B"); await thinking(page, true); await openControls(page);
-      const budget = settings(page).getByRole("spinbutton", { name: "reasoning_budget_tokens" }); await budget.fill("2048"); await budget.press("Enter"); await page.keyboard.press("Escape");
+      const budget = settings(page).getByRole("spinbutton", { name: "思考预算", exact: true }); await budget.fill("2048"); await budget.press("Enter"); await page.keyboard.press("Escape");
       expect((await send(page, state)).effective).toMatchObject({ enable_thinking: true, reasoning_budget_tokens: 2048 });
       await chooseModel(page, "Plain Model"); await openControls(page);
       await expect(settings(page).getByRole("switch")).toBeDisabled();

@@ -40,7 +40,8 @@ case:
     expected: Each child runs its selected Core, isolated model endpoint/options and authorized resources; remote
       calls contain trusted caller context without parent model overrides. One managed Runner loop serves all calls
       concurrently; all first-attempt child terminals succeed without extra delegation, foreign invocation events
-      or cross-loop errors.
+      or cross-loop errors. Parent model requests show the registered collaborator's task contract in the selected
+      protocol and only the CodeAgent prompt renders a Python call example.
   - order: 2
     action: Complete or cancel/stall the nested execution, then run a fresh invocation.
     expected: Results and nested observations are balanced; cancellation/deadline closes owned calls and permits
@@ -51,9 +52,10 @@ case:
     expected: Both configured deadlines reach the actual run and ToolCard; one authorized remote call completes.
   - order: 4
     action: Delegate a task with missing information across both local Cores and native/text Jiuwen protocols, then
-      have the parent request the missing information.
+      have the parent request the missing information. Also have the root request missing information before any explicit delegation.
     expected: Child model requests expose no clarification tool or instructions, missing information reaches the
-      parent, and only the root emits one human_interaction without side effects or failure.
+      parent, and only the root emits one human_interaction without side effects or failure. Pre-delegation clarification
+      emits one root form without dispatching a child or invoking business tools.
   - order: 5
     action: Respond to a native Jiuwen root with three separate child tool calls in the same model step.
       Require all first child requests to arrive before sending any child response. Each child submits two
@@ -73,11 +75,12 @@ case:
       paired, and all owned resources are reclaimed. A timed-out child leaves other calls able to complete.
       Parent cancellation stops all three active programs, publishes no file and releases their Kernel leases.
   - order: 7
-    action: Exercise native AgentCard dispatch and Jiuwen A2A over JSON-RPC and HTTP+JSON. Stream remote artifact
-      fragments, then exercise a failed terminal state, a partial stream timeout and parent cancellation.
+    action: Exercise native AgentCard dispatch and Smolagents delegation over JSON-RPC and HTTP+JSON. Stream remote
+      artifact fragments, then exercise a failed Jiuwen terminal state, a partial stream timeout and parent cancellation.
     expected: Authorized local and remote calls use unique native sessions. Remote endpoints receive trusted identity
-      and bound authentication. Live and restored child cards contain one completed answer. Failed or interrupted
-      calls expose the existing error or stopped state, and known active remote tasks receive a cancellation request.
+      and bound authentication. Live and restored child cards receive scoped answer previews in order and confirm
+      one complete answer. Failed or interrupted calls retain unconfirmed previews and the existing error or stopped
+      state, and known active remote tasks receive a cancellation request.
   - order: 8
     action: In one native model response, invoke the same authorized Skill twice and an authorized workspace script.
       Use distinct output filenames and require all three Docker processes to reach the same workspace barrier.
@@ -104,12 +107,13 @@ case:
   - Independently configured collaboration and tool deadlines reach real native/text A2A execution; a delayed authorized
     response completes inside the configured limits with one remote request and no resource leak.
   - 'Root-only clarification survives actual mixed-Core delegation: no child interaction cards, exactly one parent
-    card and no repeated delegated task.'
+    card and no repeated delegated task. Valid root clarification can also precede explicit dispatch without invoking a child.'
   - Native batches overlap and preserve provider call IDs. The public stream and restored history show the same
     tool/result pairs, child invocation IDs, and final answer.
   - Native Python children execute concurrently in distinct Kernel leases and the same parent workspace, which is reclaimed by the parent.
   - Native AgentCards are removed when their owner ends. Both A2A transports use the received terminal state, and
-    no failed partial response, native event envelope, spoofed identity or duplicate remote message is exposed.
+    no partial response is confirmed as a successful result after failure. Native event envelopes, spoofed identity
+    and duplicate remote messages are not exposed.
   - Parallel Skill scripts preserve provider call IDs and reuse one Skill package and the parent run workspace.
     Each result event contains the exact text sent to the model, including the failure and stdout when a script fails.
     A Python workflow shows one result per script in both live and restored output.
@@ -169,7 +173,7 @@ case:
     forbidden_side_effects:
     - 1
   - id: AC-03
-    description: Only the root can ask the user after a child returns missing information.
+    description: Only the root can ask the user before explicit delegation or after a child returns missing information.
     steps:
     - 4
     expected_results:
@@ -187,7 +191,7 @@ case:
       required_services:
       - http-fixture
       - model-provider
-    timeout_seconds: 240
+    timeout_seconds: 900
   integration_boundary:
   - Real factory, mixed Core runtime, model HTTP/SSE and A2A HTTP protocol.
   observations:

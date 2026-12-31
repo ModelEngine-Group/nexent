@@ -1,9 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Reconcile durable manifests with the small PG execution projection."""
 
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import JSONReader
-from infrastructure.trace.trajectory_store import parse_time
+from contracts.constants import environment as config
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import JSONReader
+from nexent.monitor.trajectory.store import parse_time
 
 from .archive import Archive
 from .nodes import build_nodes
@@ -30,6 +31,14 @@ def manifest_runs(meta):
     ):
         runs.append(latest)
     return runs
+
+
+def model_ttft_samples(nodes):
+    """Preserve every valid model sample, including zero and repeated timings."""
+    return [
+        value for node in nodes if node["kind"] == "model"
+        and (value := finite_number(node.get("ttft_ms"))) is not None
+    ]
 
 
 def execution_values(conversation_id, run, nodes=(), root=None):
@@ -75,6 +84,7 @@ def execution_values(conversation_id, run, nodes=(), root=None):
         if run.get("finished_at")
         else None,
         "duration_ms": root_node.get("duration_ms"),
+        "ttft_samples": model_ttft_samples(models) if status in {"success", "error", "cancelled", "partial"} else None,
         **tokens,
     }
 
@@ -87,16 +97,23 @@ class Projector:
 
         self._versions = ByteCache(16 * 1024 * 1024, ttl=3600)
 
-    def sync(self, identity, check=lambda: None):
+    def sync(self, identity, check=lambda: None, *, trajectory_id=None):
         meta = self.store.manifest(identity)
         runs = manifest_runs(meta)
+        if trajectory_id is not None:
+            runs = [
+                run for run in runs
+                if run["trajectory_id"] == trajectory_id and run.get("publication_no") is not None
+            ]
+            if not runs:
+                return []
         expired = [
             r["trajectory_id"]
             for r in runs
             if r.get("cleanup_reason") or r["capture_state"] == "expired"
         ]
         self.repository.expire(identity, expired)
-        budget = Budget(seconds=30, max_bytes=256 * 1024 * 1024)
+        budget = Budget(seconds=30, max_bytes=config.TRAJECTORY_SUMMARY_MAX_BYTES)
         samples = []
         for run in runs:
             check()
@@ -150,11 +167,6 @@ class Projector:
                     RecursionError,
                 ):
                     corrupt = True
-                samples.extend(
-                    n["ttft_ms"]
-                    for n in nodes
-                    if n["kind"] == "model" and n.get("ttft_ms") is not None
-                )
             # Recheck the current manifest under the same conversation lock used by
             # cleanup; a delayed parser must never republish a removed execution.
             with self.store._session(identity) as directory:
@@ -167,19 +179,21 @@ class Projector:
                     None,
                 )
                 if current is None:
-                    self.repository.expire(identity, [run["trajectory_id"]])
                     continue
-                if current.get("confirmed_sha256") != run.get("confirmed_sha256"):
+                if (
+                    current.get("confirmed_sha256") != run.get("confirmed_sha256")
+                    or current.get("publication_no") != run.get("publication_no")
+                ):
                     continue
                 values = execution_values(
                     identity.conversation_id, current, nodes, root
                 )
-                if self.archive.available(current) == "expired":
-                    values["status"] = "expired"
-                elif corrupt:
+                if corrupt and values["status"] != "expired":
                     values["status"] = "corrupt"
+                    values["ttft_samples"] = None
                 elif not complete and values["status"] in {"success", "error", "cancelled"}:
                     values["status"] = "partial"
                 self.repository.sync(identity, values)
+                samples.extend(values["ttft_samples"] or [])
             self._versions.put(key, True, 512)
         return samples

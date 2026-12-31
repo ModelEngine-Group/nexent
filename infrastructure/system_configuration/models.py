@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 
 RESOURCE_DENYLIST_KEY = "NL2AGENT_RESOURCE_DENYLIST"
+SANDBOX_NETWORK_ALLOWLIST_KEY = "SANDBOX_NETWORK_ALLOWLIST"
 
 
 class SystemConfiguration(TableBase):

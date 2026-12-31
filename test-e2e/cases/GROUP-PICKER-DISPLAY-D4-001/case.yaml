@@ -1,0 +1,78 @@
+schema_version: '1.0'
+stage: D4
+module: GROUP-PICKER
+case:
+  case_id: GROUP-PICKER-DISPLAY-D4-001
+  feature_id: GROUP-PICKER
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids:
+  - GROUP-PICKER-RULE-001
+  - GROUP-PICKER-RULE-002
+  - GROUP-PICKER-RULE-003
+  - GROUP-PICKER-RULE-004
+  - GROUP-PICKER-RULE-005
+  - GROUP-PICKER-RULE-007
+  - GROUP-PICKER-RULE-008
+  title: Manual browser acceptance of shared group tree selection and duplicate-name display
+  type: E2E
+  priority: P1
+  status: manual
+  automation: manual
+  actor: Tenant administrator (ADMIN/SU) in the browser with access to multiple tenants, plus a non-manager user.
+  objective: Record the manual browser acceptance checkpoints for the shared group tree dropdown and
+    duplicate-name display across consuming positions. Per SDD reply 10 no automated end-to-end or frontend
+    unit case is added. RULE-008 (unaffected positions) is additionally proven by existing backend UT and
+    interface regression recorded in the change record.
+  preconditions:
+  - A deployed Nexent stack with the group hierarchy backend and the updated picker frontend is reachable in a browser.
+  - A tenant with two same-name groups under different parents and one uniquely named group, an ADMIN/SU account with
+    access to multiple tenants, and an invitation-code page are available.
+  test_data:
+    acceptance_mode: manual_browser
+    identities: [admin_or_su, non_manager]
+    evidence: archived screenshots per checkpoint
+  steps:
+  - order: 1
+    action: Open the edit-user dialog and inspect the group selector; search a shared name fragment.
+    expected: The selector is a checkable tree dropdown searchable by name; each item shows the name with its full path in
+      small text; both same-name groups are found with distinct paths (RULE-001).
+  - order: 2
+    action: Inspect the user tab group column and the invitation list group column for the same-name and unique groups.
+    expected: Same-name groups display as "parent / name" (continuing upward until distinct); the unique group displays only
+      its name (RULE-002).
+  - order: 3
+    action: Confirm the picker data is fetched once via POST /groups/tree (network inspection) and the tree is assembled client-side.
+    expected: Selection/display positions use the tree endpoint as the single data source (RULE-003).
+  - order: 4
+    action: In the edit-user dialog change the selected groups via the tree dropdown and save.
+    expected: The flat multi-select is replaced by the tree dropdown and the saved memberships reflect the selection (RULE-004).
+  - order: 5
+    action: Open invitation-code creation, inspect the group multi-select and the preselected default group; confirm no
+      "set default group" entry exists.
+    expected: The group selector is the shared tree dropdown with the tenant default preselected; other invitation rules are
+      unchanged; no default-group entry is added (RULE-005).
+  - order: 6
+    action: As SU switch the selected tenant in resource management and re-open each picker position.
+    expected: Every position shows the groups of the currently selected tenant (RULE-007).
+  - order: 7
+    action: Inspect the group members tab, the creation step-2 user list, and confirm authorization still considers only
+      directly joined groups.
+    expected: These positions are unchanged; the member list shows email/name/role; backend methods are unchanged, corroborated
+      by the existing backend UT and interface regression (RULE-008).
+  expected_results:
+  - Every RULE-001..005/007/008 checkpoint is verified by hand in the browser and matches the specified behavior.
+  - Screenshots are archived for each checkpoint; RULE-008 backend invariance is corroborated by traditional UT regression.
+  journey:
+  - Inspect the edit-user tree dropdown and search.
+  - Inspect duplicate-name display in the user and invitation lists.
+  - Confirm the tree endpoint data source and edit-user selection.
+  - Inspect invitation creation, default preselection and absence of a default-group entry.
+  - Switch tenant as SU and re-check each position.
+  - Confirm unaffected positions and direct-only authorization.
+  final_business_result:
+  - All consuming positions use the shared tree dropdown and duplicate-name display per RULE-001..005/007, and RULE-008
+    positions remain unchanged; manual acceptance is recorded with screenshots.
+  failure_evidence:
+  - A screenshot and the observed-versus-expected note for any checkpoint that deviates, archived outside Git.
+  forbidden_side_effects:
+  - Manual acceptance uses disposable groups/invitations and does not alter shared tenant configuration or other users' data.

@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: NL2A-RESOURCE-REPLAY-20261222
+  change_type: bugfix
+  bug_id: BUG-NL2A-RESOURCE-REPLAY
+  title: Restore the submitted resource selection on creator history reload
+  description: Match persisted Continue actions to their original resource cards.
+  observed_behavior: The first recommendation was selected again alongside the accepted alternative.
+  expected_behavior: Replay submitted choices read-only while keeping pending cards interactive.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Replay checked progress and installation state but never a completed alternative selection.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-045]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [NL2A-WORKFLOW-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Exercise the persisted action boundary and restored checkbox state separately.
+    behaviors:
+      - Match the Agent, card and version without accepting stale or malformed submissions.
+      - Preserve empty choices, submitted alternatives and unsubmitted defaults.
+    test_selectors:
+      - frontend/tests/workbench/Nl2AgentRequirementHistoryAdapter.test.ts
+      - frontend/tests/workbench/Nl2AgentUnifiedBinding.test.tsx
+  notes: >-
+    F-045 AC-REPLAY uses the existing isolated editor and controlled history in D4.
+    WB-REQUIREMENT-HISTORY-D4-001 covers clarification answers only. No change to API,
+    service coordination or deployment. See management-official-skill-tool-binding/design.md.

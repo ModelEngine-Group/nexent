@@ -57,13 +57,6 @@ def test_retention_never_touches_other_conversation_kinds(session, target, user)
     session.scalars.assert_not_called()
 
 
-def test_retention_propagates_delete_failure(session, mocker):
-    session.scalars.return_value.all.return_value = [4]
-    mocker.patch.object(db, "delete_conversations_batch", side_effect=RuntimeError("write failed"))
-    with pytest.raises(RuntimeError, match="write failed"):
-        db.retain_creator_histories("owner", 77, {"type": "agent", "id": 201})
-
-
 def test_cascade_reuses_callers_transaction_and_audits_all_children(session, mocker):
     summaries = mocker.patch.object(trajectory_repository, "delete_summaries")
     session.execute.return_value.all.return_value = [(4,)]

@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-ACCESS-LOG-PATH-20261204
+  change_type: requirement
+  requirement_id: WEB-ACCESS-LOG-PATH-20261204
+  title: 在 Web 访问日志中记录脱敏路径
+  description: 访问日志移除请求 ID，记录站点相对路径，只脱敏其中的凭据和访问令牌。错误日志复用该格式记录返回 4xx 和 5xx 的请求。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-WEB-STATIC-D5-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 单测覆盖 Nginx 的路径脱敏配置和日志格式，D5 检查容器实际写出的路径与状态码。
+    behaviors:
+    - 路径中的分享令牌和邀请码使用占位符，会话 ID、资源 ID、附件名和未知路径保留实际值，所有查询参数省略。
+    - 静态文件无需提前登记，条件请求返回 304 时同样记录具体路径。
+    - 日志使用 YYYY/MM/DD HH:MM:SS 格式记录本地时间，脱敏路径紧跟时间，省略请求 ID。
+    - 返回 4xx 和 5xx 的请求将脱敏路径、状态码和其他访问字段写入错误日志。
+    test_selectors:
+    - test/backend/deploy/test_web_config.py::test_access_log_records_the_sanitized_path_second
+    - test/backend/deploy/test_web_config.py::test_error_log_records_failed_http_requests
+  notes: SPEC deploy-nginx-static-web AC-09。候选镜像场景复用其自建容器和证书目录，同步验证资源回收。

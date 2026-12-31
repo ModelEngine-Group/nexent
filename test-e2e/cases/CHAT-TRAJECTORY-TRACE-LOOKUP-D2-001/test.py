@@ -17,23 +17,24 @@ from sqlalchemy import insert
 from sqlalchemy.schema import CreateSchema
 
 from contracts.constants import environment
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.account_record import UserAccount, UserTenant
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
 from infrastructure.rdb.trajectory.capture import CaptureCatalog
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
-from management.db.agent.models import AgentInfo
-from management.db.conversation.models import (
-    ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch,
-)
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.conversation_record import ConversationMessageUnit
+from management.db.conversation.models import ConversationShare
+from infrastructure.rdb.conversation_source import ConversationSourceImage, ConversationSourceSearch
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 from shared.factories.scratch_database import isolated_product_database
 
 pytestmark = [pytest.mark.case_id("CHAT-TRAJECTORY-TRACE-LOOKUP-D2-001"), pytest.mark.stage("D2")]
@@ -75,7 +76,7 @@ def lookup(tmp_path, monkeypatch):
     with isolated_product_database(), TemporaryDirectory(dir=tmp_path) as directory:
         workspace = Path(directory)
         root = workspace / "trajectory"
-        models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationMessage,
+        models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationRunAdmission, ConversationMessage,
                   ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch)
         tables = [model.__table__ for model in models]
         with db_client.engine.begin() as connection:
@@ -120,7 +121,8 @@ def lookup(tmp_path, monkeypatch):
     assert not workspace.exists()
 
 
-def archive_run(lookup, conversation, message, *, agent="101", gap=False, output="fixture answer", extra_outputs=()):
+def archive_run(lookup, conversation, message, *, agent="101", gap=False, output="fixture answer",
+                extra_outputs=(), version_name=None):
     identity = CaptureIdentity("tenant-a", "owner", conversation, agent)
     run, root, child, nested, sibling = (str(uuid4()) for _ in range(5))
     trace_id = uuid4().hex
@@ -160,6 +162,12 @@ def archive_run(lookup, conversation, message, *, agent="101", gap=False, output
             span["parentSpanId"] = f"{parent:016x}"
             values["nexent.parent_record_id"] = (root, child)[parent - 1]
         span["attributes"] = [{"key": key, "value": {"stringValue": value}} for key, value in values.items()]
+        if node == root and version_name is not None:
+            span["attributes"].extend([
+                {"key": "nexent.trajectory.root", "value": {"boolValue": True}},
+                {"key": "agent.version_no", "value": {"intValue": "1"}},
+                {"key": "agent.version_name", "value": {"stringValue": version_name}},
+            ])
         spans.append(span)
     request = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
     with lookup.store.start(identity, run, str(uuid4()), core_type="smolagents", started_at=start,
@@ -325,13 +333,38 @@ def test_trace_lookup_long_messages_enforce_page_and_body_budgets(lookup):
         session.query(ConversationMessage).filter_by(conversation_id=int(conversation)).filter(
             ConversationMessage.message_id != int(large)
         ).update({ConversationMessage.message_content: "\x01" * 4096})
-    escaped = get(lookup, conversation, include="messages", limit=200)
-    assert escaped.status_code == 503
-    assert escaped.headers["retry-after"] == "2"
-    assert escaped.json() == {"detail": {"code": "conversation_page_budget_exceeded"}}
+    # JSON escaping expands each control character to six bytes. Follow the
+    # returned prefix, not the requested page size, across the committed rows.
+    cursor, seen = None, []
+    while len(seen) < len(expected):
+        params = {"message_cursor": cursor} if cursor else {}
+        response = get(lookup, conversation, include="messages", limit=200, **params)
+        page = data(response)
+        assert len(response.content) <= 2 * 1024 * 1024
+        messages = page["messages"]
+        assert 0 < len(messages) < 200
+        assert all(message["preview"] == "\x01" * 4096 for message in messages if message["message_id"] != large)
+        seen.extend(message["message_id"] for message in messages)
+        assert seen == expected[:len(seen)]
+        cursor = page["message_cursor"]
+        assert page["coverage"]["chat"]["message_id_upper"] == expected[-1]
+        assert page["coverage"]["chat"]["has_more"] is (len(seen) < len(expected))
+        assert bool(cursor) == (len(seen) < len(expected))
+    assert cursor is None and seen == expected
     smaller = get(lookup, conversation, include="messages", limit=50)
     assert len(smaller.content) <= 2 * 1024 * 1024
     assert [message["message_id"] for message in data(smaller)["messages"]] == expected[:50]
+
+
+def test_trace_lookup_indivisible_execution_exceeds_page_budget(lookup):
+    conversation = add_conversation()
+    message = add_message(conversation, "oversized execution summary")
+    # Unlike a list of previews, a single archived version label cannot be split.
+    archive_run(lookup, conversation, message, version_name="中" * 700_000)
+    response = get(lookup, conversation, limit=1)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
+    assert response.json() == {"detail": {"code": "conversation_page_budget_exceeded"}}
 
 
 def test_trace_lookup_run_pages_keep_publication_and_invalidate_after_cleanup(lookup):
@@ -362,7 +395,8 @@ def test_trace_lookup_run_pages_keep_publication_and_invalidate_after_cleanup(lo
     root = next(node for node in archived["nodes"] if node["id"] == old.root)
     content = "/contents/" + root["output"]["content_id"]
     lookup.now[0] += timedelta(days=2)
-    assert lookup.store.cleanup(old.identity)["deleted_runs"] == 1
+    assert data(get(lookup, conversation, content))["text"] == "fixture answer"
+    assert lookup.store.cleanup(old.identity, before_days=30)["deleted_runs"] == 1
     stale = get(lookup, conversation, cursor=page["next_cursor"])
     assert stale.status_code == 409 and stale.json() == {"detail": {"code": "snapshot_reset"}}
     assert get(lookup, conversation, content).status_code == 410
@@ -415,8 +449,9 @@ def test_trace_lookup_snapshot_segments_respect_count_and_byte_budgets(lookup, w
 def test_trace_lookup_signed_share_cannot_read_private_trajectory(lookup, monkeypatch):
     # The file service creates its upload directory when the routes are imported.
     monkeypatch.setattr(environment, "UPLOAD_FOLDER", str(lookup.upload_dir))
-    from management.api.conversation import conversation_management, conversation_share
-    from management.services.permission.identity.session import get_current_user_context
+    from management.api.conversation import management as conversation_management
+    from management.api.conversation import share as conversation_share
+    from permission.authentication.session import get_current_user_context
 
     monkeypatch.setattr(environment, "GATEWAY_AUTH_ENABLED", True)
     monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", token_hex(32))
@@ -495,6 +530,8 @@ def test_trace_lookup_retention_reports_separate_archive_and_chat_coverage(looku
     archive_body = "/contents/" + root["output"]["content_id"]
     assert data(get(lookup, conversation, archive_body))["text"] == "fixture answer"
     lookup.now[0] += timedelta(days=31)
+    assert data(get(lookup, conversation, archive_body))["text"] == "fixture answer"
+    assert lookup.store.cleanup(first.identity, before_days=30, scheduled=True)["deleted_runs"] == 1
     message = add_message(conversation, "fresh")
     archive_run(lookup, conversation, message)
     view = data(get(lookup, conversation, include="messages", limit=1))
@@ -505,6 +542,7 @@ def test_trace_lookup_retention_reports_separate_archive_and_chat_coverage(looku
     assert "expired" in view["coverage"]["conversation"]["reasons"]
     assert get(lookup, conversation, archive_body).status_code == 410
     lookup.now[0] += timedelta(days=31)
+    assert lookup.store.cleanup(first.identity, before_days=30, scheduled=True)["deleted_runs"] == 1
     expired = data(get(lookup, conversation, include="messages"))
     assert expired["trace_id"] == conversation and expired["availability"] == "expired"
     assert [row["preview"] for row in expired["messages"]] == ["first", "fresh"]

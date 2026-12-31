@@ -19,14 +19,16 @@ from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 
 
-async def run_worker(monkeypatch, protocol, scenario="normal", *, configure_run=None):
+async def run_worker(monkeypatch, protocol, scenario="normal", *, configure_run=None, core="jiuwen"):
     def forbidden(*args, **kwargs):
         raise AssertionError("Native HTTP client or CodeAgent was constructed")
 
     monkeypatch.setattr("openjiuwen.core.foundation.llm.model.create_model_client", forbidden)
-    monkeypatch.setattr(CoreAgent, "__init__", forbidden)
-    from nexent.core.agents.cores.smolagents.agent import NexentAgent
-    monkeypatch.setattr(NexentAgent, "__init__", forbidden)
+    if core == "jiuwen":
+        monkeypatch.setattr(CoreAgent, "__init__", forbidden)
+        from nexent.core.agents.cores.smolagents.agent import NexentAgent
+
+        monkeypatch.setattr(NexentAgent, "__init__", forbidden)
     # Keep real model transport and observer events, but isolate the external monitoring sink.
     monitoring = Mock()
     monitoring.trace_llm_request.side_effect = lambda *args, **kwargs: nullcontext(None)
@@ -61,10 +63,10 @@ async def run_worker(monkeypatch, protocol, scenario="normal", *, configure_run=
             model_config_list=[ModelConfig(cite_name="fixture", model_name=profile.identity.request_model_id,
                                            url=profile.connection.base_url, api_key="fixture-only",
                                            resolved_profile=profile)],
-            agent_config=AgentConfig(agent_core="jiuwen", name="bridge-runtime", description="Fixture",
+            agent_config=AgentConfig(agent_core=core, name="bridge_runtime", description="Fixture",
                                     model_name="fixture", max_steps=3, instructions="Answer the current request.",
                                     tools=[ToolConfig(name="add", class_name="BridgeAddTool",
-                                                      source="local", params={})]),
+                                                      source="local", params={})] if core == "jiuwen" else []),
         )
         if configure_run is not None:
             configure_run(info)

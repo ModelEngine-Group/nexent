@@ -10,8 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from local_auth import disposable_database
+from local_auth import ROOT, disposable_database, initialize_target
 from psycopg2.extensions import parse_dsn
+
 
 
 @pytest.fixture(scope="module")
@@ -30,13 +31,13 @@ def native_runtime():
         }.items():
             patch.setenv(name, value)
         from contracts.errors.exceptions import AppException
-        from management.services.permission.identity import session as helpers
+        from permission.authentication import session as helpers
         from management.api.identity import user_management as routes
         from infrastructure.system_configuration.runtime import load_system_configuration, stop_system_configuration
         from management.db import models
         from infrastructure.rdb.client import db_client
         from infrastructure.rdb.tenant_config_record import TenantConfig
-        from management.services.permission.identity import authentication as auth
+        from management.services.identity import authentication as auth
 
         tables = [
             models.UserAccount,
@@ -53,16 +54,10 @@ def native_runtime():
             TenantConfig,
         ]
         asyncio.run(stop_system_configuration())
-        with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-            cursor.execute("CREATE SCHEMA nexent")
-            from shared.merged_migrations import merged_migration_sql
-            cursor.execute(merged_migration_sql("v2.9.0_009_system_configuration.sql"))
-            cursor.execute(merged_migration_sql("v2.9.0_019_local_session_renewal.sql"))
+        initialize_target(dsn)
         models.TableBase.metadata.create_all(
             db_client.engine, tables=[model.__table__ for model in tables]
         )
-        with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-            cursor.execute(merged_migration_sql("v2.9.0_014_su_system_configuration.sql"))
         load_system_configuration()
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())
         patch.setattr(auth, "init_skill_list_for_tenant", AsyncMock())

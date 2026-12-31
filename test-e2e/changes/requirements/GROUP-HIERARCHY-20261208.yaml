@@ -1,0 +1,96 @@
+schema_version: '1.0'
+change:
+  change_id: GROUP-HIERARCHY-20261208
+  change_type: requirement
+  requirement_id: GROUP-HIERARCHY-20261208
+  title: Register formal test assets for the multi-level user group hierarchy (test-backfill)
+  description: Backfill the formal Feature/Case registration for the three multi-level user group
+    capabilities whose backend product code is already implemented (298 backend UT green) and whose
+    frontend is being implemented in a separate session. Registers GROUP-TREE-API automated D2/D3/D5
+    contracts and GROUP-TREE-UI / GROUP-PICKER manual browser acceptance, mapped to the user_permissions
+    responsibility domain. No product code, SQL or existing Feature/Case is modified.
+  affected_features:
+    existing: []
+    added: [GROUP-TREE-API, GROUP-TREE-UI, GROUP-PICKER]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added:
+    - GROUP-TREE-API-D2-001
+    - GROUP-TREE-API-D2-002
+    - GROUP-TREE-API-D2-003
+    - GROUP-TREE-API-D2-004
+    - GROUP-TREE-API-D2-005
+    - GROUP-TREE-API-D2-006
+    - GROUP-TREE-API-D2-007
+    - GROUP-TREE-API-D2-008
+    - GROUP-TREE-API-D3-001
+    - GROUP-TREE-API-D3-002
+    - GROUP-TREE-API-D3-003
+    - GROUP-TREE-API-D3-004
+    - GROUP-TREE-API-D3-005
+    - GROUP-TREE-API-D5-001
+    - GROUP-TREE-API-D5-002
+    - GROUP-TREE-API-D5-003
+    - GROUP-TREE-API-D5-004
+    - GROUP-TREE-UI-TAB-D4-001
+    - GROUP-PICKER-DISPLAY-D4-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Pure path helpers parse slash-delimited paths, compute 1-based levels, identify descendants without
+      partial-ID prefix collisions, and compute subtree max depth.
+    - Create binds parent and initial members in one caller-owned transaction; an invalid member aborts
+      before any write and a failing member insert rolls back the whole creation.
+    - Rename and move enforce sibling-scoped name uniqueness, the 5-level cap, cycle prevention and
+      cross-tenant parent rejection inside the tenant advisory lock.
+    - Delete rejects groups with active children or members with structured HAS_CHILDREN/HAS_MEMBERS
+      payloads (member names capped at five) and soft-deletes only empty groups.
+    - Create/update/move/delete are gated by has_any_role(GROUP_MANAGE_ROLES); the tree is readable by any
+      authenticated role within tenant scope and forbidden cross-tenant for non-SU.
+    - The users list response adds group_ids while preserving group_names; direct-membership queries and
+      member/default-group endpoints are unchanged.
+    reason: The backend UT was strengthened for the hierarchy behavior across service, app, DB and user
+      layers (298 passed). These files are the primary unit proof for the pure-helper and isolated-branch
+      rules; the formal D2/D3/D5 Cases add the running API, real-PostgreSQL integration and concurrency/
+      authorization evidence that UT cannot supply.
+    test_selectors:
+    - test/backend/services/test_group_tree_service.py
+    - test/backend/services/test_group_service.py
+    - test/backend/app/test_group_app.py
+    - test/backend/database/test_group_db.py
+    - test/backend/services/test_user_service.py
+  notes: >-
+    Proof-gap / admission (test-backfill). D1: the SDD matrix lists D1x5 (path/level, sibling-name scope,
+    descendant judgement, subtree depth, delete checks). All five are pure-function or isolated-branch
+    proofs already covered by test_group_tree_service.py (parametrized path_ids/path_level/is_descendant/
+    subtree_max_depth, rename scope, delete checks, role gate) and test_group_db.py (sibling-name filters,
+    add_group/move_group_subtree hierarchy rejections and depth boundary). Per case-design admission no
+    duplicate D1 is registered; GROUP-TREE-API required_test_stages is D2/D3/D5. D2x8 and D3x5 are
+    registered for the running API contract and real-PostgreSQL integration. D5: the SDD's D5x2
+    (concurrent same-name create; non-manager/cross-tenant authorization) plus the two decision-document
+    additions (detailed design 5.1: concurrent same-name rename and concurrent same-name move) give D5x4,
+    proving the shared tenant lock covers create/rename/move. UI/picker: per SDD reply 10 no automated
+    end-to-end or frontend unit case is added; GROUP-TREE-UI-TAB-D4-001 and GROUP-PICKER-DISPLAY-D4-001 are
+    status manual / automation manual browser acceptance with archived screenshots. Per-rule automation
+    exclusion: UI RULE-001..007 and picker RULE-001..005/007 are visual/interaction behaviors accepted only
+    by hand in the browser (no automated stage applies); picker RULE-008 (unaffected positions) is proven by
+    existing backend UT and interface regression confirming the related methods are unchanged. The consumed
+    tree/create/move/delete APIs are proven by GROUP-TREE-API D2/D3. Blockers: the prerequisite migration
+    v2.9.0_021_permission_evolution.sql (adding parent_group_id/group_path) is not present in the repository,
+    and Docker / the deployed Nexent stack / PostgreSQL are unavailable in this environment, so all 17
+    automated GROUP-TREE-API Cases are status blocked (missing prerequisites, never counted as pass). Their
+    fixed scripts are written executable against the deployed stack using the existing infra conventions
+    (shared.http client('config'), shared.auth identity fixtures, shared.postgres container discovery); each
+    declares preparation families [] with self-contained UUID-named owned groups released via the real delete
+    endpoint plus a scoped soft-delete sweep. The tenant group-limit 429 and default-group SET contracts are
+    proven by traditional UT rather than creating 1000 live groups or mutating the shared tenant default.
+    Resolved during review: the create endpoint initially lacked a NotFoundException handler (missing parent
+    mapped to 500 instead of the design's 404). The handler was added in this branch and a regression UT
+    (test_create_group_parent_not_found_returns_404 in test/backend/app/test_group_app.py) now pins the 404
+    mapping; D2-003 covers the well-defined sibling/depth/cross-tenant rejections.
+    Responsibility routing: all three Features map to user_permissions via report-ownership feature_overrides;
+    Cases inherit the domain, no owner names are added to Case contracts.

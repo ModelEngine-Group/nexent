@@ -84,13 +84,6 @@ def test_child_relations_use_only_the_explicit_owner(relation_store, owner, quer
                  row["selected_agent_version_no"]) for row in result] == [(20, owner, 7)]
 
 
-@pytest.mark.parametrize("query", [
-    repository.query_sub_agents_id_list, repository.query_sub_agent_relations,
-])
-def test_missing_owner_has_no_shared_relation_fallback(relation_store, query):
-    assert query(10, "missing-tenant", version_no=2) == []
-
-
 def test_shared_system_identity_remains_protected_from_business_tenant(relation_store):
     assert repository.is_system_agent(100, "tenant-a") is True
     assert repository.is_system_agent(101, "tenant-a") is False

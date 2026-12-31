@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, TokenExpiredError
 from contracts.errors.codes import ErrorCode
-from management.api.conversation import conversation_management as api
+from management.api.conversation import management as api
 
 pytestmark = [pytest.mark.case_id("WB-CREATION-CONFIRM-D2-001"), pytest.mark.stage("D2")]
 

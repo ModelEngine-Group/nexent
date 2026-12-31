@@ -107,6 +107,37 @@ journey("NL2A-WORKFLOW-D4-001", async ({ page, contract, expect }) => {
         : {}),
     }),
   });
+  let completedHistory = false;
+  const alternatives = ["default_skill", "ready_skill"].map((name, index) => ({
+    candidate: {
+      candidate_ref: `skill:${900 + index}`,
+      resource_type: "skill",
+      source: "INSTALLED_SKILL",
+      name,
+      description: "",
+      requirement_ids: ["r1"],
+      score: 1 - index * 0.1,
+    },
+    recommendation: index ? "optional" : "recommended",
+    is_bound: false,
+    form_kind: "SKILL_CONFIG",
+    config: [],
+  }));
+  const submitted = JSON.parse(card("covered").content);
+  submitted.resources = alternatives;
+  submitted.requirements[0].covered_resources = alternatives.map((item) => item.candidate);
+  const completedMessages = [
+    { role: "assistant", message_id: 20, message: [{ type: "nl2a", content: JSON.stringify(submitted) }] },
+    { role: "user", message_id: 21, message: JSON.stringify({
+      type: "nl2agent_card_action", agent_id: 42, subtype: "requirement_resources",
+      action: "continue", card_id: submitted.card_id,
+      result: { card_id: submitted.card_id, state_version: 1, selected_resource_refs: ["skill:901"] },
+    }) },
+    { role: "assistant", message_id: 22, message: [
+      { type: "nl2a_state", content: JSON.stringify({ event: "agent_generation_completed", agent_id: 42 }) },
+      { type: "final_answer", content: "智能体已生成" },
+    ] },
+  ];
   const historicalCoverage = {
     ...card("uncovered"),
     content: JSON.stringify({
@@ -214,7 +245,7 @@ journey("NL2A-WORKFLOW-D4-001", async ({ page, contract, expect }) => {
             {
               ...history,
               workbench_config: { schema_version: 4, mode: "agent_create" },
-              message: [
+              message: completedHistory ? completedMessages : [
                 {
                   role: "assistant",
                   message_id: 10,
@@ -427,6 +458,20 @@ journey("NL2A-WORKFLOW-D4-001", async ({ page, contract, expect }) => {
       ...(await page.evaluate(() => (window as any).__workflow.requests)),
     );
     draft.description = "Description saved before leaving creation";
+    completedHistory = true;
+    await page.reload();
+    await expect(header).toHaveAttribute("data-state", "completed");
+    const replay = panel.getByTestId("requirement_resources");
+    const rejected = replay.getByRole("checkbox", { name: "default_skill" });
+    const accepted = replay.getByRole("checkbox", { name: "ready_skill" });
+    await expect(rejected).not.toBeChecked();
+    await expect(rejected).toBeDisabled();
+    await expect(accepted).toBeChecked();
+    await expect(accepted).toBeDisabled();
+    await expect(replay.getByRole("button", { name: /绑定所选资源/ })).toHaveCount(0);
+    await expect(replay).toContainText("已就绪 1");
+    expect(writes).toEqual([]);
+    completedHistory = false;
     await page.reload();
     await expect(panel).toBeVisible();
     await expect(header).toHaveAttribute("data-step", "coverage");

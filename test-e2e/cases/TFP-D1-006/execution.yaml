@@ -8,4 +8,8 @@ implementations:
   - mock
 preparation:
   families: []
+acceptance_bindings:
+  AC-01: [test_tfp_d1_006]
+  AC-02: [test_tfp_d1_006, test_tfp_d1_006_configuration, test_tfp_d1_006_run_defaults]
+  AC-03: [test_tfp_d1_006_backends]
 notes: Self-contained controlled-boundary checks; no deployed services or asset factories are needed.

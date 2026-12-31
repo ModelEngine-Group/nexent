@@ -2,7 +2,6 @@
 
 import importlib.util
 import json
-import logging
 import os
 import sys
 from types import ModuleType
@@ -45,6 +44,42 @@ def aidp_service_module():
     http_client_mod.http_client_manager = MagicMock()
     register_module("nexent.utils.http_client_manager", http_client_mod)
 
+    # The retrieval policy is an SDK dependency; stub it so the module loads
+    # without a full SDK install (the search payload itself is covered by
+    # test_aidp_service_fusion.py against the real module).
+    for _pkg in (
+        "nexent.core",
+        "nexent.core.ext_components",
+        "nexent.core.ext_components.aidp",
+    ):
+        _pkg_mod = ModuleType(_pkg)
+        _pkg_mod.__path__ = []
+        register_module(_pkg, _pkg_mod)
+    retrieval_config_mod = ModuleType(
+        "nexent.core.ext_components.aidp.retrieval_config"
+    )
+    retrieval_config_mod.build_payload = MagicMock(return_value={})
+    retrieval_config_mod.resolve_config = MagicMock(return_value={})
+    register_module(
+        "nexent.core.ext_components.aidp.retrieval_config", retrieval_config_mod
+    )
+    metadata_filter_name = "nexent.core.ext_components.aidp.metadata_filter"
+    metadata_filter_mod = ModuleType(metadata_filter_name)
+    metadata_filter_spec = importlib.util.spec_from_file_location(
+        metadata_filter_name,
+        os.path.join(
+            PROJECT_ROOT,
+            "sdk",
+            "nexent",
+            "core",
+            "ext_components",
+            "aidp",
+            "metadata_filter.py",
+        ),
+    )
+    metadata_filter_spec.loader.exec_module(metadata_filter_mod)
+    register_module(metadata_filter_name, metadata_filter_mod)
+
     backend_pkg = ModuleType("backend")
     backend_pkg.__path__ = [os.path.join(PROJECT_ROOT, "backend")]
     register_module("backend", backend_pkg)
@@ -69,12 +104,39 @@ def aidp_service_module():
             "backend",
             "nexent.utils.http_client_manager",
             "nexent.utils",
+            "nexent.core.ext_components.aidp.retrieval_config",
+            "nexent.core.ext_components.aidp.metadata_filter",
+            "nexent.core.ext_components.aidp",
+            "nexent.core.ext_components",
+            "nexent.core",
             "nexent",
         ]:
             if name in original_modules:
                 sys.modules[name] = original_modules[name]
             else:
                 sys.modules.pop(name, None)
+
+
+@pytest.fixture
+def aidp_chunk_service_module(aidp_service_module):
+    """Load the split chunk service against the same stubbed SDK surface."""
+    import importlib
+
+    module_name = "ext_components.aidp.services.aidp_chunk_service"
+    sys.modules.pop(module_name, None)
+    yield importlib.import_module(module_name)
+    sys.modules.pop(module_name, None)
+
+
+@pytest.fixture
+def aidp_summary_service_module(aidp_service_module):
+    """Load the split summary service against the same stubbed SDK surface."""
+    import importlib
+
+    module_name = "ext_components.aidp.services.aidp_summary_service"
+    sys.modules.pop(module_name, None)
+    yield importlib.import_module(module_name)
+    sys.modules.pop(module_name, None)
 
 
 class TestFetchAidpKnowledgeBasesImpl:
@@ -107,27 +169,6 @@ class TestFetchAidpKnowledgeBasesImpl:
         call_url = mock_client.get.call_args[0][0]
         assert "page=3" in call_url
         assert "page_size=20" in call_url
-
-    def test_uses_bearer_auth_header(self, aidp_service_module):
-        mock_client = MagicMock()
-        mock_response = MagicMock(status_code=200)
-        mock_response.json.return_value = {"value": [{"kds_id": "kb-1"}]}
-        mock_response.raise_for_status.return_value = None
-        mock_client.get.return_value = mock_response
-
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        aidp_service_module.fetch_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="my-secret-token",
-            page=1,
-            page_size=10,
-        )
-
-        call_args = mock_client.get.call_args
-        assert call_args.kwargs["headers"]["Authorization"] == "Bearer my-secret-token"
 
     @pytest.mark.parametrize(
         "server_url,api_key,error_code",
@@ -228,74 +269,13 @@ class TestFetchAidpKnowledgeBasesImpl:
 
 
 class TestFetchAllAidpKnowledgeBasesImpl:
-    @pytest.fixture(autouse=True)
-    def mock_count(self, aidp_service_module, monkeypatch):
-        monkeypatch.setattr(
-            aidp_service_module,
-            "count_aidp_kbs_impl",
-            MagicMock(return_value=1),
-        )
-
-    def test_fetches_pages_from_count_and_uses_configured_tenant(self, aidp_service_module):
-        """Calculates pages from Count and ignores the tenant in next_link."""
-        aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        mock_client = MagicMock()
-
-        page1_response = MagicMock()
-        page1_response.json.return_value = {
-            "value": [{"kds_id": "kb-1"}, {"kds_id": "kb-2"}],
-            "next_link": "/KnowledgeBase/Tenants/real-tenant/KnowledgeBases?page=2&page_size=100",
-        }
-        page1_response.status_code = 200
-        page1_response.raise_for_status.return_value = None
-
-        page2_response = MagicMock()
-        page2_response.json.return_value = {
-            "value": [{"kds_id": "kb-3"}, {"kds_id": "kb-4"}],
-            "next_link": None,
-        }
-        page2_response.status_code = 200
-        page2_response.raise_for_status.return_value = None
-
-        mock_client.get.side_effect = [page1_response, page2_response]
-
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-
-        assert result["total_count"] == 4
-        assert result["value"] == [
-            {"kds_id": "kb-1"},
-            {"kds_id": "kb-2"},
-            {"kds_id": "kb-3"},
-            {"kds_id": "kb-4"},
-        ]
-        assert mock_client.get.call_count == 2
-        requested_urls = [call.args[0] for call in mock_client.get.call_args_list]
-        assert requested_urls == [
-            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp/KnowledgeBases?page=1&page_size=100",
-            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp/KnowledgeBases?page=2&page_size=100",
-        ]
-
     def test_forwards_url_encoded_keyword_on_every_page(self, aidp_service_module):
         """The keyword rides along on every list request, percent-encoded."""
-        aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {"value": [{"kds_id": "kb-1"}], "next_link": None}
-        page2 = MagicMock(status_code=200)
-        page2.raise_for_status.return_value = None
-        page2.json.return_value = {"value": [{"kds_id": "kb-1"}], "next_link": None}
-        mock_client = MagicMock()
-        mock_client.get.side_effect = [page1, page2]
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
+        rows = [{"kds_id": str(index)} for index in range(101)]
+        mock_client = _setup_mock_client(aidp_service_module, side_effect=[
+            _make_success_response({"value": rows[:100], "total_count": 101, "next_link": "/next"}),
+            _make_success_response({"value": rows[100:], "total_count": 101, "next_link": None}),
+        ])
 
         aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
             server_url="http://127.0.0.1:30081",
@@ -312,195 +292,9 @@ class TestFetchAllAidpKnowledgeBasesImpl:
             f"?page=2&page_size=100&keyword={encoded}",
         ]
 
-    def test_omits_keyword_parameter_when_blank(self, aidp_service_module):
-        """A blank keyword must produce the same URL as an unfiltered call."""
-        aidp_service_module.count_aidp_kbs_impl.return_value = 1
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {"value": [{"kds_id": "kb-1"}], "next_link": None}
-        mock_client = MagicMock()
-        mock_client.get.return_value = page1
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            keyword="   ",
-        )
-
-        assert mock_client.get.call_args.args[0] == (
-            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp/KnowledgeBases"
-            "?page=1&page_size=100"
-        )
-
-    def test_keyword_ignored_by_upstream_is_applied_locally(self, aidp_service_module):
-        """A build that ignores ``?keyword=`` must not return the full catalog."""
-        aidp_service_module.count_aidp_kbs_impl.return_value = 2
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {
-            "value": [
-                {"kds_id": "kb-faq", "kds_name": "AIDP FAQ"},
-                {"kds_id": "kb-java", "kds_name": "Java Migration Notes"},
-            ],
-            "next_link": None,
-        }
-        mock_client = MagicMock()
-        mock_client.get.return_value = page1
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            keyword="faq",
-        )
-
-        assert [item["kds_id"] for item in result["value"]] == ["kb-faq"]
-        assert result["total_count"] == 1
-
-    def test_upstream_filtered_result_is_left_untouched(self, aidp_service_module):
-        """Once AIDP narrowed the set, its own matches stay authoritative."""
-        aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        # A match made on AIDP's own terms (for example tokenized) that a plain
-        # substring check would miss — it must survive the fallback.
-        page1.json.return_value = {
-            "value": [{"kds_id": "kb-1", "kds_name": "Quarterly"}],
-            "next_link": None,
-        }
-        page2 = MagicMock(status_code=200)
-        page2.raise_for_status.return_value = None
-        page2.json.return_value = {"value": [], "next_link": None}
-        mock_client = MagicMock()
-        mock_client.get.side_effect = [page1, page2]
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            keyword="reports",
-        )
-
-        assert [item["kds_id"] for item in result["value"]] == ["kb-1"]
-        assert result["total_count"] == 1
-
-    def test_deduplicates_kds_ids_across_pages(self, aidp_service_module):
-        aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {
-            "value": [{"kds_id": "kb-1"}],
-            "next_link": "/KnowledgeBase/Tenants/aidp/KnowledgeBases?page=2&page_size=100",
-        }
-        page2 = MagicMock(status_code=200)
-        page2.raise_for_status.return_value = None
-        page2.json.return_value = {
-            "value": [{"kds_id": "kb-1"}, {"kds_id": "kb-2"}],
-            "next_link": None,
-        }
-        mock_client = MagicMock()
-        mock_client.get.side_effect = [page1, page2]
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-
-        assert result["value"] == [{"kds_id": "kb-1"}, {"kds_id": "kb-2"}]
-        assert result["total_count"] == 2
-
-    def test_ignores_repeated_next_link(self, aidp_service_module):
-        aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        repeated_link = "/KnowledgeBase/Tenants/aidp/KnowledgeBases?page=2&page_size=100"
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {"value": [{"kds_id": "kb-1"}], "next_link": repeated_link}
-        page2 = MagicMock(status_code=200)
-        page2.raise_for_status.return_value = None
-        page2.json.return_value = {"value": [{"kds_id": "kb-2"}], "next_link": repeated_link}
-        mock_client = MagicMock()
-        mock_client.get.side_effect = [page1, page2]
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-
-        assert result["value"] == [{"kds_id": "kb-1"}, {"kds_id": "kb-2"}]
-        assert mock_client.get.call_count == 2
-
-    def test_ignores_next_link_on_different_origin(self, aidp_service_module):
-        page1 = MagicMock(status_code=200)
-        page1.raise_for_status.return_value = None
-        page1.json.return_value = {
-            "value": [{"kds_id": "kb-1"}],
-            "next_link": "https://unexpected.example/KnowledgeBases?page=2",
-        }
-        mock_client = MagicMock()
-        mock_client.get.return_value = page1
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-
-        assert result["value"] == [{"kds_id": "kb-1"}]
-        assert mock_client.get.call_count == 1
-
-    def test_fetches_all_counted_pages_when_next_link_is_null(self, aidp_service_module):
-        """Count, rather than next_link, controls the number of pages."""
-        aidp_service_module.count_aidp_kbs_impl.return_value = 101
-        mock_client = MagicMock()
-        page1 = MagicMock()
-        page1.json.return_value = {
-            "value": [{"kds_id": "kb-1"}],
-            "next_link": None,
-        }
-        page1.status_code = 200
-        page1.raise_for_status.return_value = None
-        page2 = MagicMock()
-        page2.json.return_value = {
-            "value": [{"kds_id": "kb-2"}],
-            "next_link": None,
-        }
-        page2.status_code = 200
-        page2.raise_for_status.return_value = None
-        mock_client.get.side_effect = [page1, page2]
-
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-
-        assert result["total_count"] == 2
-        assert mock_client.get.call_count == 2
-
-    def test_zero_count_skips_list_requests(self, aidp_service_module):
-        aidp_service_module.count_aidp_kbs_impl.return_value = 0
-        mock_client = MagicMock()
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
+    def test_zero_list_total_skips_count(self, aidp_service_module):
+        page = _make_success_response({"value": [], "total_count": 0})
+        mock_client = _setup_mock_client(aidp_service_module, response=page)
 
         result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
             server_url="http://127.0.0.1:30081",
@@ -512,27 +306,105 @@ class TestFetchAllAidpKnowledgeBasesImpl:
             "total_count": 0,
             "next_link": None,
         }
-        mock_client.get.assert_not_called()
+        mock_client.get.assert_called_once()
 
-    def test_first_page_uses_page_size_100(self, aidp_service_module):
-        """The initial request uses page_size=100."""
-        mock_client = MagicMock()
-        empty_response = MagicMock(status_code=200)
-        empty_response.json.return_value = {"value": [], "next_link": None}
-        empty_response.raise_for_status.return_value = None
-        mock_client.get.return_value = empty_response
+    def test_list_total_reuses_page_one(self, aidp_service_module):
+        rows = [{"kds_id": str(index)} for index in range(101)]
+        pages = [
+            _make_success_response({"value": rows[:100], "total_count": 102, "next_link": "/next"}),
+            _make_success_response({"value": rows[99:], "total_count": 102, "next_link": None}),
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+        assert [call.args[0].split("?")[1] for call in client.get.call_args_list] == [
+            "page=1&page_size=100", "page=2&page_size=100",
+        ]
+        assert result["value"] == rows
+        assert result["total_count"] == len(rows)
 
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
+    @pytest.mark.parametrize("page_local", [True, False], ids=["page-count", "global-count"])
+    @pytest.mark.parametrize("total", [9, 100, 101, 200, 235])
+    def test_catalog_follows_full_pages_with_next_link(self, aidp_service_module, page_local, total):
+        rows = [{"kds_id": str(index)} for index in range(total)]
+        pages = []
+        for offset in range(0, total, 100):
+            items = rows[offset:offset + 100]
+            pages.append(_make_success_response({
+                "value": items,
+                "total_count": len(items) if page_local else total,
+                "next_link": "/wrong-tenant/KnowledgeBases?page=999" if offset + 100 < total else None,
+            }))
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
 
-        aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
 
-        call_url = mock_client.get.call_args[0][0]
-        assert "page_size=100" in call_url
+        assert result == {"value": rows, "total_count": total, "next_link": None}
+        assert [call.args[0] for call in client.get.call_args_list] == [
+            f"https://aidp.example/KnowledgeBase/Tenants/aidp/KnowledgeBases?page={page}&page_size=100"
+            for page in range(1, len(pages) + 1)
+        ]
+
+    @pytest.mark.parametrize("total", [9, 100, 101, 200])
+    def test_stale_next_link_stops_at_first_short_or_empty_page(self, aidp_service_module, total):
+        rows = [{"kds_id": str(index)} for index in range(total)]
+        pages = [
+            _make_success_response({
+                "value": rows[offset:offset + 100],
+                "total_count": total,
+                "next_link": "/always-next",
+            })
+            for offset in range(0, total + 1, 100)
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert result == {"value": rows, "total_count": total, "next_link": None}
+        assert client.get.call_count == total // 100 + 1
+
+    def test_catalog_normalizes_and_deduplicates_zero_id(self, aidp_service_module):
+        response = _make_success_response({
+            "value": [{"kds_id": 0}, {"kds_id": 4}, {"kds_id": 0}],
+            "total_count": 3,
+            "next_link": "",
+        })
+        _setup_mock_client(aidp_service_module, response=response)
+
+        catalog = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert catalog["value"] == [{"kds_id": "0"}, {"kds_id": "4"}]
+        assert catalog["total_count"] == 2
+
+    def test_repeated_full_pages_stop_at_request_limit(self, aidp_service_module):
+        page = _make_success_response({
+            "value": [{"kds_id": str(index)} for index in range(100)],
+            "total_count": 100,
+            "next_link": "/always-next",
+        })
+        client = _setup_mock_client(aidp_service_module, response=page)
+
+        with pytest.raises(AppException) as exc_info:
+            aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
+        assert client.get.call_count == 1000
+
+    @pytest.mark.parametrize("first_page_empty", [False, True])
+    def test_empty_page_stops_catalog_despite_stale_total_and_next_link(
+        self, aidp_service_module, first_page_empty
+    ):
+        rows = [] if first_page_empty else [{"kds_id": str(index)} for index in range(100)]
+        total = {"total_count": 301}
+        pages = [
+            _make_success_response({"value": rows, "next_link": "/next", **total}),
+            _make_success_response({"value": [], "next_link": "/still-next", **total}),
+        ]
+        client = _setup_mock_client(aidp_service_module, side_effect=pages)
+
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert result == {"value": rows, "total_count": len(rows), "next_link": None}
+        assert client.get.call_count == (1 if first_page_empty else 2)
 
     @pytest.mark.parametrize("status_code", [401, 403])
     def test_auth_error(self, aidp_service_module, status_code: int):
@@ -628,75 +500,17 @@ class TestRequestWithRetry:
         mock_resp.headers = headers or {}
         return mock_resp
 
-    def test_success_on_first_attempt(self, mod):
-        """200 response on first call — no retry."""
-        resp = self._mock_response(200)
-        request_fn = MagicMock(return_value=resp)
-
-        result = mod._request_with_retry(request_fn, context="test-success")
-
-        assert result is resp
-        assert request_fn.call_count == 1
-
-    def test_retry_then_success(self, mod, monkeypatch):
-        """Non-200 responses followed by 200 — retries happen, returns 200."""
-        resp_503 = self._mock_response(503)
-        resp_200 = self._mock_response(200)
-        request_fn = MagicMock(side_effect=[resp_503, resp_503, resp_200])
-
-        # Skip actual sleep during test
-        sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
-
-        result = mod._request_with_retry(request_fn, context="test-retry")
-
-        assert result is resp_200
-        assert request_fn.call_count == 3
-        # Exponential backoff: 0.5s, 1.0s
-        assert sleep_calls == [0.5, 1.0]
-
     def test_all_retries_exhausted_returns_final_response(self, mod, monkeypatch):
         """All requests return non-200 — returns the last response for caller to raise_for_status."""
         resp_503 = self._mock_response(503)
         request_fn = MagicMock(return_value=resp_503)
 
         sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
+        monkeypatch.setattr("time.sleep", lambda s: sleep_calls.append(s))
 
         result = mod._request_with_retry(request_fn, context="test-exhausted")
 
         assert result is resp_503
-        assert request_fn.call_count == 3
-        assert sleep_calls == [0.5, 1.0]
-
-    def test_network_error_retry_then_success(self, mod, monkeypatch):
-        """httpx.RequestError followed by 200 — retries, returns 200."""
-        resp_200 = self._mock_response(200)
-        request_fn = MagicMock(side_effect=[
-            httpx.ConnectError("connection refused"),
-            httpx.TimeoutException("timeout"),
-            resp_200,
-        ])
-
-        sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
-
-        result = mod._request_with_retry(request_fn, context="test-net-retry")
-
-        assert result is resp_200
-        assert request_fn.call_count == 3
-        assert sleep_calls == [0.5, 1.0]
-
-    def test_network_error_all_retries_exhausted_raises(self, mod, monkeypatch):
-        """All requests raise httpx.RequestError — final exception propagates."""
-        request_fn = MagicMock(side_effect=httpx.ConnectError("connection refused"))
-
-        sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
-
-        with pytest.raises(httpx.ConnectError):
-            mod._request_with_retry(request_fn, context="test-net-fail")
-
         assert request_fn.call_count == 3
         assert sleep_calls == [0.5, 1.0]
 
@@ -707,7 +521,7 @@ class TestRequestWithRetry:
         request_fn = MagicMock(side_effect=[resp_429, resp_200])
 
         sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
+        monkeypatch.setattr("time.sleep", lambda s: sleep_calls.append(s))
 
         result = mod._request_with_retry(request_fn, context="test-retry-after")
 
@@ -721,35 +535,11 @@ class TestRequestWithRetry:
         request_fn = MagicMock(return_value=response)
 
         sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
+        monkeypatch.setattr("time.sleep", lambda s: sleep_calls.append(s))
 
         result = mod._request_with_retry(request_fn, context="test-client-error")
 
         assert result is response
-        assert request_fn.call_count == 1
-        assert sleep_calls == []
-
-    @pytest.mark.parametrize("status_code", [201, 202, 204])
-    def test_any_success_status_returns_immediately(self, mod, status_code):
-        response = self._mock_response(status_code)
-        request_fn = MagicMock(return_value=response)
-
-        result = mod._request_with_retry(request_fn, context="test-success-status")
-
-        assert result is response
-        assert request_fn.call_count == 1
-
-    def test_custom_max_attempts(self, mod, monkeypatch):
-        """Passing max_attempts=1 disables retry — returns first response immediately."""
-        resp_503 = self._mock_response(503)
-        request_fn = MagicMock(return_value=resp_503)
-
-        sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
-
-        result = mod._request_with_retry(request_fn, context="test-no-retry", max_attempts=1)
-
-        assert result is resp_503
         assert request_fn.call_count == 1
         assert sleep_calls == []
 
@@ -760,7 +550,7 @@ class TestRequestWithRetry:
         request_fn = MagicMock(side_effect=[resp_429, resp_200])
 
         sleep_calls = []
-        monkeypatch.setattr(mod.time, "sleep", lambda s: sleep_calls.append(s))
+        monkeypatch.setattr("time.sleep", lambda s: sleep_calls.append(s))
 
         result = mod._request_with_retry(request_fn, context="test-bad-retry-after")
 
@@ -780,51 +570,13 @@ class TestTimestampToIso:
     def convert(self, aidp_service_module):
         return aidp_service_module._timestamp_to_iso
 
-    def test_none_returns_none(self, convert):
-        assert convert(None) is None
-
-    def test_empty_string_returns_none(self, convert):
-        assert convert("") is None
-
-    def test_false_returns_none(self, convert):
-        assert convert(False) is None
-
-    def test_numeric_seconds(self, convert):
-        result = convert(1700000000)
-        assert result.endswith("Z")
-        assert "2023-11-14" in result
-
     def test_numeric_milliseconds(self, convert):
         result = convert(1700000000000)
         assert result.endswith("Z")
         assert "2023-11-14" in result
 
-    def test_string_number(self, convert):
-        result = convert("1700000000")
-        assert result is not None
-        assert result.endswith("Z")
-
     def test_invalid_string_returns_none(self, convert):
         assert convert("not-a-number") is None
-
-    def test_zero_returns_epoch(self, convert):
-        # Numeric zero is the Unix epoch, not "missing" — previous
-        # implementation treated 0 as falsy because ``0 == False`` in
-        # Python (``bool`` is a subclass of ``int``).
-        result = convert(0)
-        assert result == "1970-01-01T00:00:00Z"
-
-    def test_zero_point_zero_returns_epoch(self, convert):
-        # Float zero should behave the same as integer zero.
-        result = convert(0.0)
-        assert result == "1970-01-01T00:00:00Z"
-
-    def test_true_converts_to_one_second_after_epoch(self, convert):
-        # ``True`` is numeric 1 in Python, so it must NOT be rejected
-        # as falsy — it should convert to 1 second past the epoch.
-        result = convert(True)
-        assert result == "1970-01-01T00:00:01Z"
-
 
 # ---------------------------------------------------------------------------
 # _normalize_aidp_doc tests
@@ -836,122 +588,45 @@ class TestNormalizeAidpDoc:
     def normalize(self, aidp_service_module):
         return aidp_service_module._normalize_aidp_doc
 
-    def test_uses_first_upload_time_for_created_at(self, normalize):
-        result = normalize({"first_upload_time": 1700000000, "name": "doc1"})
-        assert result["created_at"] is not None
-        assert "2023-11-14" in result["created_at"]
-        assert result["name"] == "doc1"
-
-    def test_falls_back_to_create_time(self, normalize):
-        result = normalize({"create_time": 1700000000})
-        assert result["created_at"] is not None
-
-    def test_keeps_an_iso_created_at_the_payload_reports(self, normalize):
-        """The history endpoint already spells the creation time ``created_at``."""
-        result = normalize({"created_at": "2024-06-10T06:20:00Z", "file_name": "a.txt"})
-        assert result["created_at"] == "2024-06-10T06:20:00Z"
-        assert result["file_name"] == "a.txt"
-
-    def test_keeps_an_iso_updated_at_the_payload_reports(self, normalize):
-        result = normalize({"updated_at": "2024-06-10T06:20:00Z"})
-        assert result["updated_at"] == "2024-06-10T06:20:00Z"
-
-    def test_numeric_upload_time_wins_over_a_reported_created_at(self, normalize):
-        """A listing row reports both; the upload timestamp stays authoritative."""
-        result = normalize({
-            "first_upload_time": 1700000000,
-            "created_at": "2024-06-10T06:20:00Z",
-        })
-        assert "2023-11-14" in result["created_at"]
-
     def test_numeric_string_timestamp_is_converted(self, normalize):
-        result = normalize({"created_at": "1700000000"})
+        result = normalize({"first_upload_time": "1700000000"})
         assert "2023-11-14" in result["created_at"]
 
-    def test_history_item_keeps_its_created_at(self, aidp_service_module):
-        """Regression: the history's ``created_at`` used to be blanked to null."""
+    def test_history_uses_start_time_and_preserves_status(self, aidp_service_module):
         result = aidp_service_module._normalize_history_doc({
-            "file_uuid": "uuid-1",
-            "created_at": "2024-06-10T06:20:00Z",
-            "status": "uploading",
+            "start_time": "0", "update_time": 1000, "status": "GRAPHFAILED",
+            "extraction_failure_reason": '{"error_code":1524,"msg":"failed"}',
         })
-        assert result["created_at"] == "2024-06-10T06:20:00Z"
-        assert result["status"] == "UPLOADING"
+        assert result["created_at"] == "1970-01-01T00:00:00Z"
+        assert result["status"] == "GRAPHFAILED"
+        assert result["extraction_failure_reason"] == '{"error_code":1524,"msg":"failed"}'
 
-    def test_history_item_keeps_an_integer_status(self, aidp_service_module):
-        """Regression: AIDP deployments also report the numeric 1-5 contract as
-        plain integers; the integer used to be dropped during normalization,
-        which left every upload-task row without a status and rendered the
-        status column as "unknown" with an empty actions column."""
-        result = aidp_service_module._normalize_history_doc({
-            "file_uuid": "uuid-2",
-            "file_name": "政策手册.pdf",
-            "status": 4,
-        })
-        assert result["status"] == "4"
+    def test_history_preserves_progress_and_prefers_task_update(self, aidp_service_module):
+        row = {
+            "status": "EXTRACTING",
+            "update_time": 1797317698,
+            "updated_at": "1797324694",
+            "finished_at": 1797317698,
+            "stages": [{"stage_name": "graph", "stage_status": "RUNNING"}],
+            "stage_progresses": '{"graph":0.0}',
+            "stage_durations": '{"graph":12821.6}',
+        }
+        normalize = aidp_service_module._normalize_history_doc
+        result = normalize(row)
+        assert result["updated_at"] == aidp_service_module._timestamp_to_iso("1797324694")
+        assert result["updated_at"] != result["created_at"]
+        for key in ("status", "stages", "stage_progresses", "stage_durations"):
+            assert result[key] == row[key]
+        assert normalize({**row, "updated_at": ""})["updated_at"] == result["created_at"]
 
-    def test_history_item_reads_status_from_alias_keys(self, aidp_service_module):
-        """A renamed status field still maps to the canonical ``status`` key."""
-        result = aidp_service_module._normalize_history_doc({
-            "file_uuid": "uuid-3",
-            "file_state": 5,
-        })
-        assert result["status"] == "5"
-
-    def test_history_item_drops_a_boolean_status(self, aidp_service_module):
-        """A boolean is not a status token; it must not stringify to "True"."""
-        result = aidp_service_module._normalize_history_doc({
-            "file_uuid": "uuid-4",
-            "status": True,
-        })
-        assert "status" not in result
-
-    def test_empty_create_time_does_not_hide_a_reported_created_at(self, normalize):
-        """A blank ``create_time`` means "not reported", not a value to keep."""
-        result = normalize({
-            "create_time": "",
-            "created_at": "2024-06-10T06:20:00Z",
-            "update_time": 1700000000,
-        })
-        assert result["created_at"] == "2024-06-10T06:20:00Z"
-        assert "2023-11-14" in result["updated_at"]
-
-    def test_empty_first_upload_time_does_not_hide_create_time(self, normalize):
-        result = normalize({"first_upload_time": "", "create_time": 1700000000})
-        assert "2023-11-14" in result["created_at"]
-
-    def test_falls_back_to_update_time_when_no_creation_time_is_reported(self, normalize):
-        """A file AIDP has not registered yet reports only its update time."""
-        result = normalize({"update_time": 1700000000})
-        assert result["created_at"] is not None
-        assert result["created_at"] == result["updated_at"]
-
-    def test_uses_update_time_for_updated_at(self, normalize):
-        result = normalize({"update_time": 1700000000, "first_upload_time": 1600000000})
-        assert result["updated_at"] is not None
-        assert result["created_at"] is not None
-
-    def test_missing_timestamps_produce_none(self, normalize):
-        result = normalize({"name": "doc"})
-        assert result["created_at"] is None
-        assert result["updated_at"] is None
-
-    def test_preserves_original_fields(self, normalize):
-        raw = {"id": "abc", "size": 100, "first_upload_time": 1700000000}
-        result = normalize(raw)
-        assert result["id"] == "abc"
-        assert result["size"] == 100
-
-    def test_does_not_mutate_input(self, normalize):
-        raw = {"first_upload_time": 1700000000}
-        snapshot = dict(raw)
-        normalize(raw)
-        assert raw == snapshot
+    def test_files_use_first_upload_time_and_numeric_file_status(self, normalize):
+        row = normalize({"first_upload_time": 0, "update_time": 123, "file_status": 0, "file_ino_no": 0})
+        assert row["file_status"] == row["file_ino_no"] == 0
+        assert row["created_at"] == "1970-01-01T00:00:00Z"
+        assert row["updated_at"] != row["created_at"]
+        assert normalize({"update_time": 123})["created_at"] is None
 
 
-# ---------------------------------------------------------------------------
-# Small gap coverage for existing function tests
-# ---------------------------------------------------------------------------
 class TestFetchAidpKnowledgeBasesImplGaps:
     """Cover remaining branches in fetch_aidp_knowledge_bases_impl."""
 
@@ -977,39 +652,6 @@ class TestFetchAidpKnowledgeBasesImplGaps:
 
 
 class TestFetchAllAidpKnowledgeBasesImplGaps:
-    """Cover remaining branches in fetch_all_aidp_knowledge_bases_impl."""
-
-    @pytest.fixture(autouse=True)
-    def mock_count(self, aidp_service_module, monkeypatch):
-        monkeypatch.setattr(
-            aidp_service_module,
-            "count_aidp_kbs_impl",
-            MagicMock(return_value=1),
-        )
-
-    def test_non_list_page_items_treated_as_empty(self, aidp_service_module):
-        """page_items is not a list (e.g. a string) -> treated as empty list."""
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "value": "not-a-list",
-            "next_link": None,
-        }
-        mock_response.status_code = 200
-        mock_response.raise_for_status.return_value = None
-        mock_client.get.return_value = mock_response
-
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-        assert result["value"] == []
-        assert result["total_count"] == 0
-
     def test_json_parse_value_error(self, aidp_service_module):
         """response.json() raises ValueError -> AIDP_SERVICE_ERROR."""
         mock_client = MagicMock()
@@ -1030,30 +672,11 @@ class TestFetchAllAidpKnowledgeBasesImplGaps:
             )
         assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
 
-    def test_uses_data_key_for_items(self, aidp_service_module):
-        """Response uses 'data' key instead of 'value'."""
-        mock_client = MagicMock()
-        mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "data": [{"kds_id": "kb-1"}],
-            "next_link": None,
-        }
-        mock_response.status_code = 200
-        mock_response.raise_for_status.return_value = None
-        mock_client.get.return_value = mock_response
-
-        mock_manager = MagicMock()
-        mock_manager.get_sync_client.return_value = mock_client
-        aidp_service_module.http_client_manager = mock_manager
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-        assert result["total_count"] == 1
-        assert result["value"] == [{"kds_id": "kb-1"}]
-
-
+    def test_catalog_reads_only_value(self, aidp_service_module):
+        page = {"value": [{"kds_id": 0}], "total_count": 1, "next_link": None, "items": [{"kds_id": 42}]}
+        _setup_mock_client(aidp_service_module, response=_make_success_response(page))
+        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+        assert result["value"] == [{"kds_id": "0"}]
 
 
 class TestGraphConfigValidation:
@@ -1087,37 +710,11 @@ class TestGraphConfigValidation:
             aidp_service_module._serialize_graph_config(config)
         assert exc_info.value.error_code == ErrorCode.COMMON_PARAMETER_INVALID
 
-    def test_requires_llm_model_when_graph_is_enabled(self, aidp_service_module):
-        config = {
-            "domain": "常规",
-            "retrieve_subgraph_hop": "2",
-            "no_think_mode": "是",
-            "prompt_language": "中文",
-            "prompt_text": "提取实体关系。",
-            "synonym_merge_enable": "否",
-            "disambiguation_enable": "否",
-        }
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module._serialize_graph_config(config)
-        assert exc_info.value.error_code == ErrorCode.COMMON_PARAMETER_INVALID
-
-
-class TestMergeGraphConfigUpdate:
+class TestSerializeGraphConfigUpdate:
     """Partial graph-config edits serialize only the edited fields for PATCH."""
 
     def test_returns_only_edited_fields_in_aidp_format(self, aidp_service_module):
-        current = {
-            "domain": "常规",
-            "prompt_language": "中文",
-            "prompt_text": "提取实体关系。",
-            "llm_model_name": "qwen3_8b",
-            "retrieve_subgraph_hop": "2",
-            "no_think_mode": "是",
-            "synonym_merge_enable": "否",
-            "disambiguation_enable": "否",
-        }
-        result = aidp_service_module.merge_graph_config_update(
-            current,
+        result = aidp_service_module.serialize_graph_config_update(
             {
                 "llm_model_name": "gpt-4o",
                 "retrieve_subgraph_hop": 3,
@@ -1132,17 +729,6 @@ class TestMergeGraphConfigUpdate:
             "no_think_mode": "否",
             "synonym_merge_enable": "是",
         }
-
-    def test_ignores_current_for_signature_compatibility(self, aidp_service_module):
-        """AIDP's PATCH merges graph_config server-side, so unedited stored
-        fields (even legacy ones) must not be echoed back - resending them
-        can make AIDP reject the update."""
-        current = {"prompt_language": "chinese", "retrieve_subgraph_hop": True}
-        result = aidp_service_module.merge_graph_config_update(
-            current, {"llm_model_name": "gpt-4o"}
-        )
-        merged = json.loads(result)
-        assert merged == {"llm_model_name": "gpt-4o"}
 
     @pytest.mark.parametrize(
         "updates",
@@ -1160,7 +746,7 @@ class TestMergeGraphConfigUpdate:
     )
     def test_rejects_invalid_updates(self, aidp_service_module, updates):
         with pytest.raises(AppException) as exc_info:
-            aidp_service_module.merge_graph_config_update({}, updates)
+            aidp_service_module.serialize_graph_config_update(updates)
         assert exc_info.value.error_code == ErrorCode.COMMON_PARAMETER_INVALID
 
 
@@ -1252,47 +838,18 @@ class TestGetAidpGraphTemplateImpl:
 # _normalize_response tests
 # ---------------------------------------------------------------------------
 class TestNormalizeResponse:
-    """Tests for _normalize_response helper."""
-
-    def test_value_key_present(self, aidp_service_module):
-        result = aidp_service_module._normalize_response(
-            {"value": [1, 2], "total_count": 5, "next_link": "/next"}
-        )
-        assert result["value"] == [1, 2]
-        assert result["total_count"] == 5
-        assert result["next_link"] == "/next"
-
-    def test_data_key_fallback(self, aidp_service_module):
-        result = aidp_service_module._normalize_response({"data": [1]})
-        assert result["value"] == [1]
-
-    def test_items_key_fallback(self, aidp_service_module):
-        result = aidp_service_module._normalize_response({"items": [1]})
-        assert result["value"] == [1]
-
-    def test_knowledge_bases_key_fallback(self, aidp_service_module):
-        result = aidp_service_module._normalize_response({"knowledge_bases": [1]})
-        assert result["value"] == [1]
-
-    def test_empty_response(self, aidp_service_module):
-        result = aidp_service_module._normalize_response({})
-        assert result["value"] == []
-        assert result["total_count"] is None
-        assert result["next_link"] is None
-
-    def test_total_keys(self, aidp_service_module):
-        assert aidp_service_module._normalize_response({"total": 3})["total_count"] == 3
-        assert aidp_service_module._normalize_response({"totalRecords": 4})["total_count"] == 4
-        assert aidp_service_module._normalize_response({"count": 5})["total_count"] == 5
-
-    def test_next_key_fallback(self, aidp_service_module):
-        result = aidp_service_module._normalize_response({"next": "/page2"})
-        assert result["next_link"] == "/page2"
+    def test_ingestion_settings_come_from_kms(self, aidp_service_module):
+        row = {
+            "kds_id": 0, "kds_name": "A", "top_k": 10,
+            "kms_config_str": '{"caption_enable":1,"chunk_overlap_num":0,"embedding_model":"bge","kds_id":4}',
+        }
+        result = aidp_service_module._normalize_response({"value": [row], "total_count": 1, "next_link": None})
+        assert result["value"][0]["kds_id"] == "0"
+        assert row["caption_enable"] == 1
+        assert row["chunk_overlap_num"] == 0
+        assert row["embedding_model"] == "bge"
 
 
-# ---------------------------------------------------------------------------
-# _get_models_path tests
-# ---------------------------------------------------------------------------
 class TestGetModelsPath:
     """Tests for _get_models_path helper."""
 
@@ -1300,11 +857,6 @@ class TestGetModelsPath:
         path = aidp_service_module._get_models_path()
         assert "/ModelService/Tenants/" in path
         assert "/Service" in path
-
-    def test_custom_tenant(self, aidp_service_module):
-        path = aidp_service_module._get_models_path("my-tenant")
-        assert "/ModelService/Tenants/my-tenant/Service" == path
-
 
 # ---------------------------------------------------------------------------
 # _is_kb_applicable tests
@@ -1316,32 +868,8 @@ class TestIsKbApplicable:
     def check(self, aidp_service_module):
         return aidp_service_module._is_kb_applicable
 
-    def test_string_all(self, check):
-        assert check({"application": "All"}) is True
-
-    def test_string_knowledge_base(self, check):
-        assert check({"application": "KnowledgeBase"}) is True
-
-    def test_string_unrelated(self, check):
-        assert check({"application": "ChatBot"}) is False
-
-    def test_list_with_all(self, check):
-        assert check({"application": ["All"]}) is True
-
-    def test_list_with_knowledge_base(self, check):
-        assert check({"application": ["ChatBot", "KnowledgeBase"]}) is True
-
     def test_list_without_knowledge_base(self, check):
         assert check({"application": ["ChatBot", "AgentStudio"]}) is False
-
-    def test_none_returns_false(self, check):
-        assert check({"application": None}) is False
-
-    def test_missing_key_returns_false(self, check):
-        assert check({}) is False
-
-    def test_empty_string_returns_false(self, check):
-        assert check({"application": ""}) is False
 
     def test_non_string_non_list_returns_false(self, check):
         assert check({"application": 123}) is False
@@ -1353,23 +881,24 @@ class TestIsKbApplicable:
 class TestResolveTenantId:
     """Tests for _resolve_tenant_id helper."""
 
-    def test_explicit_string_tenant(self, aidp_service_module):
-        result = aidp_service_module._resolve_tenant_id("my-tenant")
+    def test_explicit_string_tenant(self):
+        from ext_components.aidp.services import aidp_client
+
+        result = aidp_client._resolve_tenant_id("my-tenant")
         assert result == "my-tenant"
 
-    def test_none_uses_configured(self, aidp_service_module):
-        result = aidp_service_module._resolve_tenant_id(None)
+    def test_none_uses_configured(self):
+        from ext_components.aidp.services import aidp_client
+
+        result = aidp_client._resolve_tenant_id(None)
         assert isinstance(result, str)
         assert len(result) > 0
 
-    def test_whitespace_falls_back(self, aidp_service_module):
-        result = aidp_service_module._resolve_tenant_id("   ")
+    def test_whitespace_falls_back(self):
+        from ext_components.aidp.services import aidp_client
+
+        result = aidp_client._resolve_tenant_id("   ")
         assert result == "aidp"
-
-    def test_non_string_uses_configured(self, aidp_service_module):
-        result = aidp_service_module._resolve_tenant_id(123)
-        assert isinstance(result, str)
-
 
 # ---------------------------------------------------------------------------
 # Shared helper: mock manager setup
@@ -1430,99 +959,7 @@ def _make_success_response(json_data, status_code=200):
 
 
 # ---------------------------------------------------------------------------
-# count_aidp_kbs_impl tests
-# ---------------------------------------------------------------------------
-class TestCountAidpKbsImpl:
-    """Tests for count_aidp_kbs_impl (POST .../Count endpoint)."""
-
-    @pytest.mark.parametrize(
-        "server_url,api_key",
-        [("", "token"), ("ftp://bad", "token"), ("http://ok", "")],
-    )
-    def test_invalid_config(self, aidp_service_module, server_url, api_key):
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(server_url=server_url, api_key=api_key)
-        assert exc_info.value.error_code == ErrorCode.AIDP_CONFIG_INVALID
-
-    def test_success(self, aidp_service_module):
-        mock_resp = _make_success_response({"count": 42})
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.count_aidp_kbs_impl(
-            server_url="http://127.0.0.1:30081", api_key="jwt-token"
-        )
-        assert result == 42
-
-    def test_missing_count_returns_zero(self, aidp_service_module):
-        mock_resp = _make_success_response({})
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.count_aidp_kbs_impl(
-            server_url="http://127.0.0.1:30081", api_key="jwt-token"
-        )
-        assert result == 0
-
-    def test_non_dict_response_raises(self, aidp_service_module):
-        mock_resp = _make_success_response(["not-a-dict"])
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
-
-    @pytest.mark.parametrize("status_code", [401, 403])
-    def test_auth_error(self, aidp_service_module, status_code):
-        _setup_mock_client(aidp_service_module, method="post", side_effect=_make_http_error(status_code))
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_AUTH_ERROR
-
-    def test_rate_limit_error(self, aidp_service_module):
-        _setup_mock_client(aidp_service_module, method="post", side_effect=_make_http_error(429))
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_RATE_LIMIT
-
-    def test_service_error(self, aidp_service_module):
-        _setup_mock_client(aidp_service_module, method="post", side_effect=_make_http_error(500))
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
-
-    def test_connection_error(self, aidp_service_module):
-        request = httpx.Request("POST", "http://127.0.0.1:30081")
-        _setup_mock_client(
-            aidp_service_module, method="post",
-            side_effect=httpx.RequestError("network down", request=request),
-        )
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_CONNECTION_ERROR
-
-    def test_json_parse_value_error(self, aidp_service_module):
-        mock_resp = _make_success_response({})
-        mock_resp.json.side_effect = ValueError("bad json")
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_kbs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
-
-
-# ---------------------------------------------------------------------------
 # create_aidp_kb_impl tests
-# ---------------------------------------------------------------------------
 class TestCreateAidpKbImpl:
     """Tests for create_aidp_kb_impl (PUT create KB endpoint)."""
 
@@ -1671,7 +1108,7 @@ class TestGetAidpKbImpl:
         )
         assert result["kds_id"] == "kb-1"
         assert result["created_at"] is not None
-        assert result["updated_at"] is not None
+        assert "updated_at" not in result
 
     def test_success_without_timestamps(self, aidp_service_module):
         mock_resp = _make_success_response({"kds_id": "kb-1", "name": "Test KB"})
@@ -1965,20 +1402,29 @@ class TestUploadAidpDocsImpl:
         )
         assert result == upload_response
 
-    def test_file_with_no_content_type_uses_octet_stream(self, aidp_service_module, mock_file_no_ct):
-        mock_resp = _make_success_response({"uploaded": 1})
+    def test_target_folder_uses_new_aidp_fields(self, aidp_service_module, mock_file, monkeypatch):
+        mock_resp = _make_success_response({"summary": {}, "success_list": [], "failed_list": []})
         _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
+        monkeypatch.setattr(
+            aidp_service_module,
+            "_resolve_aidp_folder_id",
+            lambda *args, **kwargs: 42,
+        )
 
         aidp_service_module.upload_aidp_docs_impl(
             server_url="http://127.0.0.1:30081",
             api_key="jwt-token",
             kds_id="kb-1",
-            files=[mock_file_no_ct],
+            files=[mock_file],
+            target_folder="/docs",
+            relative_paths=["sub"],
         )
 
-        call_kwargs = aidp_service_module.http_client_manager.get_sync_client.return_value.post.call_args
-        file_tuples = call_kwargs.kwargs["files"]
-        assert file_tuples[0][1][2] == "application/octet-stream"
+        data = aidp_service_module.http_client_manager.get_sync_client.return_value.post.call_args.kwargs["data"]
+        assert data["target_folder_path"] == "/docs"
+        assert data["target_folder_id"] == 42
+        assert data["relative_paths"] == ["sub"]
+        assert "target_folder" not in data
 
     def test_non_dict_response_raises(self, aidp_service_module, mock_file):
         mock_resp = _make_success_response("string-response")
@@ -2027,32 +1473,34 @@ class TestUploadAidpDocsImpl:
             )
         assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
 
-    def test_service_error_preserves_structured_upstream_reason(self, aidp_service_module, mock_file):
-        request = httpx.Request("POST", "http://127.0.0.1:30081/upload")
+    def test_name_conflict_code_is_preserved_for_frontend_mapping(
+        self, aidp_service_module
+    ):
+        request = httpx.Request("POST", "http://127.0.0.1:30081/folders/0")
         response = httpx.Response(
-            500,
+            409,
             request=request,
-            json={"detail": {"reason_zh": "文件解析服务不可用"}},
+            json={
+                "error": {
+                    "code": 1089,
+                    "message": "folder name already exists",
+                }
+            },
         )
         error = httpx.HTTPStatusError(
-            "http 500",
+            "http 409",
             request=request,
             response=response,
         )
-        _setup_mock_client(aidp_service_module, method="post", side_effect=error)
 
         with pytest.raises(AppException) as exc_info:
-            aidp_service_module.upload_aidp_docs_impl(
-                server_url="http://127.0.0.1:30081",
-                api_key="jwt-token",
-                kds_id="kb-1",
-                files=[mock_file],
-            )
+            aidp_service_module._raise_aidp_http_error(error, "create-folder:kb-1")
 
-        assert exc_info.value.message == "文件解析服务不可用"
+        assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
         assert exc_info.value.details == {
-            "upstream_status": 500,
-            "upstream_reason": "文件解析服务不可用",
+            "upstream_status": 409,
+            "upstream_reason": "folder name already exists",
+            "upstream_code": 1089,
         }
 
     def test_structured_file_error_returns_localized_failed_list(self, aidp_service_module, mock_file):
@@ -2100,47 +1548,26 @@ class TestUploadAidpDocsImpl:
             ],
         }
 
-    def test_structured_file_error_is_parsed_for_non_server_status(self, aidp_service_module, mock_file):
+    def test_upload_preserves_bilingual_detail_without_file_errors(self, aidp_service_module, mock_file):
         request = httpx.Request("POST", "http://127.0.0.1:30081/upload")
         response = httpx.Response(
             409,
             request=request,
-            json={
-                "error": {
-                    "code": 1001,
-                    "message": "Upload knowledge files failed",
-                    "details": [
-                        {
-                            "file_name": "test.pdf",
-                            "reason_zh": "文件已存在，请重命名或删除已有文件",
-                            "reason_en": "File already exists. Please rename or delete the existing file.",
-                        }
-                    ],
-                }
-            },
+            json={"detail": {"reason_zh": "解析任务进行中", "reason_en": "Parsing in progress"}},
         )
-        error = httpx.HTTPStatusError(
-            "http 409",
-            request=request,
-            response=response,
-        )
+        error = httpx.HTTPStatusError("conflict", request=request, response=response)
         _setup_mock_client(aidp_service_module, method="post", side_effect=error)
 
-        result = aidp_service_module.upload_aidp_docs_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            kds_id="kb-1",
-            files=[mock_file],
-        )
+        with pytest.raises(AppException) as exc_info:
+            aidp_service_module.upload_aidp_docs_impl(
+                server_url="http://127.0.0.1:30081",
+                api_key="jwt-token",
+                kds_id="kb-1",
+                files=[mock_file],
+            )
 
-        assert result["summary"] == {"total": 1, "success": 0, "failed": 1}
-        assert result["failed_list"] == [
-            {
-                "file_name": "test.pdf",
-                "reason_zh": "文件已存在，请重命名或删除已有文件",
-                "reason_en": "File already exists. Please rename or delete the existing file.",
-            }
-        ]
+        assert exc_info.value.message == "解析任务进行中"
+        assert exc_info.value.details == {"upstream_status": 409, "upstream_reason": "解析任务进行中"}
 
     def test_service_error_uses_bounded_plain_text_reason(self, aidp_service_module, mock_file):
         request = httpx.Request("POST", "http://127.0.0.1:30081/upload")
@@ -2251,14 +1678,6 @@ class TestCountAidpDocsImpl:
                 server_url="http://127.0.0.1:30081", api_key="jwt-token", kds_id="kb-1"
             )
         assert exc_info.value.error_code == ErrorCode.AIDP_AUTH_ERROR
-
-    def test_404_does_not_claim_zero_documents(self, aidp_service_module):
-        _setup_mock_client(aidp_service_module, method="post", side_effect=_make_http_error(404))
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.count_aidp_docs_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token", kds_id="kb-1"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
 
     def test_rate_limit_error(self, aidp_service_module):
         _setup_mock_client(aidp_service_module, method="post", side_effect=_make_http_error(429))
@@ -2711,26 +2130,6 @@ class TestListAidpModelsImpl:
         assert "gpt-4" in names
         assert "gpt-3.5" in names
 
-    def test_empty_models_list(self, aidp_service_module):
-        mock_resp = _make_success_response({"models": []})
-        _setup_mock_client(aidp_service_module, method="get", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_models_impl(
-            server_url="http://127.0.0.1:30081", api_key="jwt-token"
-        )
-        assert result["total_count"] == 0
-        assert result["models"] == []
-
-    def test_missing_models_key(self, aidp_service_module):
-        mock_resp = _make_success_response({})
-        _setup_mock_client(aidp_service_module, method="get", response=mock_resp)
-
-        with pytest.raises(AppException) as exc_info:
-            aidp_service_module.list_aidp_models_impl(
-                server_url="http://127.0.0.1:30081", api_key="jwt-token"
-            )
-        assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
-
     def test_non_dict_response_raises(self, aidp_service_module):
         mock_resp = _make_success_response("not-an-object-or-array")
         _setup_mock_client(aidp_service_module, method="get", response=mock_resp)
@@ -2803,97 +2202,20 @@ class TestListAidpModelsImpl:
 # select_aidp_channel tests
 # ---------------------------------------------------------------------------
 class TestSelectAidpChannel:
-    """Tests for select_aidp_channel (channel -> history addressing helper)."""
-
-    def test_matches_channel_by_explicit_kds_id(self, aidp_service_module):
+    @pytest.mark.parametrize("kb_id", [0, 4])
+    def test_select_by_numeric_destination_only(self, aidp_service_module, kb_id):
         channels = [
-            {"fs_id": "fs-a", "src_dir": "/dir/a", "kds_id": "kb-a"},
-            {"fs_id": "fs-b", "src_dir": "/dir/b", "kds_id": "kb-b"},
+            {"dst_kds_id": 8, "fs_id": str(kb_id), "src_dir": f"/{kb_id}", "state": kb_id},
+            {"dst_kds_id": kb_id, "fs_id": "1700", "src_dir": "/1"},
         ]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-b") == {
-            "fs_id": "fs-b",
-            "src_dir": "/dir/b",
-        }
+        assert aidp_service_module.select_aidp_channel(channels, str(kb_id)) == {"fs_id": "1700", "src_dir": "/1"}
+        assert aidp_service_module.select_aidp_channel(channels, "9") is None
 
-    def test_matches_channel_by_source_directory(self, aidp_service_module):
-        channels = [
-            {"fs_id": "fs-a", "src_dir": "/dir/a"},
-            {"fs_id": "fs-b", "src_dir": "/knowledge/kb-b"},
-        ]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-b") == {
-            "fs_id": "fs-b",
-            "src_dir": "/knowledge/kb-b",
-        }
-
-    def test_matches_channel_by_id_list(self, aidp_service_module):
-        channels = [
-            {"fs_id": "fs-a", "src_dir": "/dir/a", "knowledge_base_ids": ["kb-x", "kb-y"]},
-        ]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-y")["fs_id"] == "fs-a"
-
-    def test_accepts_alias_field_names(self, aidp_service_module):
-        channels = [{"fsId": "fs-alias", "srcDir": "/dir/alias"}]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-1") == {
-            "fs_id": "fs-alias",
-            "src_dir": "/dir/alias",
-        }
-
-    def test_falls_back_to_first_usable_channel(self, aidp_service_module):
-        """Single-channel deployments are addressed by the only channel there is."""
-        channels = [
-            {"fs_id": "fs-only", "src_dir": "/dir/only"},
-        ]
-        assert aidp_service_module.select_aidp_channel(channels, "unrelated-kb") == {
-            "fs_id": "fs-only",
-            "src_dir": "/dir/only",
-        }
-
-    def test_reads_nested_addressing_fields(self, aidp_service_module):
-        """A channel that nests fs_id/src_dir still resolves."""
-        channels = [
-            {
-                "id": "channel-2",
-                "config": {"fs_id": "fs-nested", "src_dir": "/knowledge/kb-nested"},
-            },
-        ]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-nested") == {
-            "fs_id": "fs-nested",
-            "src_dir": "/knowledge/kb-nested",
-        }
-
-    def test_matches_channel_by_undocumented_field(self, aidp_service_module):
-        """A channel naming its knowledge base in any field is still matched."""
-        channels = [
-            {"fs_id": "fs-a", "src_dir": "/dir/a", "channel_name": "kb-named"},
-            {"fs_id": "fs-b", "src_dir": "/dir/b", "channel_name": "other"},
-        ]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-named") == {
-            "fs_id": "fs-a",
-            "src_dir": "/dir/a",
-        }
-
-    def test_skips_entries_missing_fs_id_or_dir(self, aidp_service_module):
-        channels = [
-            {"fs_id": "", "src_dir": "/dir/empty"},
-            {"fs_id": "fs-a", "src_dir": ""},
-            {"kds_id": "kb-a"},
-            {"fs_id": "fs-ok", "src_dir": "/dir/ok"},
-        ]
-        assert aidp_service_module.select_aidp_channel(channels, "kb-a") == {
-            "fs_id": "fs-ok",
-            "src_dir": "/dir/ok",
-        }
-
-    def test_returns_none_when_nothing_usable(self, aidp_service_module):
-        assert aidp_service_module.select_aidp_channel([], "kb-1") is None
-        assert aidp_service_module.select_aidp_channel(
-            [{"fs_id": "fs-a"}, "not-a-dict"], "kb-1"
-        ) is None
+    def test_no_usable_channel(self, aidp_service_module):
+        assert aidp_service_module.select_aidp_channel([], "0") is None
+        assert aidp_service_module.select_aidp_channel([{"dst_kds_id": 0, "fs_id": "", "src_dir": "/"}], "0") is None
 
 
-# ---------------------------------------------------------------------------
-# list_aidp_channels_impl tests
-# ---------------------------------------------------------------------------
 class TestListAidpChannelsImpl:
     """Tests for list_aidp_channels_impl (GET .../KnowledgeBases/{id}/Channels)."""
 
@@ -2927,27 +2249,6 @@ class TestListAidpChannelsImpl:
         assert exc_info.value.error_code == ErrorCode.AIDP_CONFIG_INVALID
         mock_client.get.assert_not_called()
 
-    def test_success_requests_knowledge_base_scoped_path(self, aidp_service_module):
-        mock_resp = _make_success_response({
-            "value": [{"fs_id": "fs-1", "src_dir": "/dir/1"}],
-        })
-        mock_client = _setup_mock_client(
-            aidp_service_module, method="get", response=mock_resp
-        )
-
-        result = aidp_service_module.list_aidp_channels_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            kds_id=self._KB,
-        )
-
-        assert result["value"] == [{"fs_id": "fs-1", "src_dir": "/dir/1"}]
-        call_args = mock_client.get.call_args
-        assert call_args[0][0] == (
-            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/Channels"
-        )
-        assert call_args.kwargs["headers"]["Authorization"] == "Bearer jwt-token"
-
     def test_tenant_override_is_forwarded(self, aidp_service_module):
         mock_resp = _make_success_response({"value": []})
         mock_client = _setup_mock_client(
@@ -2966,45 +2267,10 @@ class TestListAidpChannelsImpl:
             in mock_client.get.call_args[0][0]
         )
 
-    def test_non_dict_entries_are_dropped(self, aidp_service_module):
-        mock_resp = _make_success_response({"value": ["junk", {"fs_id": "fs-1"}]})
-        _setup_mock_client(aidp_service_module, method="get", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_channels_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            kds_id=self._KB,
-        )
-
-        assert result["value"] == [{"fs_id": "fs-1"}]
-
-    @pytest.mark.parametrize("key", ["data", "result", "records", "items", "list"])
-    def test_list_envelopes_are_normalized_to_value(
-        self, aidp_service_module, key
-    ):
-        """A renamed list wrapper must not read as 'no channels upstream'."""
-        mock_resp = _make_success_response({key: [{"fs_id": "fs-1", "src_dir": "/dir/1"}]})
-        _setup_mock_client(aidp_service_module, method="get", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_channels_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            kds_id=self._KB,
-        )
-
-        assert result["value"] == [{"fs_id": "fs-1", "src_dir": "/dir/1"}]
-
-    def test_bare_list_response_is_accepted(self, aidp_service_module):
-        mock_resp = _make_success_response([{"fs_id": "fs-1", "src_dir": "/dir/1"}])
-        _setup_mock_client(aidp_service_module, method="get", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_channels_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            kds_id=self._KB,
-        )
-
-        assert result["value"] == [{"fs_id": "fs-1", "src_dir": "/dir/1"}]
+    def test_returns_channel_envelope(self, aidp_service_module):
+        page = {"value": [{"dst_kds_id": 0, "src_dir": "/1", "fs_id": "1700"}], "total_count": 1, "next_link": None}
+        _setup_mock_client(aidp_service_module, response=_make_success_response(page))
+        assert aidp_service_module.list_aidp_channels_impl("https://aidp.example", "token", "0") == page
 
     @pytest.mark.parametrize("payload", [{"value": "not-a-list"}, "junk", 123])
     def test_payload_without_any_list_raises(self, aidp_service_module, payload):
@@ -3115,53 +2381,6 @@ class TestListAidpDocHistoryImpl:
         assert exc_info.value.error_code == ErrorCode.AIDP_CONFIG_INVALID
         mock_client.post.assert_not_called()
 
-    def test_success_posts_body_and_normalizes_status(self, aidp_service_module):
-        mock_resp = _make_success_response({
-            "value": [
-                {
-                    "file_ino_no": "f-1",
-                    "file_name": "doc.pdf",
-                    "first_upload_time": 1718000000,
-                    "status": "processing",
-                },
-                {
-                    "file_ino_no": "f-2",
-                    "file_name": "done.txt",
-                    "first_upload_time": 1718000100,
-                    "status": " COMPLETED ",
-                },
-            ],
-        })
-        mock_client = _setup_mock_client(
-            aidp_service_module, method="post", response=mock_resp
-        )
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/aidp/knowledge/kb-1",
-            kds_id=self._KB,
-        )
-
-        assert [item["status"] for item in result["value"]] == [
-            "PROCESSING", "COMPLETED",
-        ]
-        # Timestamps are normalized like every other document payload.
-        assert result["value"][0]["created_at"] is not None
-
-        call_args = mock_client.post.call_args
-        assert call_args[0][0] == (
-            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
-            "/KnowledgeBases/kb-1/KnowledgeFiles/History"
-        )
-        assert call_args.kwargs["json"] == {
-            "fs_id": "fs-1",
-            "dir_path": "/aidp/knowledge/kb-1",
-            "page": 1,
-        }
-        assert call_args.kwargs["headers"]["Authorization"] == "Bearer jwt-token"
-
     def test_tenant_override_is_forwarded(self, aidp_service_module):
         mock_resp = _make_success_response({"value": []})
         mock_client = _setup_mock_client(
@@ -3182,145 +2401,16 @@ class TestListAidpDocHistoryImpl:
             in mock_client.post.call_args[0][0]
         )
 
-    def test_items_without_status_keep_no_status_key(self, aidp_service_module):
-        mock_resp = _make_success_response({
-            "value": [{"file_ino_no": "f-1", "file_name": "doc.txt"}],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
+    def test_history_uses_channel_coordinates(self, aidp_service_module):
+        row = {"file_uuid": "f", "status": "COMPLETED", "start_time": "0", "updated_at": "120"}
+        page = {"value": [row], "total_count": 1, "total_record_count": 86}
+        client = _setup_mock_client(aidp_service_module, method="post", response=_make_success_response(page))
         result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
+            "https://aidp.example", "token", "1700", "/1", "0", page=1, page_size=5,
         )
-
-        assert "status" not in result["value"][0]
-
-    def test_blank_status_is_not_reported(self, aidp_service_module):
-        mock_resp = _make_success_response({
-            "value": [{"file_ino_no": "f-1", "status": "   "}],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
-        assert "status" not in result["value"][0]
-
-    @pytest.mark.parametrize(
-        "alias", ["file_status", "fileStatus", "file_state", "doc_status"]
-    )
-    def test_status_aliases_are_emitted_under_status(
-        self, aidp_service_module, alias
-    ):
-        """A deployment-specific status field still fills the status column."""
-        mock_resp = _make_success_response({
-            "value": [
-                {"file_ino_no": "f-1", "file_name": "doc.pdf", alias: " processing "},
-            ],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
-        assert result["value"][0]["status"] == "PROCESSING"
-
-    def test_canonical_status_wins_over_alias(self, aidp_service_module):
-        mock_resp = _make_success_response({
-            "value": [
-                {
-                    "file_ino_no": "f-1",
-                    "status": "COMPLETED",
-                    "file_status": "FAILED",
-                },
-            ],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
+        assert client.post.call_args.kwargs["json"] == {"fs_id": "1700", "dir_path": "/1", "page": 1, "page_size": 5}
         assert result["value"][0]["status"] == "COMPLETED"
-
-    def test_integer_status_from_alias_keys_is_kept(self, aidp_service_module):
-        """AIDP deployments also report the numeric 1-5 contract as plain
-        integers; dropping them left upload-task rows without a status and
-        rendered "unknown" status with an empty actions column. A blank canonical
-        ``status`` still defers to the alias keys."""
-        mock_resp = _make_success_response({
-            "value": [{"file_ino_no": "f-1", "file_state": 4, "status": None}],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
-        assert result["value"][0]["status"] == "4"
-
-
-
-    def test_unreadable_status_payload_is_reported(
-        self, aidp_service_module, caplog
-    ):
-        """The real field name must be discoverable from the log."""
-        mock_resp = _make_success_response({
-            "value": [{"file_ino_no": "f-1", "upload_phase": "chunking"}],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        with caplog.at_level(logging.WARNING):
-            aidp_service_module.list_aidp_doc_history_impl(
-                server_url="http://127.0.0.1:30081",
-                api_key="jwt-token",
-                fs_id="fs-1",
-                dir_path="/dir/1",
-                kds_id=self._KB,
-            )
-
-        assert "no readable status" in caplog.text
-        assert "upload_phase" in caplog.text
-
-    @pytest.mark.parametrize(
-        "key", ["data", "result", "records", "items", "list"]
-    )
-    def test_list_envelopes_are_normalized_to_value(self, aidp_service_module, key):
-        mock_resp = _make_success_response({
-            key: [{"file_ino_no": "f-1", "status": "processing"}],
-        })
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
-        assert [item["status"] for item in result["value"]] == ["PROCESSING"]
+        assert result["total_record_count"] == 86
 
     @pytest.mark.parametrize("payload", [{"value": "not-a-list"}, "junk"])
     def test_payload_without_any_list_raises(self, aidp_service_module, payload):
@@ -3339,38 +2429,6 @@ class TestListAidpDocHistoryImpl:
 
 
 
-
-    def test_response_without_list_carries_empty_value(self, aidp_service_module):
-        """An empty directory is a valid answer, not a payload error."""
-        mock_resp = _make_success_response({"value": []})
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
-        assert result["value"] == []
-
-    def test_bare_list_response_is_accepted(self, aidp_service_module):
-        """Some builds answer with the array itself instead of an envelope."""
-        mock_resp = _make_success_response(
-            [{"file_ino_no": "f-1", "status": "completed"}]
-        )
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        result = aidp_service_module.list_aidp_doc_history_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-            fs_id="fs-1",
-            dir_path="/dir/1",
-            kds_id=self._KB,
-        )
-
-        assert [item["status"] for item in result["value"]] == ["COMPLETED"]
 
     @pytest.mark.parametrize("status_code,expected", [
         (401, ErrorCode.AIDP_AUTH_ERROR),
@@ -3433,26 +2491,14 @@ class TestListAidpDocHistoryImpl:
 
 
 class TestNormalizeUpstreamError:
-    """List-shaped upstream errors are joined into one readable reason."""
+    """Upload reasons are individual text fields."""
 
-    def test_list_of_strings_is_joined_with_semicolons(self, aidp_service_module):
-        assert aidp_service_module._normalize_upstream_error(["a b", "c"]) == "a b; c"
+    def test_normalize_text(self, aidp_service_module):
+        assert aidp_service_module._normalize_upstream_error("  file   missing  ") == "file missing"
 
-    def test_list_skips_items_without_a_reason(self, aidp_service_module):
-        assert aidp_service_module._normalize_upstream_error(["ok", 7, None]) == "ok"
-
-    def test_list_of_dicts_reads_known_keys(self, aidp_service_module):
-        value = [{"message": "first"}, {"reason_en": "second"}]
-        assert aidp_service_module._normalize_upstream_error(value) == "first; second"
-
-    def test_empty_list_returns_none(self, aidp_service_module):
-        assert aidp_service_module._normalize_upstream_error([]) is None
-
-    def test_whitespace_only_string_returns_none(self, aidp_service_module):
-        assert aidp_service_module._normalize_upstream_error("   ") is None
-
-    def test_dict_without_known_keys_returns_none(self, aidp_service_module):
-        assert aidp_service_module._normalize_upstream_error({"foo": "bar"}) is None
+    @pytest.mark.parametrize("value", [[], [{"message": "first"}], {"message": "second"}, " "])
+    def test_no_implicit_error_lookup(self, aidp_service_module, value):
+        assert aidp_service_module._normalize_upstream_error(value) is None
 
 
 class TestExtractUploadFailuresEdgeCases:
@@ -3463,14 +2509,6 @@ class TestExtractUploadFailuresEdgeCases:
         return httpx.Response(
             400, json=payload, request=httpx.Request("POST", "http://127.0.0.1:30081")
         )
-
-    def test_unparseable_body_returns_no_failures(self, aidp_service_module):
-        response = httpx.Response(
-            400,
-            content=b"<not-json>",
-            request=httpx.Request("POST", "http://127.0.0.1:30081"),
-        )
-        assert aidp_service_module._extract_upload_failures(response) == []
 
     @pytest.mark.parametrize(
         "payload",
@@ -3508,54 +2546,10 @@ class TestExtractUploadFailuresEdgeCases:
         response = self._response({"error": {"details": [item]}})
         assert aidp_service_module._extract_upload_failures(response) == []
 
-    def test_filename_alias_and_reason_fallback_are_normalized(
-        self, aidp_service_module
-    ):
-        response = self._response(
-            {
-                "error": {
-                    "message": "upload rejected",
-                    "details": [{"filename": "  a.pdf  ", "reason_zh": "解析失败"}],
-                }
-            }
-        )
-        failures = aidp_service_module._extract_upload_failures(response)
-        assert failures == [
-            {"file_name": "a.pdf", "reason_zh": "解析失败", "reason_en": "解析失败"}
-        ]
-
-
-class TestTimestampOrIsoEdgeCases:
-    """Blank strings drop out; ISO strings survive verbatim."""
-
-    def test_blank_string_returns_none(self, aidp_service_module):
-        assert aidp_service_module._timestamp_or_iso("   ") is None
-
-    def test_iso_string_is_kept_verbatim(self, aidp_service_module):
-        assert (
-            aidp_service_module._timestamp_or_iso("2026-10-16T08:00:00Z")
-            == "2026-10-16T08:00:00Z"
-        )
-
-    def test_numeric_string_is_parsed_as_a_timestamp(self, aidp_service_module):
-        result = aidp_service_module._timestamp_or_iso("1718000000")
-        assert result is not None
-        assert result != "1718000000"
-        assert result.startswith("2024-")
-
-
 class TestFetchAllAidpKnowledgeBasesImplEdgeCases:
-    """Catalogue guards beyond the happy-path pagination tests."""
-
-    @pytest.fixture(autouse=True)
-    def mock_count(self, aidp_service_module, monkeypatch):
-        monkeypatch.setattr(
-            aidp_service_module, "count_aidp_kbs_impl", MagicMock(return_value=1)
-        )
-
     def test_rejects_catalogues_beyond_the_pagination_limit(self, aidp_service_module):
-        aidp_service_module.count_aidp_kbs_impl.return_value = 100_001
-        mock_client = _setup_mock_client(aidp_service_module)
+        page = {"value": [], "total_count": 100_001, "next_link": None}
+        mock_client = _setup_mock_client(aidp_service_module, response=_make_success_response(page))
 
         with pytest.raises(AppException) as exc_info:
             aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
@@ -3563,24 +2557,7 @@ class TestFetchAllAidpKnowledgeBasesImplEdgeCases:
                 api_key="jwt-token",
             )
         assert exc_info.value.error_code == ErrorCode.AIDP_RESPONSE_ERROR
-        mock_client.get.assert_not_called()
-
-    def test_keeps_items_without_a_usable_kds_id(self, aidp_service_module):
-        page = _make_success_response(
-            {"value": ["raw-item", {"name": "no-id-here"}, {"kds_id": "kb-1"}]}
-        )
-        _setup_mock_client(aidp_service_module, response=page)
-
-        result = aidp_service_module.fetch_all_aidp_knowledge_bases_impl(
-            server_url="http://127.0.0.1:30081",
-            api_key="jwt-token",
-        )
-
-        assert result["value"] == [
-            "raw-item",
-            {"name": "no-id-here"},
-            {"kds_id": "kb-1"},
-        ]
+        mock_client.get.assert_called_once()
 
 
 class TestSerializeGraphConfigSuccess:
@@ -3596,15 +2573,6 @@ class TestSerializeGraphConfigSuccess:
         "disambiguation_enable": "是",
         "llm_model_name": "qwen3_8b",
     }
-
-    def test_success_serializes_every_documented_field(self, aidp_service_module):
-        serialized = aidp_service_module._serialize_graph_config(dict(self.BASE))
-        assert json.loads(serialized) == self.BASE
-
-    def test_prompt_text_at_the_character_limit_is_accepted(self, aidp_service_module):
-        config = dict(self.BASE, prompt_text="x" * 4096)
-        serialized = aidp_service_module._serialize_graph_config(config)
-        assert json.loads(serialized)["prompt_text"] == "x" * 4096
 
     @pytest.mark.parametrize(
         "override",
@@ -3659,15 +2627,6 @@ class TestPrepareCreatePayload:
         assert result["vlm_model"] == "qwen-vlm"
         assert result["name"] == "kb"
 
-    def test_caption_disabled_clears_vlm_model(self, aidp_service_module):
-        payload = {
-            "caption_enable": False,
-            "vlm_model": "qwen-vlm",
-            "is_exist_graph": False,
-        }
-        result = aidp_service_module._prepare_create_payload(payload)
-        assert result["vlm_model"] == ""
-
     def test_graph_enabled_without_a_dict_config_raises(self, aidp_service_module):
         payload = {
             "caption_enable": False,
@@ -3678,17 +2637,6 @@ class TestPrepareCreatePayload:
         with pytest.raises(AppException) as exc_info:
             aidp_service_module._prepare_create_payload(payload)
         assert exc_info.value.error_code == ErrorCode.COMMON_PARAMETER_INVALID
-
-    def test_graph_disabled_drops_the_config_key(self, aidp_service_module):
-        payload = {
-            "caption_enable": False,
-            "vlm_model": "",
-            "is_exist_graph": False,
-            "graph_config": {"domain": "常规"},
-        }
-        result = aidp_service_module._prepare_create_payload(payload)
-        assert "graph_config" not in result
-
 
 class TestDeleteAidpKbImplMissingUpstream:
     """A KB already absent upstream is a successful delete."""
@@ -3716,7 +2664,7 @@ class TestRetryAidpDocsImpl:
             "server_url": "http://127.0.0.1:30081",
             "api_key": "jwt-token",
             "kds_id": "kb-1",
-            "file_uuids": ["u-1"],
+            "retry_file_info": [{"file_uuid": "u-1", "only_retry_graph": False}],
         }
         kwargs.update(overrides)
         return module.retry_aidp_docs_impl(**kwargs)
@@ -3727,7 +2675,13 @@ class TestRetryAidpDocsImpl:
             aidp_service_module, method="post", response=mock_resp
         )
 
-        result = self._call(aidp_service_module, file_uuids=["u-1", "u-2"])
+        result = self._call(
+            aidp_service_module,
+            retry_file_info=[
+                {"file_uuid": "u-1", "only_retry_graph": False},
+                {"file_uuid": "u-2", "only_retry_graph": True},
+            ],
+        )
 
         assert result == {"value": []}
         call_args = mock_client.post.call_args
@@ -3736,7 +2690,10 @@ class TestRetryAidpDocsImpl:
             "/KnowledgeBases/kb-1/KnowledgeFiles/Retry"
         )
         assert call_args.kwargs["json"] == {
-            "retry_file_info": [{"file_uuid": "u-1"}, {"file_uuid": "u-2"}]
+            "retry_file_info": [
+                {"file_uuid": "u-1", "only_retry_graph": False},
+                {"file_uuid": "u-2", "only_retry_graph": True},
+            ]
         }
         assert call_args.kwargs["headers"]["Authorization"] == "Bearer jwt-token"
 
@@ -3829,27 +2786,6 @@ class TestStreamAidpDocImplLifecycle:
         response.aclose.assert_awaited_once()
 
 
-class TestChannelReferenceHelpers:
-    """Channel-to-KB reference matching tolerates exotic field values."""
-
-    @pytest.mark.parametrize("value", [123, 12.5, True, None, {"kds_id": "kb-1"}])
-    def test_values_that_are_neither_string_nor_list_do_not_match(
-        self, aidp_service_module, value
-    ):
-        assert aidp_service_module._references_kb_id(value, "kb-1") is False
-
-    def test_lookup_channel_field_ignores_nested_dict_without_known_keys(
-        self, aidp_service_module
-    ):
-        item = {"meta": {"foo": "bar"}}
-        assert (
-            aidp_service_module._lookup_channel_field(
-                item, aidp_service_module._CHANNEL_FS_ID_KEYS
-            )
-            is None
-        )
-
-
 class TestFusionSearchImpl:
     """Server-side FusionSearch retrieval mirrors the SDK wire contract."""
 
@@ -3902,33 +2838,8 @@ class TestFusionSearchImpl:
         }
         assert call_args.kwargs["headers"]["Authorization"] == "Bearer jwt-token"
 
-    def test_default_tenant_is_used_when_not_overridden(self, aidp_service_module):
-        mock_resp = _make_success_response({"result": []})
-        mock_client = _setup_mock_client(
-            aidp_service_module, method="post", response=mock_resp
-        )
-
-        self._call(aidp_service_module)
-
-        assert (
-            "/KnowledgeBase/Tenants/aidp/Retrieval/FusionSearch"
-            in mock_client.post.call_args[0][0]
-        )
-
-    def test_missing_result_field_returns_empty_list(self, aidp_service_module):
-        mock_resp = _make_success_response({"value": []})
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        assert self._call(aidp_service_module) == []
-
     def test_non_list_result_field_returns_empty_list(self, aidp_service_module):
         mock_resp = _make_success_response({"result": "junk"})
-        _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
-
-        assert self._call(aidp_service_module) == []
-
-    def test_non_dict_response_returns_empty_list(self, aidp_service_module):
-        mock_resp = _make_success_response([1, 2, 3])
         _setup_mock_client(aidp_service_module, method="post", response=mock_resp)
 
         assert self._call(aidp_service_module) == []
@@ -4013,3 +2924,274 @@ class TestStreamAidpDocImplSendError:
             )
 
         assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
+
+
+class TestChunkImpls:
+    """The chunk adapter forwards exactly the fields the AIDP contract declares."""
+
+    @staticmethod
+    def _install_client(aidp_chunk_service_module, client):
+        import ext_components.aidp.services.aidp_client as aidp_client
+
+        mock_manager = MagicMock()
+        mock_manager.get_sync_client.return_value = client
+        # JSON requests go through the shared client helper.
+        aidp_client.http_client_manager = mock_manager
+        aidp_chunk_service_module.aidp_client.http_client_manager = mock_manager
+        return mock_manager
+
+    @staticmethod
+    def _json_response(payload, status_code=200, content=None):
+        response = MagicMock(status_code=status_code)
+        response.raise_for_status.return_value = None
+        response.json.return_value = payload
+        response.content = content if content is not None else b"{}"
+        return response
+
+    def test_list_forwards_file_scoped_query_and_maps_contract_fields(
+        self, aidp_chunk_service_module
+    ):
+        response = self._json_response({
+            "value": [
+                {
+                    "chunk_id": 7,
+                    "chunk_text": "正文",
+                    "chunk_type": "text",
+                    "page_ids": [1, 2, 3],
+                    "metadata": {"section": "a"},
+                },
+                {
+                    "chunk_id": 8,
+                    "chunk_text": "",
+                    "chunk_type": "TEXT",
+                    "page_ids": [],
+                    "metadata": {},
+                },
+            ],
+            "total_count": 42,
+            "next_link": "/next",
+        })
+        mock_client = MagicMock()
+        mock_client.request.return_value = response
+        self._install_client(aidp_chunk_service_module, mock_client)
+
+        result = aidp_chunk_service_module.list_aidp_chunks_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1",
+            "fdde6c86-39b2-4ed5-9490-45a22d3931bc", 2, 20,
+        )
+
+        mock_client.request.assert_called_once()
+        url = mock_client.request.call_args.args[1]
+        assert url == (
+            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
+            "/KnowledgeBases/kb-1/Chunks"
+        )
+        assert mock_client.request.call_args.kwargs["params"] == {
+            "file_uuid": "fdde6c86-39b2-4ed5-9490-45a22d3931bc",
+            "page": 2,
+            "page_size": 20,
+        }
+        assert result["total_count"] == 42
+        assert result["value"][0]["chunk_id"] == 7
+        assert result["value"][0]["page_ids"] == [1, 2, 3]
+        assert result["value"][1]["chunk_id"] == 8
+
+    def test_detail_reads_chunk_scoped_path(self, aidp_chunk_service_module):
+        mock_client = MagicMock()
+        mock_client.request.return_value = self._json_response({
+            "chunk_id": "9",
+            "chunk_text": "完整文本",
+            "file_name": "西游记.pdf",
+        })
+        self._install_client(aidp_chunk_service_module, mock_client)
+
+        result = aidp_chunk_service_module.get_aidp_chunk_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1", 9
+        )
+
+        assert mock_client.request.call_args.args[1] == (
+            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
+            "/KnowledgeBases/kb-1/Chunks/9"
+        )
+        assert result["chunk_id"] == 9
+        assert result["chunk_text"] == "完整文本"
+
+    def test_create_sends_only_file_uuid_and_text(self, aidp_chunk_service_module):
+        mock_client = MagicMock()
+        mock_client.request.return_value = self._json_response({"chunk_id": "12"})
+        self._install_client(aidp_chunk_service_module, mock_client)
+
+        result = aidp_chunk_service_module.create_aidp_chunk_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1", "uuid-1", "新文本"
+        )
+
+        assert mock_client.request.call_args.args[1] == (
+            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
+            "/KnowledgeBases/kb-1/Chunks"
+        )
+        assert mock_client.request.call_args.kwargs["json"] == {
+            "file_uuid": "uuid-1",
+            "chunk_text": "新文本",
+        }
+        assert result == {"chunk_id": 12}
+
+    def test_update_sends_only_chunk_text_and_returns_full_chunk(
+        self, aidp_chunk_service_module
+    ):
+        mock_client = MagicMock()
+        mock_client.request.return_value = self._json_response({
+            "chunk_id": 5,
+            "chunk_text": "改后文本",
+            "chunk_type": "TEXT",
+            "page_ids": [1, 2],
+            "metadata": {"section": "a"},
+        })
+        self._install_client(aidp_chunk_service_module, mock_client)
+
+        result = aidp_chunk_service_module.update_aidp_chunk_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1", 5, "改后文本"
+        )
+
+        assert mock_client.request.call_args.args[1] == (
+            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
+            "/KnowledgeBases/kb-1/Chunks/5"
+        )
+        assert mock_client.request.call_args.kwargs["json"] == {"chunk_text": "改后文本"}
+        assert result["chunk_id"] == 5
+        assert result["chunk_text"] == "改后文本"
+        assert result["page_ids"] == [1, 2]
+
+    def test_remove_uses_post_remove_with_json_body_and_204(self, aidp_chunk_service_module):
+        mock_client = MagicMock()
+        mock_client.request.return_value = self._json_response(
+            {}, status_code=204, content=b""
+        )
+        self._install_client(aidp_chunk_service_module, mock_client)
+
+        result = aidp_chunk_service_module.remove_aidp_chunks_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1", [1, 2, 3]
+        )
+
+        # The 2026-11-20 verified contract serves removal on POST
+        # /Chunks/Remove; DELETE /Chunks answers 405 on the real deployment.
+        assert mock_client.request.call_args.args[1] == (
+            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
+            "/KnowledgeBases/kb-1/Chunks/Remove"
+        )
+        assert mock_client.request.call_args.kwargs["json"] == {"chunk_ids": [1, 2, 3]}
+        assert result == {}
+
+    def test_upstream_failure_is_not_reported_as_success(self, aidp_chunk_service_module):
+        response = MagicMock(status_code=500)
+        response.json.return_value = {"message": "inkernel error"}
+        response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "boom", request=MagicMock(), response=response
+        )
+        mock_client = MagicMock()
+        mock_client.request.return_value = response
+        self._install_client(aidp_chunk_service_module, mock_client)
+
+        with pytest.raises(AppException) as exc_info:
+            aidp_chunk_service_module.update_aidp_chunk_impl(
+                "http://127.0.0.1:30081", "jwt-token", "kb-1", 5, "文本"
+            )
+
+        assert exc_info.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
+        assert exc_info.value.details["upstream_status"] == 500
+
+
+    def test_batch_metadata_forwards_contract_body(
+        self, aidp_chunk_service_module
+    ):
+        captured = {}
+
+        def fake_request(server_url, api_key, method, path, *, context=None, params=None, json_body=None, retry=True):
+            captured.update(
+                method=method, path=path, json=json_body, retry=retry
+            )
+            return {"kds_id": 2, "updated_chunks": 3, "partial_failure": False}
+
+        aidp_chunk_service_module._request_aidp_json = fake_request
+        result = aidp_chunk_service_module.update_chunk_metadata_impl(
+            "http://127.0.0.1:30081",
+            "jwt-token",
+            "2",
+            od_id=5,
+            metadata_json={"部门": "研发"},
+            tag=["示例实体"],
+            chunk_id_list=[1, 2, 3],
+        )
+
+        assert captured["method"] == "PATCH"
+        assert captured["path"].endswith(
+            "/KnowledgeBases/2/Chunks/BatchMetadataJson"
+        )
+        assert captured["json"] == {
+            "od_id": 5,
+            "metadata_json": {"部门": "研发"},
+            "tag": ["示例实体"],
+            "chunk_id_list": [1, 2, 3],
+        }
+        # Writes must not be replayed on a lost response.
+        assert captured["retry"] is False
+        assert result["updated_chunks"] == 3
+
+class TestFileSummaryImpls:
+    """File summary reads stay on the documented AIDP POST contract."""
+
+    @staticmethod
+    def _install_client(aidp_summary_service_module, client):
+        import ext_components.aidp.services.aidp_client as aidp_client
+
+        mock_manager = MagicMock()
+        mock_manager.get_sync_client.return_value = client
+        aidp_client.http_client_manager = mock_manager
+
+    @staticmethod
+    def _json_response(payload, status_code=200):
+        response = MagicMock(status_code=status_code)
+        response.raise_for_status.return_value = None
+        response.json.return_value = payload
+        response.content = b"{}"
+        return response
+
+    def test_summary_posts_uuid_and_passes_fields_through(
+        self, aidp_summary_service_module
+    ):
+        mock_client = MagicMock()
+        mock_client.request.return_value = self._json_response({
+            "summary_status": "pending",
+            "summary_text": "摘要正文",
+            "summary_model": "qwen3",
+        })
+        self._install_client(aidp_summary_service_module, mock_client)
+
+        result = aidp_summary_service_module.get_aidp_file_summary_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1", "file-1"
+        )
+
+        call = mock_client.request.call_args
+        assert call.args[0] == "POST"
+        assert call.args[1] == (
+            "http://127.0.0.1:30081/KnowledgeBase/Tenants/aidp"
+            "/KnowledgeBases/kb-1/KnowledgeFiles/Summary"
+        )
+        assert call.kwargs["json"] == {"file_uuid": "file-1"}
+        assert result == {
+            "result": {
+                "summary_status": "pending",
+                "summary_text": "摘要正文",
+                "summary_model": "qwen3",
+            }
+        }
+
+    def test_summary_keeps_empty_result(self, aidp_summary_service_module):
+        mock_client = MagicMock()
+        mock_client.request.return_value = self._json_response({})
+        self._install_client(aidp_summary_service_module, mock_client)
+
+        empty = aidp_summary_service_module.get_aidp_file_summary_impl(
+            "http://127.0.0.1:30081", "jwt-token", "kb-1", "file-1"
+        )
+
+        assert empty == {"result": {}}

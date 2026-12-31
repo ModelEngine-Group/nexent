@@ -16,14 +16,14 @@ def package_metadata(pytestconfig, monkeypatch):
 
 def test_restores_missing_package_chain_and_keeps_unrelated_modules(package_metadata):
     restore, modules = package_metadata
-    root = ModuleType("backend")
-    handler = ModuleType("backend.http.server.handler")
+    root = ModuleType("web")
+    handler = ModuleType("web.server.handler")
     external = ModuleType("backend_external")
     modules.update(
         {
-            "backend": root,
-            "backend.http": None,
-            "backend.http.server.handler": handler,
+            "web": root,
+            "web.server": None,
+            "web.server.handler": handler,
             "backend.mcp": None,
             "backend_external": external,
             "backend_external.http.server": ModuleType("backend_external.http.server"),
@@ -32,16 +32,14 @@ def test_restores_missing_package_chain_and_keeps_unrelated_modules(package_meta
 
     restore()
 
-    http = modules["backend.http"]
-    server = modules["backend.http.server"]
-    assert root.http is http
-    assert http.server is server
+    server = modules["web.server"]
+    assert root.server is server
     assert server.handler is handler
-    assert server.__package__ == "backend.http.server"
+    assert server.__package__ == "web.server"
     assert server.__spec__.submodule_search_locations == server.__path__
-    assert Path(server.__path__[0]).parts[-3:] == ("backend", "http", "server")
+    assert Path(server.__path__[0]).parts[-2:] == ("web", "server")
     assert modules["backend.mcp"] is None
-    assert root.mcp is None
+    assert not hasattr(root, "mcp")
     assert "backend_external.http" not in modules
     assert not hasattr(external, "__path__")
 

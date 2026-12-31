@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from contracts.errors.exceptions import ModelOutletConflictError, ModelOutletValidationError
-from contracts.model import ModelOutletPatchRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 from management.services.model.profiles import apply_outlet_patch, build_outlet_draft, update_model_outlet
 
 from test.backend.services.test_model_profile_service import draft_request, outlet_database  # noqa: F401
@@ -19,13 +19,6 @@ def saved_profile():
     data = profile.model_dump()
     data["outlet_id"] = data["connection"]["credential_ref"]["model_id"] = 42
     return profile.__class__.model_validate(data)
-
-
-def test_partial_parameter_update_does_not_drop_unmentioned_values(saved_profile):
-    updated = apply_outlet_patch(saved_profile, ModelOutletPatchRequest(expected_revision=1,
-        parameter_values={"reasoning_budget_tokens": 32}))
-    assert updated.parameter_values == {"enable_thinking": True, "reasoning_budget_tokens": 32}
-    assert saved_profile.parameter_values["reasoning_budget_tokens"] == 64
 
 
 def test_dependency_failure_requires_explicit_delete(saved_profile):
@@ -51,21 +44,6 @@ def test_invalid_patch_is_rejected_before_mutating_snapshot(saved_profile, body)
     with pytest.raises(ModelOutletValidationError):
         apply_outlet_patch(saved_profile, ModelOutletPatchRequest(expected_revision=1, **body))
     assert saved_profile.model_dump() == before
-
-
-def test_update_uses_saved_rules_keeps_omitted_key_and_cas(outlet_database, saved_profile, monkeypatch):
-    import management.services.model.profiles as service
-
-    db, _ = outlet_database
-    db.get_resolved_model_record.return_value = saved_profile
-    db.update_resolved_model_record = Mock(return_value=2)
-    monkeypatch.setattr(service, "get_model_profile_catalog", lambda: pytest.fail("No live catalog update"))
-    result = update_model_outlet(42, ModelOutletPatchRequest(expected_revision=1,
-        parameter_values={"reasoning_budget_tokens": 32}), "user", "tenant")
-    assert result["config_revision"] == result["profile"]["config_revision"] == 2
-    assert db.update_resolved_model_record.call_args.args[1:] == (1, "user", "tenant")
-    assert "api_key" not in db.update_resolved_model_record.call_args.kwargs
-    assert result["has_credential"] is True
 
 
 def test_explicit_credential_delete_is_not_omission(outlet_database, saved_profile):

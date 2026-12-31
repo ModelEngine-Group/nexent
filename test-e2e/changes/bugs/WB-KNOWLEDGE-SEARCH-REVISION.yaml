@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: WB-KNOWLEDGE-SEARCH-REVISION
+  change_type: bugfix
+  bug_id: WB-KNOWLEDGE-SEARCH-REVISION
+  title: Keep mounted knowledge revisions consistent across AgentOS
+  description: Use the same knowledge metadata and grants to compute the prepared and live search revisions.
+  observed_behavior: Runtime rejects an unchanged Workbench knowledge mount with AGENTOS_KNOWLEDGE_REVISION_MISMATCH during tool preparation.
+  expected_behavior: The mounted search executes with unchanged metadata and grants. A real change to the grants still invalidates the prepared binding.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The prepared Workbench transport and existing search test did not compare the Runtime snapshot with a grant from the Management authorization implementation.
+  feature_contract_changed: false
+  affected_features:
+    existing: [AOS-TRANSPORT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AOS-TRANSPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Match the snapshot and live search revisions for a tenant-owned knowledge base with a group grant and a platform knowledge base with no grants.
+    - Preserve the default authorization payload and metadata-only revisions for ordinary search, sampling and inspection.
+    - Carry the prepared revision mode through verification of selected historical files.
+    reason: Exercise both read projections with controlled relational records and compare the actual revisions.
+    test_selectors:
+    - test/backend/services/test_knowledge_shared_search_authorization.py
+    - test/backend/services/test_knowledge_search.py::test_history_scope_revision_is_reconfirmed_before_tool_returns
+  notes: >-
+    The existing transport Case owns the loopback HTTP listener, patches catalog and vector storage boundaries,
+    and shuts down the listener during teardown. The focused scenario exercises the mounted tool compiler,
+    routed Management authorization and Runtime SDK tool in the existing AgentOS transport responsibility domain.

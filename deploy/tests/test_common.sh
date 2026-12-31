@@ -119,7 +119,7 @@ assert_contains "$DOCKER_DEPLOY_CONTENT" 'docker rm -f "$container_name"' "Docke
 
 ZH_ROOT_DEPLOY_HELP="$(DEPLOYMENT_LANG="" LANG="zh_CN.UTF-8" bash "$SCRIPT_DIR/../../deploy.sh" --help)"
 assert_contains "$ZH_ROOT_DEPLOY_HELP" "用法：" "root deploy help should follow Chinese locale"
-assert_contains "$ZH_ROOT_DEPLOY_HELP" "此根入口只转发到目标专用部署脚本。" "root deploy help should describe forwarding in Chinese"
+assert_contains "$ZH_ROOT_DEPLOY_HELP" "自动识别首次安装和已有应用升级。" "root deploy help should describe forwarding in Chinese"
 assert_contains "$ZH_ROOT_DEPLOY_HELP" "--defaults" "root deploy help should document defaults mode"
 
 ZH_UNINSTALL_HELP="$(DEPLOYMENT_LANG="" LANG="zh_CN.UTF-8" bash "$SCRIPT_DIR/../uninstall.sh" --help)"
@@ -159,9 +159,9 @@ assert_contains "$(cat /tmp/nexent-image-build-zh-invalid.log)" "未知选项：
 
 APP_VERSION="latest"
 deployment_prepare_config --app-version latest
-assert_eq "infrastructure,application,data-process" "$DEPLOYMENT_COMPONENTS" "default components should include data-process and local authentication"
+assert_eq "infrastructure,application" "$DEPLOYMENT_COMPONENTS" "default components include infrastructure and application"
 assert_eq "lightweight" "$DEPLOYMENT_SANDBOX_MODE" "the lightweight Sandbox should be enabled by default"
-assert_contains "$DEPLOYMENT_SELECTED_DOCKER_SERVICES" "nexent-data-process" "default docker services should include data-process"
+assert_not_contains "$DEPLOYMENT_SELECTED_DOCKER_SERVICES" "data-process" "retired component should be ignored"
 deployment_prepare_config --components infrastructure,application --port-policy production --image-source general --app-version latest
 assert_eq "infrastructure,application" "$DEPLOYMENT_COMPONENTS" "components should come from CLI"
 assert_eq "production" "$DEPLOYMENT_PORT_POLICY" "port policy should come from CLI"
@@ -219,12 +219,13 @@ unset NEXENT_SANDBOX_IMAGE NEXENT_SANDBOX_DEFAULT_LEVEL
 deployment_prepare_config --components infrastructure,application --port-policy production --image-source general --app-version latest
 deployment_apply_image_source
 PRODUCTION_HELM_VALUES="$TMP_DIR/production-generated-values.yaml"
-deployment_render_helm_values "$PRODUCTION_HELM_VALUES"
+NEXENT_WEB_PUBLIC_ORIGIN="" deployment_render_helm_values "$PRODUCTION_HELM_VALUES"
 PRODUCTION_HELM_CONTENT="$(cat "$PRODUCTION_HELM_VALUES")"
+assert_contains "$PRODUCTION_HELM_CONTENT" 'webPublicOrigin: ""' "Helm should leave the public Web origin empty by default"
 assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    northbound:\n      type: "NodePort"\n      nodePort: 30013' "production k8s should expose northbound as NodePort"
-assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    web:\n      type: "NodePort"\n      nodePort: 30000' "production k8s should expose web as NodePort"
+assert_contains "$PRODUCTION_HELM_CONTENT" $'services:\n    web:\n      type: "NodePort"' "production k8s should expose Web through NodePort"
 
-unset NEXENT_IMAGE NEXENT_WEB_IMAGE NEXENT_DATA_PROCESS_IMAGE NEXENT_MCP_DOCKER_IMAGE
+unset NEXENT_IMAGE NEXENT_WEB_IMAGE NEXENT_MCP_DOCKER_IMAGE
 unset ELASTICSEARCH_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE OPENSSH_SERVER_IMAGE
 unset SUPABASE_KONG SUPABASE_GOTRUE SUPABASE_DB
 deployment_prepare_config --components infrastructure,application --port-policy development --image-source local-latest --image-registry-prefix https://registry.local/nexent/ --app-version latest
@@ -235,14 +236,15 @@ PREFIXED_DOCKER_ENV="$TMP_DIR/prefixed-docker.env"
 deployment_render_docker_env "$PREFIXED_DOCKER_ENV"
 assert_contains "$(cat "$PREFIXED_DOCKER_ENV")" 'NEXENT_IMAGE_REGISTRY_PREFIX="registry.local/nexent/"' "docker env should expose registry prefix for monitoring compose images"
 PREFIXED_HELM_VALUES="$TMP_DIR/prefixed-generated-values.yaml"
-deployment_render_helm_values "$PREFIXED_HELM_VALUES"
+NEXENT_WEB_PUBLIC_ORIGIN=https://chat.example.com:8443 deployment_render_helm_values "$PREFIXED_HELM_VALUES"
 PREFIXED_HELM_CONTENT="$(cat "$PREFIXED_HELM_VALUES")"
+assert_contains "$PREFIXED_HELM_CONTENT" 'webPublicOrigin: "https://chat.example.com:8443"' "Helm should preserve the configured public Web origin"
 assert_contains "$PREFIXED_HELM_CONTENT" 'imageRegistryPrefix: "registry.local/nexent"' "helm values should record registry prefix"
 assert_contains "$PREFIXED_HELM_CONTENT" 'repository: "registry.local/nexent/nexent/nexent-management"' "helm values should use prefixed Management repositories"
 assert_contains "$(sed -n '/^nexent-mcp:$/,/^[^ ]/p' "$PREFIXED_HELM_VALUES")" 'repository: "registry.local/nexent/nexent/nexent-management"' "the MCP chart should use the prefixed Management image"
 assert_contains "$PREFIXED_HELM_CONTENT" 'repository: "registry.local/nexent/nexent/nexent-ops"' "helm values should use prefixed Ops repositories"
 assert_contains "$PREFIXED_HELM_CONTENT" 'pullPolicy: "IfNotPresent"' "prefixed local-latest images should be pulled from the registry"
-unset NEXENT_IMAGE NEXENT_WEB_IMAGE NEXENT_DATA_PROCESS_IMAGE NEXENT_MCP_DOCKER_IMAGE
+unset NEXENT_IMAGE NEXENT_WEB_IMAGE NEXENT_MCP_DOCKER_IMAGE
 unset ELASTICSEARCH_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE OPENSSH_SERVER_IMAGE
 unset SUPABASE_KONG SUPABASE_GOTRUE SUPABASE_DB
 
@@ -280,7 +282,7 @@ write_full_config "$FULL_CONFIG"
 APP_VERSION="v2.2.2"
 NEXENT_DEPLOY_CONFIG_MODE=defaults deployment_prepare_config --local-config "$FULL_CONFIG"
 assert_eq "v2.2.2" "$DEPLOYMENT_APP_VERSION" "local config appVersion should not override current VERSION"
-assert_contains "$DEPLOYMENT_COMPONENTS" "data-process" "local config should still load saved components while ignoring appVersion"
+assert_not_contains "$DEPLOYMENT_COMPONENTS" "data-process" "retired component should be ignored"
 assert_eq "full" "$DEPLOYMENT_SANDBOX_MODE" "local config should restore the selected Sandbox mode"
 NEXENT_DEPLOY_CONFIG_MODE=defaults deployment_prepare_config --local-config "$FULL_CONFIG" --version v2.2.3
 assert_eq "v2.2.3" "$DEPLOYMENT_APP_VERSION" "explicit --version should override current VERSION"
@@ -289,19 +291,19 @@ APP_VERSION="latest"
 NEXENT_DEPLOY_CONFIG_MODE=defaults deployment_prepare_config --local-config "$FULL_CONFIG" --app-version latest
 deployment_apply_image_source
 assert_eq "nexent/nexent:latest" "$NEXENT_IMAGE" "local-latest image should be applied"
-assert_contains "$DEPLOYMENT_SELECTED_HELM_CHARTS" "nexent-data-process" "data-process chart should be selected"
+assert_not_contains "$DEPLOYMENT_SELECTED_HELM_CHARTS" "data-process" "retired component should be ignored"
 
 NEXENT_DEPLOY_CONFIG_MODE=defaults deployment_prepare_config --local-config "$TMP_DIR/missing.yaml" --app-version latest
-assert_eq "infrastructure,application,data-process" "$DEPLOYMENT_COMPONENTS" "defaults mode should use built-in defaults when local config is absent"
+assert_eq "infrastructure,application" "$DEPLOYMENT_COMPONENTS" "defaults mode should use built-in defaults when local config is absent"
 assert_eq "general" "$DEPLOYMENT_IMAGE_SOURCE" "defaults mode should use built-in image source when local config is absent"
 
 deployment_prepare_config --defaults --local-config "$TMP_DIR/missing.yaml" --app-version latest
-assert_eq "infrastructure,application,data-process" "$DEPLOYMENT_COMPONENTS" "--defaults should use built-in defaults when local config is absent"
+assert_eq "infrastructure,application" "$DEPLOYMENT_COMPONENTS" "--defaults should use built-in defaults when local config is absent"
 assert_eq "general" "$DEPLOYMENT_IMAGE_SOURCE" "--defaults should use built-in image source when local config is absent"
 
 deployment_prepare_config --local-config "$FULL_CONFIG" --defaults --image-source general --app-version latest
 assert_eq "true" "$DEPLOYMENT_CONFIG_FILE_LOADED" "--defaults should load saved local config"
-assert_contains "$DEPLOYMENT_COMPONENTS" "data-process" "--defaults should include saved components"
+assert_not_contains "$DEPLOYMENT_COMPONENTS" "data-process" "retired component should be ignored"
 assert_eq "development" "$DEPLOYMENT_PORT_POLICY" "--defaults should include saved port policy"
 assert_eq "general" "$DEPLOYMENT_IMAGE_SOURCE" "explicit CLI image source should override --defaults local config"
 
@@ -327,8 +329,8 @@ DEPLOYMENT_VERSION="speed"
 DEPLOYMENT_MODE="production"
 IS_MAINLAND="Y"
 deployment_prepare_config --local-config "$FULL_CONFIG" --use-local-config --app-version latest
-assert_contains "$DEPLOYMENT_COMPONENTS" "data-process" "use local config should keep saved data-process when legacy env exists"
-assert_contains "$DEPLOYMENT_SELECTED_DOCKER_SERVICES" "nexent-data-process" "use local config should select data-process docker service"
+assert_not_contains "$DEPLOYMENT_COMPONENTS" "data-process" "retired component should be ignored"
+assert_not_contains "$DEPLOYMENT_SELECTED_DOCKER_SERVICES" "data-process" "retired component should be ignored"
 assert_eq "development" "$DEPLOYMENT_PORT_POLICY" "use local config should keep saved port policy over legacy mode"
 assert_eq "full" "$DEPLOYMENT_VERSION" "legacy speed input must retain authentication"
 assert_eq "local-latest" "$DEPLOYMENT_IMAGE_SOURCE" "use local config should keep saved image source over legacy mainland flag"
@@ -383,7 +385,6 @@ chmod +x "$FAKE_DOCKER_DIR/docker"
   first_rollout_checksums="$(
     NEXENT_IMAGE="nexent/nexent:latest" \
     NEXENT_WEB_IMAGE="nexent/nexent-web:latest" \
-    NEXENT_DATA_PROCESS_IMAGE="nexent/nexent-data-process:latest" \
     OPENSSH_SERVER_IMAGE="nexent/nexent-ubuntu-terminal:latest" \
       deployment_render_image_rollout_checksums
   )"
@@ -394,7 +395,6 @@ chmod +x "$FAKE_DOCKER_DIR/docker"
   second_rollout_checksums="$(
     NEXENT_IMAGE="nexent/nexent:latest" \
     NEXENT_WEB_IMAGE="nexent/nexent-web:latest" \
-    NEXENT_DATA_PROCESS_IMAGE="nexent/nexent-data-process:latest" \
     OPENSSH_SERVER_IMAGE="nexent/nexent-ubuntu-terminal:latest" \
       deployment_render_image_rollout_checksums
   )"
@@ -403,7 +403,6 @@ chmod +x "$FAKE_DOCKER_DIR/docker"
   assert_not_eq "$first_rollout_checksums" "$second_rollout_checksums" "rendered image rollout checksums should change when local image IDs change"
   assert_contains "$first_rollout_checksums" "backendImage:" "image rollout checksums should include backend image"
   assert_contains "$first_rollout_checksums" "webImage:" "image rollout checksums should include web image"
-  assert_contains "$first_rollout_checksums" "dataProcessImage:" "image rollout checksums should include data-process image"
   assert_contains "$first_rollout_checksums" "sshImage:" "image rollout checksums should include ssh image"
 
   missing_checksum_a="$(deployment_image_rollout_checksum "missing/nexent:latest" 2>/dev/null)"
@@ -435,9 +434,6 @@ assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-gateway/templates/deploymen
 assert_not_contains "$(cat "$K8S_CHART_DIR/charts/nexent-gateway/templates/deployment.yaml")" "checksum/nexent-backend:" "northbound deployment should not keep removed backend rollout annotation"
 assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-web/templates/deployment.yaml")" "checksum/nexent-web-image" "web deployment should include web image rollout annotation"
 assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-web/templates/deployment.yaml")" "checksum/nexent-env" "web deployment should include env rollout annotation"
-assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-data-process/templates/deployment.yaml")" "checksum/nexent-data-process-image" "data-process deployment should include data-process image rollout annotation"
-assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-data-process/templates/deployment.yaml")" "checksum/nexent-env" "data-process deployment should include env rollout annotation"
-assert_not_contains "$(cat "$K8S_CHART_DIR/charts/nexent-data-process/templates/deployment.yaml")" "checksum/nexent-backend:" "data-process deployment should not keep removed backend rollout annotation"
 assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-common/templates/configmap.yaml")" "CAS_DEFAULT_TENANT_ID" "common configmap should expose the CAS default tenant"
 assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-common/values.yaml")" "defaultTenantId: \"tenant_id\"" "common values should preserve the CAS default tenant"
 assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-common/templates/configmap.yaml")" "CAS_DEFAULT_ROLE" "common configmap should expose the CAS default role"
@@ -577,14 +573,13 @@ fi
 assert_contains "$(cat "$TMP_DIR/reconfigure-tui-error.log")" "Interactive deployment configuration requires a TTY." "--reconfigure should require a TTY"
 NEXENT_DEPLOY_CONFIG_MODE=defaults deployment_prepare_config --local-config "$FULL_CONFIG" --image-source general --app-version latest
 assert_eq "true" "$DEPLOYMENT_CONFIG_FILE_LOADED" "defaults mode should load local config without entering TUI"
-assert_contains "$DEPLOYMENT_COMPONENTS" "data-process" "defaults mode should include saved components"
+assert_not_contains "$DEPLOYMENT_COMPONENTS" "data-process" "retired component should be ignored"
 assert_eq "development" "$DEPLOYMENT_PORT_POLICY" "defaults mode should include saved port policy"
 assert_eq "general" "$DEPLOYMENT_IMAGE_SOURCE" "explicit image source should override defaults mode local config"
 unset DEPLOYMENT_VERSION
 
 HELM_VALUES="$TMP_DIR/generated-values.yaml"
 deployment_render_helm_values "$HELM_VALUES"
-assert_contains "$(sed -n '1,220p' "$HELM_VALUES")" "data-process: true" "component table should include data-process"
 assert_contains "$(sed -n '1,260p' "$HELM_VALUES")" "type: \"NodePort\"" "development policy should render NodePort values"
 assert_contains "$(sed -n '1,260p' "$HELM_VALUES")" "enabled: true" "selected charts should be enabled"
 
@@ -631,21 +626,32 @@ DOCKER_COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.yml"
 DOCKER_PROD_COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.prod.yml"
 DOCKER_DEV_COMPOSE_FILE="$SCRIPT_DIR/../docker/compose/docker-compose.dev.yml"
 for compose_file in "$DOCKER_COMPOSE_FILE" "$DOCKER_PROD_COMPOSE_FILE"; do
-  CONFIG_COMPOSE_BLOCK="$(awk '/^  nexent-config:/,/^  nexent-runtime:/' "$compose_file")"
+  CONFIG_COMPOSE_BLOCK="$(awk '/^  nexent-management:/,/^  nexent-runtime:/' "$compose_file")"
   RUNTIME_COMPOSE_BLOCK="$(awk '/^  nexent-runtime:/,/^  nexent-mcp:/' "$compose_file")"
-  WEB_COMPOSE_BLOCK="$(awk '/^  nexent-web:/,/^  nexent-data-process:/' "$compose_file")"
+  WEB_COMPOSE_BLOCK="$(awk '/^  nexent-web:/,/^  redis:/' "$compose_file")"
   assert_contains "$CONFIG_COMPOSE_BLOCK" $'env_file:\n      - ../../env/.env\n      - ../../env/monitoring.env' "docker config service should load monitoring.env after root .env"
   assert_contains "$RUNTIME_COMPOSE_BLOCK" $'env_file:\n      - ../../env/.env\n      - ../../env/monitoring.env' "docker runtime service should load monitoring.env after root .env"
   assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins' "docker config service should mount external memory provider plugins"
   assert_contains "$RUNTIME_COMPOSE_BLOCK" '${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins' "docker runtime service should mount external memory provider plugins"
+  assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/official-skills-zip:/mnt/nexent/official-skills-zip:ro' "Config should read bundled Skills from ROOT_DIR"
+  assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/official-agents:/mnt/nexent/official-agents' "Config should persist official Agents under ROOT_DIR"
+  assert_not_contains "$(cat "$compose_file")" 'NEXENT_USER_DIR' "legacy workspace settings should be ignored"
+  if grep -Eq ':/mnt/nexent(:|[[:space:]]|$)' "$compose_file"; then
+    echo "FAIL: Compose must mount only the required workspace subdirectories" >&2
+    exit 1
+  fi
   assert_contains "$RUNTIME_COMPOSE_BLOCK" '${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir' "docker runtime should bind its workspace under ROOT_DIR"
   assert_contains "$RUNTIME_COMPOSE_BLOCK" 'NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"' "docker runtime should pass the workspace host path to the sandbox"
   assert_not_contains "$(cat "$compose_file")" $'\nvolumes:' "docker compose should define workspace mounts on the runtime service"
   assert_not_contains "$(awk '/^  nexent-mcp:/,/^  nexent-gateway:/' "$compose_file")" "monitoring.env" "docker mcp service should not receive monitoring.env"
   assert_not_contains "$(awk '/^  nexent-gateway:/,/^  nexent-web:/' "$compose_file")" "monitoring.env" "docker northbound service should not receive monitoring.env"
-  assert_not_contains "$(awk '/^  nexent-data-process:/,/^  redis:/' "$compose_file")" "monitoring.env" "docker data-process service should not receive monitoring.env"
-  assert_contains "$WEB_COMPOSE_BLOCK" '${ROOT_DIR}/project-config:/mnt/nexent-data/project-config' "docker web should mount persistent project configuration"
-  assert_contains "$WEB_COMPOSE_BLOCK" 'PROJECT_CONFIG_DIR=/mnt/nexent-data/project-config' "docker web should read and write the persistent project configuration path"
+  assert_contains "$CONFIG_COMPOSE_BLOCK" '${ROOT_DIR}/project-config:/mnt/nexent-data/project-config' "Management must own brand storage"
+  assert_contains "$CONFIG_COMPOSE_BLOCK" 'FILE_UPLOAD_SIZE_LIMIT: "${FILE_UPLOAD_SIZE_LIMIT:-10}"' "Management must initialize the upload limit"
+  assert_not_contains "$WEB_COMPOSE_BLOCK" 'project-config:' "static Web must not mount brand storage"
+  assert_not_contains "$WEB_COMPOSE_BLOCK" '../../env/.env' "static Web must not receive application secrets"
+  assert_contains "$WEB_COMPOSE_BLOCK" '"3000:3000"' "Web port must be fixed"
+  assert_contains "$WEB_COMPOSE_BLOCK" 'com.nexent.web.tls-cert-sha256: "${NEXENT_WEB_TLS_CERT_SHA256:-}"' "replacing the Web certificate should change its Compose service configuration"
+  assert_not_contains "$(cat "$compose_file")" 'nexent-nginx:' "only the static Web container must be deployed"
   MINIO_COMPOSE_BLOCK="$(awk '/^  nexent-minio:/,/^  nexent-openssh-server:/' "$compose_file")"
   assert_contains "$MINIO_COMPOSE_BLOCK" '${ROOT_DIR}/minio/data:/data' "docker MinIO should bind the persistent host directory to the image data path"
   assert_contains "$MINIO_COMPOSE_BLOCK" "minio server /data" "docker MinIO should serve objects from the bind-mounted data path"
@@ -659,108 +665,66 @@ for compose_file in "$DOCKER_COMPOSE_FILE" "$DOCKER_PROD_COMPOSE_FILE"; do
   assert_not_contains "$MINIO_COMPOSE_BLOCK" "/etc/minio/data" "docker MinIO should not retain the obsolete data mount"
   assert_not_contains "$MINIO_COMPOSE_BLOCK" "command: server /data" "docker MinIO should not keep the old unused image command override"
 done
-assert_contains "$(awk '/^  nexent-web:/,/^  nexent-data-process:/' "$DOCKER_COMPOSE_FILE")" '../../env/.env' "docker standard web should refresh the upload size from its env file"
-assert_contains "$(awk '/^  nexent-web:/,/^  nexent-data-process:/' "$DOCKER_PROD_COMPOSE_FILE")" 'FILE_UPLOAD_SIZE_LIMIT=${FILE_UPLOAD_SIZE_LIMIT:-10}' "docker production web should refresh the persisted upload size during startup"
 assert_contains "$(awk '/^prepare_directory_and_data\(\)/,/^deploy_core_services\(\)/' "$SCRIPT_DIR/../docker/deploy.sh")" 'create_dir_with_permission "$ROOT_DIR/minio/data" 775' "docker deploy should initialize the exact MinIO bind-mount directory"
 DOCKER_PREPARE_DATA_BLOCK="$(awk '/^prepare_directory_and_data\(\)/,/^deploy_core_services\(\)/' "$SCRIPT_DIR/../docker/deploy.sh")"
+(
+  eval "$(awk '/^prepare_core_service_deployment\(\)/,/^}/' "$SCRIPT_DIR/../docker/deploy.sh")"
+  docker_compose_command=mock_compose
+  ROOT_ENV_FILE="$DEPLOYMENT_ROOT_ENV"
+  COMPOSE_DIR="$TMP_DIR"
+  COMPOSE_FILE_SUFFIX=".yml"
+  DEPLOYMENT_IMAGE_SOURCE=registry
+  NEXENT_IMAGE=example.com/legacy/backend:v1
+  NEXENT_MANAGEMENT_IMAGE=example.com/roles/management:v2
+  NEXENT_RUNTIME_IMAGE=example.com/roles/runtime:v3
+  inspected=()
+  pulled=()
+  mock_compose() {
+    case " $* " in
+      *" config --quiet "*|*" run --rm --no-deps "*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  docker() {
+    case "$1" in
+      image) inspected+=("$3"); return 1 ;;
+      pull) pulled+=("$2"); return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  prepare_core_service_deployment nexent-management nexent-runtime nexent-management nexent-mcp
+  assert_eq "$NEXENT_MANAGEMENT_IMAGE $NEXENT_RUNTIME_IMAGE" "${inspected[*]}" "preflight must inspect each Compose role image exactly once"
+  assert_eq "${inspected[*]}" "${pulled[*]}" "preflight must pull each missing role image before recreation"
+
+  inspected=()
+  pulled=()
+  DEPLOYMENT_IMAGE_SOURCE=local-latest
+  unset NEXENT_MANAGEMENT_IMAGE NEXENT_RUNTIME_IMAGE
+  DEPLOYMENT_SANDBOX_MODE=disabled
+  deployment_apply_image_source
+  if prepare_core_service_deployment nexent-runtime 2>"$TMP_DIR/runtime-image-error"; then
+    echo "FAIL: preflight accepted a missing local Runtime image" >&2
+    exit 1
+  fi
+  assert_eq "nexent/nexent-runtime:latest" "${inspected[*]}" "local preflight must inspect the Compose default Runtime image"
+  assert_eq "" "${pulled[*]}" "local preflight must stop without pulling the missing Runtime image"
+)
+
 assert_contains "$DOCKER_PREPARE_DATA_BLOCK" 'prepare_project_config_dir || return 1' "docker deploy should initialize the project configuration bind-mount directory"
-assert_contains "$DOCKER_PREPARE_DATA_BLOCK" 'migrate_legacy_project_config || return 1' "docker deploy should stop before recreation when project configuration migration fails"
-assert_contains "$(cat "$SCRIPT_DIR/../docker/deploy.sh")" 'docker cp' "docker deploy should migrate legacy web project configuration before recreation"
-
-DOCKER_PROJECT_CONFIG_FUNCTIONS="$(awk '
-  /^project_config_dir_is_empty\(\) \{/ { capture=1 }
-  /^sql_files_checksum\(\) \{/ { capture=0 }
-  capture { print }
-' "$SCRIPT_DIR/../docker/deploy.sh")"
-DOCKER_PROJECT_CONFIG_TEST_ROOT="$TMP_DIR/docker-project-config"
-DOCKER_PROJECT_CONFIG_LEGACY="$DOCKER_PROJECT_CONFIG_TEST_ROOT/legacy"
-mkdir -p \
-  "$DOCKER_PROJECT_CONFIG_LEGACY/locales/zh" \
-  "$DOCKER_PROJECT_CONFIG_LEGACY/locales/en"
-printf 'primary-logo' > "$DOCKER_PROJECT_CONFIG_LEGACY/modelengine-logo.png"
-printf 'secondary-logo' > "$DOCKER_PROJECT_CONFIG_LEGACY/modelengine-logo2.png"
-printf '{"productName":"持久化项目"}' > "$DOCKER_PROJECT_CONFIG_LEGACY/locales/zh/custom.json"
-printf '{"productName":"Persistent Project"}' > "$DOCKER_PROJECT_CONFIG_LEGACY/locales/en/custom.json"
-
 (
-  eval "$DOCKER_PROJECT_CONFIG_FUNCTIONS"
-  ROOT_DIR="$DOCKER_PROJECT_CONFIG_TEST_ROOT/success"
-  MOCK_DOCKER_LOG="$DOCKER_PROJECT_CONFIG_TEST_ROOT/success-docker.log"
-  docker() {
-    printf '%s\n' "$*" >> "$MOCK_DOCKER_LOG"
-    if [ "$1" = "inspect" ]; then
-      return 0
-    fi
-    if [ "$1" = "cp" ]; then
-      local relative_path="${2#nexent-web:/opt/frontend-dist/public/}"
-      cp "$DOCKER_PROJECT_CONFIG_LEGACY/$relative_path" "$3"
-      return $?
-    fi
-    return 1
-  }
+  eval "$(awk '/^prepare_project_config_dir\(\)/,/^}/' "$SCRIPT_DIR/../docker/deploy.sh")"
+  ROOT_DIR="$TMP_DIR/docker-project-config"
   prepare_project_config_dir
-  migrate_legacy_project_config
-  assert_eq "primary-logo" "$(cat "$ROOT_DIR/project-config/modelengine-logo.png")" "docker migration should preserve the primary Logo"
-  assert_eq "Persistent Project" "$(sed -n 's/.*:\"\([^\"]*\)\".*/\1/p' "$ROOT_DIR/project-config/locales/en/custom.json")" "docker migration should preserve English project configuration"
-  if [ -x "$ROOT_DIR/project-config/modelengine-logo.png" ]; then
-    echo "FAIL: migrated project configuration files should not be executable"
-    exit 1
-  fi
+  printf 'keep-me' > "$ROOT_DIR/project-config/custom.json"
+  chmod 600 "$ROOT_DIR/project-config/custom.json"
+  prepare_project_config_dir
+  assert_eq "keep-me" "$(cat "$ROOT_DIR/project-config/custom.json")" "repeated deployment must preserve branding data"
+  [ ! -x "$ROOT_DIR/project-config/custom.json" ] || { echo "FAIL: branding files must retain their permissions"; exit 1; }
 )
 
-(
-  eval "$DOCKER_PROJECT_CONFIG_FUNCTIONS"
-  ROOT_DIR="$DOCKER_PROJECT_CONFIG_TEST_ROOT/existing"
-  MOCK_DOCKER_LOG="$DOCKER_PROJECT_CONFIG_TEST_ROOT/existing-docker.log"
-  mkdir -p "$ROOT_DIR/project-config/locales/en"
-  printf 'keep-me' > "$ROOT_DIR/project-config/locales/en/custom.json"
-  chmod 600 "$ROOT_DIR/project-config/locales/en/custom.json"
-  docker() {
-    printf '%s\n' "$*" >> "$MOCK_DOCKER_LOG"
-    return 1
-  }
-  prepare_project_config_dir
-  migrate_legacy_project_config
-  assert_eq "keep-me" "$(cat "$ROOT_DIR/project-config/locales/en/custom.json")" "docker migration should not overwrite an existing project configuration directory"
-  if [ -x "$ROOT_DIR/project-config/locales/en/custom.json" ]; then
-    echo "FAIL: preparing the project configuration directory should not make existing files executable"
-    exit 1
-  fi
-  if [ -e "$MOCK_DOCKER_LOG" ]; then
-    echo "FAIL: docker migration should not inspect the legacy container when the target is nonempty"
-    exit 1
-  fi
-)
-
-(
-  eval "$DOCKER_PROJECT_CONFIG_FUNCTIONS"
-  ROOT_DIR="$DOCKER_PROJECT_CONFIG_TEST_ROOT/failure"
-  MOCK_DOCKER_LOG="$DOCKER_PROJECT_CONFIG_TEST_ROOT/failure-docker.log"
-  docker() {
-    printf '%s\n' "$*" >> "$MOCK_DOCKER_LOG"
-    if [ "$1" = "inspect" ]; then
-      return 0
-    fi
-    if [ "$1" = "cp" ]; then
-      return 1
-    fi
-    return 1
-  }
-  prepare_project_config_dir
-  if migrate_legacy_project_config; then
-    echo "FAIL: docker migration should fail when a legacy file cannot be copied"
-    exit 1
-  fi
-  if ! project_config_dir_is_empty "$ROOT_DIR/project-config"; then
-    echo "FAIL: failed docker migration should not partially populate the target directory"
-    exit 1
-  fi
-  if [ -z "$(find "$ROOT_DIR" -maxdepth 1 -type d -name '.project-config-migration.*' -print -quit)" ]; then
-    echo "FAIL: failed docker migration should preserve its staging directory"
-    exit 1
-  fi
-)
-assert_not_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" "monitoring.env" "docker dev data-process compose should not receive monitoring.env"
+assert_not_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" '${ROOT_DIR}:' "dev Management must not mount the whole data root"
+assert_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" '${ROOT_DIR}/logs:/mnt/nexent-data/logs' "dev Management should share logs"
+assert_not_contains "$(cat "$DOCKER_DEV_COMPOSE_FILE")" "monitoring.env" "docker dev Management compose should not receive monitoring.env"
 assert_contains "$(cat "$SCRIPT_DIR/../docker/compose/docker-compose-monitoring.yml")" 'LANGFUSE_OTLP_AUTH_HEADER: ${LANGFUSE_OTLP_AUTH_HEADER:-}' "docker monitoring compose should pass Langfuse OTLP auth header to the collector"
 assert_not_contains "$(cat "$SCRIPT_DIR/../docker/compose/docker-compose-monitoring.yml")" "LANGFUSE_OLTP_AUTH_HEADER" "docker monitoring compose should not pass the misspelled Langfuse auth header alias"
 assert_contains "$(cat "$SCRIPT_DIR/../k8s/helm/nexent/charts/nexent-monitoring/templates/otel-collector.yaml")" "LANGFUSE_OTLP_AUTH_HEADER" "k8s collector should pass Langfuse OTLP auth header"
@@ -1076,6 +1040,45 @@ printf '%s\n' 'TOKEN=legacy' 'NEXENT_MCP_INTERNAL_TOKEN=' > "$MERGE_ENV_ROOT/dep
 deployment_ensure_root_env "$MERGE_ENV_ROOT" "$MERGE_ENV_ROOT/docker" >/dev/null
 assert_eq 'NEXENT_MCP_INTERNAL_TOKEN=' "$(grep '^NEXENT_MCP_INTERNAL_TOKEN=' "$MERGE_ENV_ROOT/deploy/env/.env")" "the dedicated key should win even when explicitly empty"
 
+SPECIAL_ENV_ROOT="$TMP_DIR/special-env-root"
+mkdir -p "$SPECIAL_ENV_ROOT/docker" "$SPECIAL_ENV_ROOT/deploy/env"
+cat > "$SPECIAL_ENV_ROOT/deploy/env/.env.example" <<'EOF'
+SPECIAL_QUOTE=template
+SPECIAL_TRAILING=template
+SPECIAL_BACKTICK=template
+SPECIAL_BOTH=template
+EOF
+printf 'KEEP=yes\n' > "$SPECIAL_ENV_ROOT/deploy/env/.env"
+SPECIAL_QUOTE="single'quote only" \
+SPECIAL_TRAILING='ends-with-backslash\' \
+SPECIAL_BACKTICK='only`backtick $x \ y' \
+SPECIAL_BOTH='it'"'"'s `b` $x "q" \ # hash' \
+  deployment_ensure_root_env "$SPECIAL_ENV_ROOT" "$SPECIAL_ENV_ROOT/docker" >/dev/null
+SPECIAL_ENV_FILE="$SPECIAL_ENV_ROOT/deploy/env/.env"
+SPECIAL_ENV_CONTENT="$(cat "$SPECIAL_ENV_FILE")"
+assert_eq "NEXENT_DOTENV_BACKTICK='\`'" "$(head -n 1 "$SPECIAL_ENV_FILE")" "special character values should define the reserved backtick helper first"
+assert_eq "1" "$(grep -c '^NEXENT_DOTENV_BACKTICK=' "$SPECIAL_ENV_FILE")" "the reserved backtick helper should be written once"
+assert_contains "$SPECIAL_ENV_CONTENT" $'SPECIAL_QUOTE="single\'quote only"' "a value with a single quote should use double quotes"
+assert_contains "$SPECIAL_ENV_CONTENT" 'SPECIAL_TRAILING="ends-with-backslash\\"' "a trailing backslash should use double quotes for Compose compatibility"
+assert_contains "$SPECIAL_ENV_CONTENT" 'SPECIAL_BACKTICK='"'"'only`backtick $x \ y'"'"'' "a backtick without a single quote should stay single-quoted"
+assert_contains "$SPECIAL_ENV_CONTENT" 'SPECIAL_BOTH="it'"'"'s ${NEXENT_DOTENV_BACKTICK}b${NEXENT_DOTENV_BACKTICK} \$x \"q\" \\ # hash"' "a value with a single quote and backticks should reference the backtick helper"
+(
+  set -a
+  # shellcheck source=/dev/null
+  source "$SPECIAL_ENV_FILE"
+  set +a
+  assert_eq "single'quote only" "$SPECIAL_QUOTE" "sourced single quote value should match the original"
+  assert_eq 'ends-with-backslash\' "$SPECIAL_TRAILING" "sourced trailing backslash value should match the original"
+  assert_eq 'only`backtick $x \ y' "$SPECIAL_BACKTICK" "sourced backtick value should match the original"
+  assert_eq 'it'"'"'s `b` $x "q" \ # hash' "$SPECIAL_BOTH" "sourced single quote and backtick value should match the original"
+)
+cp "$SPECIAL_ENV_FILE" "$SPECIAL_ENV_ROOT/snapshot.env"
+deployment_ensure_root_env "$SPECIAL_ENV_ROOT" "$SPECIAL_ENV_ROOT/docker" >/dev/null
+cmp -s "$SPECIAL_ENV_ROOT/snapshot.env" "$SPECIAL_ENV_FILE" || {
+  echo "FAIL: special character .env preparation should be idempotent"
+  exit 1
+}
+
 EMPTY_ENV_ROOT="$TMP_DIR/empty-env-root"
 mkdir -p "$EMPTY_ENV_ROOT/deploy/env"
 : > "$EMPTY_ENV_ROOT/deploy/env/.env"
@@ -1285,21 +1288,35 @@ else
 fi
 unset ROOT_DIR
 
-# K8s port values: disabled keeps web on NodePort 30000
-deployment_prepare_config --components infrastructure,application --port-policy production --app-version latest
-HTTPS_DISABLED_PORTS="$(deployment_render_k8s_port_values)"
-assert_contains "$HTTPS_DISABLED_PORTS" 'type: "NodePort"' "disabled HTTPS should keep web as NodePort"
-if [[ "$HTTPS_DISABLED_PORTS" == *"nexent-nginx"* ]]; then
-  echo "FAIL: disabled HTTPS should not render the nginx service block"
+# Package defaults come from its manifest even in a clean guest shell.
+(
+  PROJECT_ROOT="$TMP_DIR/offline-defaults"
+  mkdir -p "$PROJECT_ROOT"
+  printf 'version: "test-release"\ncomponents: "infrastructure,application"\nimageSource: "general"\nincludeSandbox: "false"\n' > "$PROJECT_ROOT/manifest.yaml"
+  NEXENT_DEPLOYMENT_OFFLINE=true
+  deployment_init_defaults
+  assert_eq test-release "$DEPLOYMENT_APP_VERSION" "use the archive release tag"
+  assert_eq infrastructure,application "$DEPLOYMENT_COMPONENTS" "do not start an unpackaged component"
+  assert_eq disabled "$DEPLOYMENT_SANDBOX_MODE" "do not pull an omitted optional sandbox image"
+)
+
+# Both port policies publish HTTP and HTTPS through the same Web NodePort.
+for policy in development production; do
+  for mode in disabled self-signed; do
+    deployment_prepare_config --components infrastructure,application --port-policy "$policy" --https-mode "$mode" --app-version latest
+    ports="$(deployment_render_k8s_port_values)"
+    assert_contains "$ports" $'nexent-web:\n  services:\n    web:\n      type: "NodePort"' "Web must use NodePort"
+    assert_not_contains "$ports" 'nexent-nginx' "TLS must not create a second frontend service"
+    if [ "$mode" = self-signed ]; then
+      assert_contains "$(deployment_print_summary k8s)" 'https://<node-ip>:30000' "Kubernetes summary should show the node port"
+      assert_contains "$(deployment_print_summary docker)" 'https://<host>:3000' "Docker summary should show the published port"
+    fi
+  done
+done
+if NEXENT_WEB_PORT=30000 deployment_validate_web_ports >/dev/null 2>&1; then
+  echo "FAIL: a legacy port override was silently accepted"
   exit 1
 fi
-
-# K8s port values: enabled keeps web on NodePort 30000 and adds nginx NodePort 31000
-deployment_prepare_config --components infrastructure,application --port-policy production --https-mode self-signed --app-version latest
-HTTPS_ENABLED_PORTS="$(deployment_render_k8s_port_values)"
-assert_contains "$HTTPS_ENABLED_PORTS" $'nexent-web:\n  services:\n    web:\n      type: "NodePort"\n      nodePort: 30000' "enabled HTTPS should keep web on NodePort 30000"
-assert_contains "$HTTPS_ENABLED_PORTS" $'nexent-nginx:\n  enabled: true\n  services:\n    nginx:\n      type: "NodePort"\n      entryPort: 31000\n      nodePort: 31000' "enabled HTTPS should render nginx NodePort 31000"
-
 
 # Custom mode with an encrypted key: prepare must materialize a decrypted copy
 deployment_prepare_config --components infrastructure --https-mode custom \
@@ -1353,9 +1370,21 @@ deployment_https_prepare || {
   exit 1
 }
 deployment_render_helm_chart_values > "$HTTPS_HELM_VALUES"
-assert_contains "$(cat "$HTTPS_HELM_VALUES")" $'nexent-nginx:\n  enabled: true' "helm values should enable the nginx subchart"
-assert_contains "$(cat "$HTTPS_HELM_VALUES")" $'nexent-nginx:\n  enabled: true\n  images:\n    nginx:\n      repository: "registry.local/nexent/nginx"\n      tag: "alpine"\n      pullPolicy: "IfNotPresent"\n  services:\n    nginx:\n      type: "NodePort"\n      entryPort: 31000\n      nodePort: 31000' "helm values should render the nginx NodePort from NEXENT_HTTPS_PORT"
+assert_contains "$(cat "$HTTPS_HELM_VALUES")" $'  tls:\n    cert: |' "Web must receive the prepared certificate"
+assert_not_contains "$(cat "$HTTPS_HELM_VALUES")" 'nexent-nginx:' "Web must own the TLS listener"
 assert_contains "$(cat "$HTTPS_HELM_VALUES")" "BEGIN CERTIFICATE" "helm values should embed the certificate content"
+
+# Preparing Kubernetes TLS must preserve the operator's cookie policy for later deployments.
+(
+  DEPLOYMENT_ROOT_ENV="$HTTPS_TEST_DIR/.env"
+  printf 'NEXENT_AUTH_COOKIE_SECURE=false\n' > "$DEPLOYMENT_ROOT_ENV"
+  deployment_https_prepare k8s
+  assert_eq false "$(deployment_get_env_var_file "$DEPLOYMENT_ROOT_ENV" NEXENT_AUTH_COOKIE_SECURE)" "Kubernetes HTTPS must preserve the configured HTTP cookie setting"
+  DEPLOYMENT_HTTPS_MODE=disabled
+  deployment_update_env_var_file "$DEPLOYMENT_ROOT_ENV" NEXENT_AUTH_COOKIE_SECURE true
+  deployment_https_prepare k8s
+  assert_eq true "$(deployment_get_env_var_file "$DEPLOYMENT_ROOT_ENV" NEXENT_AUTH_COOKIE_SECURE)" "Kubernetes HTTP must preserve Secure cookies behind a TLS proxy"
+)
 
 # Reset to disabled for the summary path
 deployment_prepare_config --components infrastructure,application --port-policy production --app-version latest
@@ -1364,7 +1393,7 @@ assert_eq "disabled" "$DEPLOYMENT_HTTPS_MODE" "HTTPS mode should reset to disabl
 
 assert_not_contains "$DEPLOYMENT_SELECTED_HELM_CHARTS" "nexent-supabase" "selected deployment must not start retired auth services"
 assert_contains "$(cat "$K8S_CHART_DIR/charts/nexent-common/templates/secrets.yaml")" ".Values.secrets.jwtSecret" "JWT signing secret must be independent of optional components"
-assert_contains "$K8S_SUPER_ADMIN_BLOCK" "python -m management.cli.account bootstrap-su" "K8s bootstrap must use local accounts"
+assert_contains "$K8S_SUPER_ADMIN_BLOCK" "python -m deploy.common.bootstrap.account bootstrap-su" "K8s bootstrap must use local accounts"
 
 assert_not_contains "$DOCKER_CREATE_SU_CONTENT" 'echo "   🔏 Password:' "bootstrap should not print plaintext credentials"
 assert_not_contains "$K8S_CREATE_SU_CONTENT" 'echo "   🔏 Password:' "K8s bootstrap should not print plaintext credentials"
@@ -1402,11 +1431,13 @@ assert_call_before() {
     exit 1
   }
 }
-DOCKER_ACCOUNT_CALL='deployment_upgrade_local_accounts docker || exit 1'
+DOCKER_ACCOUNT_CALL='deployment_upgrade_local_accounts docker nexent nexent-postgresql nexent-management || exit 1'
 K8S_ACCOUNT_CALL='deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1'
 assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" '  deploy_infrastructure ||' "$DOCKER_ACCOUNT_CALL"
-assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" '  deploy_https_nginx ||'
-assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" '  deploy_core_services ||'
+assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" '    deployment_https_prepare || exit 1'
+assert_call_before "$SCRIPT_DIR/../docker/deploy.sh" "$DOCKER_ACCOUNT_CALL" 'elif ! deploy_core_services; then'
+assert_call_before "$SCRIPT_DIR/../common/upgrade.sh" 'deployment_run_logged deployment_upgrade_local_accounts' '  "$bootstrap" ||'
+assert_call_before "$SCRIPT_DIR/../common/upgrade.sh" '  "$bootstrap" ||' '  "$activate" ||'
 assert_call_before "$SCRIPT_DIR/../k8s/deploy.sh" "$K8S_ACCOUNT_CALL" $'\n    render_runtime_secret_values\n'
 if grep -Fq 'deploy_application_release()' "$SCRIPT_DIR/../k8s/deploy.sh"; then
   assert_call_before "$SCRIPT_DIR/../k8s/deploy.sh" "$K8S_ACCOUNT_CALL" '    if ! deploy_application_release; then'
@@ -1416,7 +1447,7 @@ else
 fi
 assert_not_contains "$(cat "$SCRIPT_DIR/../sql/init.sql")" 'user_account_t' "database bootstrap must not pre-create the account completion marker"
 assert_not_contains "$(cat "$SCRIPT_DIR/../k8s/helm/nexent-infrastructure/charts/nexent-postgresql/templates/deployment.yaml")" '/docker-entrypoint-initdb.d/' "PostgreSQL must leave application SQL initialization to Management"
-for renderer in yaml_quote env_or_default render_yaml_literal_file sql_files_checksum render_infrastructure_runtime_values effective_northbound_api_server render_k8s_runtime_config_values; do
+for renderer in yaml_quote env_or_default render_yaml_literal_file sql_files_checksum render_infrastructure_runtime_values render_k8s_runtime_config_values; do
   eval "$(awk "/^${renderer}\\(\\)/,/^}/" "$SCRIPT_DIR/../k8s/deploy.sh")"
 done
 SQL_INIT_FILE="$SCRIPT_DIR/../sql/init.sql"

@@ -69,13 +69,28 @@ for workflow in "$MAINLAND_WORKFLOW" "$OVERSEAS_WORKFLOW"; do
   done
 done
 
-output="$(bash "$BUILD_SCRIPT" --images management,web,mcp,data-process --version latest --registry general --dry-run)"
+output="$(bash "$BUILD_SCRIPT" --images management,runtime,web,mcp --version latest --registry general --dry-run)"
 assert_contains "$output" "nexent/nexent-management:latest" "image list should build Management with latest tag"
 assert_contains "$output" "nexent/nexent-web:latest" "image list should build web image with latest tag"
 assert_contains "$output" "nexent/nexent-mcp:latest" "image list should build mcp image with latest tag"
-assert_contains "$output" "nexent/nexent-data-process:latest" "image list should build data-process image with latest tag"
+assert_contains "$output" "nexent/nexent-runtime:latest" "image list should build Runtime with latest tag"
 assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "terminal image should not be built when terminal image is absent"
 assert_not_contains "$output" "--platform" "default build should use local architecture"
+
+for registry in general mainland; do
+  case "$registry" in
+    general) tiktoken_endpoint=https://huggingface.co ;;
+    mainland) tiktoken_endpoint=https://hf-mirror.com ;;
+  esac
+  output="$(bash "$BUILD_SCRIPT" --images management,runtime,web --version latest --registry "$registry" --dry-run)"
+  for image in management runtime; do
+    build_line="$(grep -F "nexent/nexent-$image:latest" <<< "$output" | grep -F 'docker build')"
+    assert_contains "$build_line" "--build-arg TIKTOKEN_HF_ENDPOINT=$tiktoken_endpoint" \
+      "$registry should select the tiktoken endpoint for $image"
+  done
+  assert_not_contains "$(grep -F 'nexent/nexent-web:latest' <<< "$output")" 'TIKTOKEN_HF_ENDPOINT' \
+    'web should not receive the tiktoken build argument'
+done
 
 output="$(bash "$BUILD_SCRIPT" --management --version latest --platform linux/amd64 --dry-run)"
 assert_contains "$output" "--platform linux/amd64" "explicit platform should be forwarded"
@@ -133,12 +148,17 @@ assert_contains "$output" "--no-cache" "explicit no-cache option should be forwa
 assert_contains "$output" "nexent/nexent-runtime:latest" "explicit no-cache build should still build selected image"
 
 output="$(bash "$BUILD_SCRIPT" --web --version v9.9.9 --registry mainland --dry-run)"
-assert_contains "$output" "--no-cache" "mainland web build should avoid stale Docker cache"
+assert_not_contains "$output" "--no-cache" "mainland web build should reuse cached layers by default"
 assert_contains "$output" "nexent/nexent-web:v9.9.9" "mainland web build without push should keep local Nexent tag"
 
 output="$(bash "$BUILD_SCRIPT" --web --version v9.9.9 --registry mainland --push --dry-run)"
-assert_contains "$output" "--no-cache" "mainland web push should avoid stale Docker cache"
+assert_not_contains "$output" "--no-cache" "mainland web push should reuse cached layers by default"
 assert_contains "$output" "ccr.ccs.tencentyun.com/nexent-hub/nexent-web:v9.9.9" "mainland web push should use CCS tag"
+
+for registry in general mainland; do
+  output="$(bash "$BUILD_SCRIPT" --web --version latest --registry "$registry" --no-cache --dry-run)"
+  assert_contains "$output" "--no-cache" "explicit no-cache should rebuild Web layers for $registry"
+done
 
 output="$(bash "$BUILD_SCRIPT" --terminal --version v9.9.9 --registry mainland --dry-run)"
 assert_contains "$output" "nexent/nexent-ubuntu-terminal:v9.9.9" "mainland build without push should keep local Nexent tag"
@@ -155,6 +175,7 @@ assert_contains "$output" "nexent/nexent-docs:v8.8.8" "docs option should build 
 assert_not_contains "$output" "nexent/nexent-data-process:v8.8.8" "data-process image should not be built when option is absent"
 
 output="$(bash "$BUILD_SCRIPT" --image web --version v1.2.3 --registry general --dry-run)"
+assert_not_contains "$output" "--no-cache" "general web build should reuse cached layers by default"
 assert_contains "$output" "nexent/nexent-web:v1.2.3" "explicit image build should keep supporting selected versions"
 assert_not_contains "$output" "nexent/nexent:v1.2.3" "single image build should not build main image"
 
@@ -179,20 +200,20 @@ if bash "$BUILD_SCRIPT" --images management,unknown --dry-run >/tmp/nexent-image
 fi
 assert_contains "$(cat /tmp/nexent-image-build-invalid.log)" "Unsupported image: unknown" "unknown image should explain the error"
 
-if bash "$BUILD_SCRIPT" --data-process --variant slim --dry-run >/tmp/nexent-image-build-variant.log 2>&1; then
+if bash "$BUILD_SCRIPT" --data-process --dry-run >/tmp/nexent-image-build-variant.log 2>&1; then
   fail "deprecated data-process variant option should fail"
 fi
-assert_contains "$(cat /tmp/nexent-image-build-variant.log)" "Unknown option: --variant" "deprecated data-process variant option should be rejected"
+assert_contains "$(cat /tmp/nexent-image-build-variant.log)" "Unknown option: --data-process" "deprecated data-process variant option should be rejected"
 
 output="$(
-  printf 'management,web,mcp,data-process\n1\n1\n' | \
+  printf 'management,runtime,web,mcp\n1\n1\n' | \
     bash "$BUILD_SCRIPT" --interactive --dry-run
 )"
 assert_contains "$output" "Nexent image build configuration" "interactive mode should show configuration prompt"
 assert_contains "$output" "nexent/nexent-management:latest" "interactive mode should accept latest version selection"
 assert_contains "$output" "nexent/nexent-web:latest" "interactive image selection should include web image"
 assert_contains "$output" "nexent/nexent-mcp:latest" "interactive image selection should include mcp image"
-assert_contains "$output" "nexent/nexent-data-process:latest" "interactive image selection should include data-process image"
+assert_contains "$output" "nexent/nexent-runtime:latest" "interactive image selection should include Runtime"
 assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "interactive image selection should exclude unselected terminal image"
 assert_not_contains "$output" "--platform" "interactive mode should use local architecture by default"
 
@@ -210,9 +231,13 @@ assert_not_contains "$output" "nexent/nexent-ubuntu-terminal:latest" "interactiv
 assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" \
   "COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres" \
   "the backend Dockerfile must package the account migration tools"
-[ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate_docker.py" ] || fail "Docker migration entry point is missing"
+[ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/worker.sh" ] || fail "Docker migration entry point is missing"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate.sh" ] || fail "Host Shell migration entry point is missing"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate_kubernetes.sh" ] || fail "Kubernetes Shell transport is missing"
-assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" 'COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/' "backend image must package the consolidated account SQL bundle"
+assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" \
+  'COPY deploy/sql/migrations /opt/nexent/sql/migrations' \
+  "backend image must package the complete migration tree at the canonical path"
+assert_not_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" \
+  '/opt/deploy/sql/migrations' "backend image must not package a duplicate migration tree"
 
 echo "All image build tests passed."

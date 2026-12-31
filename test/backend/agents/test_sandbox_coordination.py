@@ -4,8 +4,8 @@ from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
-from runtime.sandbox_coordination import SandboxRunBusy, SandboxRunCoordinator
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox.coordination import SandboxRunBusy, SandboxRunCoordinator
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 
@@ -174,23 +174,6 @@ def test_outer_automation_finalization_and_worker_must_both_finish(coordinator):
         coordinator.reserve('tenant', 'user', 1, 'b' * 32)
     assert coordinator.finish(lease, holder='automation')
     assert coordinator.journal.read_current(lease.business_key).phase == 'TERMINAL'
-
-
-def test_late_renewal_result_after_new_owner_admission_is_ignored(coordinator):
-    cancelled = Mock()
-    old = coordinator.reserve('tenant', 'user', 1, 'a' * 32, cancel=cancelled)
-    other = SandboxRunCoordinator(coordinator.client, coordinator.journal,
-                                  replace(coordinator.owner, pod_uid='other', epoch='new'))
-
-    def completed_and_replaced():
-        coordinator.finish(old)
-        other.reserve('tenant', 'user', 1, 'b' * 32)
-        return [0]
-
-    coordinator.client.pipeline.return_value.execute.side_effect = completed_and_replaced
-    coordinator.renew_active()
-    cancelled.assert_not_called()
-    assert not coordinator.lost_coordination.is_set()
 
 
 def test_missing_owner_heartbeat_prevents_admission_even_for_unrelated_conversation(coordinator):

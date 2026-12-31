@@ -43,6 +43,11 @@ prev=""
 capture_next_query=false
 for arg in "$@"; do
   if [ "$prev" = "-f" ]; then
+    if [ "$arg" = "-" ]; then
+      cat > "$CAPTURE_QUERY"
+      printf '%s\n' "${FAKE_WAIT_STATUS:-ready}"
+      exit 0
+    fi
     if [ -n "$CAPTURE_PLAN" ]; then
       cp "$arg" "$CAPTURE_PLAN"
     fi
@@ -84,6 +89,15 @@ SQL
 cat > "$SQL_DIR/v2_test.sql" <<'SQL'
 CREATE TABLE IF NOT EXISTS nexent.test_table_v2(id int);
 SQL
+awk '
+  /^-- Source migration: / {
+    active = ($0 == "-- Source migration: v2.9.1_023_permission_evolution.sql")
+    if (active) found++
+    next
+  }
+  active && !/^-- Source SHA-256: / { print }
+  END { if (found != 1) exit 1 }
+' "$DEPLOY_ROOT/sql/migrations/v2.10.0_merged_migrations.sql" >> "$SQL_DIR/v1_merged_migrations.sql"
 
 SYMLINK_SQL_DIR="$TMP_DIR/sql/migrations-link"
 ln -s "$SQL_DIR" "$SYMLINK_SQL_DIR" 2>/dev/null || cp -R "$SQL_DIR" "$SYMLINK_SQL_DIR"
@@ -161,6 +175,12 @@ NEXENT_APP_VERSION="v-test" \
 [ -f "$PLAN_FILE" ] || fail "migration plan should be captured"
 assert_file_contains "$PLAN_FILE" "pg_advisory_lock" "plan should acquire advisory lock"
 assert_file_contains "$PLAN_FILE" "pg_advisory_unlock" "plan should release advisory lock"
+assert_file_contains "$PLAN_FILE" "WHERE p.resource_type = 'model'" \
+  "only model defaults may be inserted by the legacy bundle"
+assert_file_contains "$PLAN_FILE" "WHERE migration_id = '__once_tenant_resource_grants_v1'" \
+  "a renamed release bundle should protect private MCPs on replay"
+assert_file_contains "$PLAN_FILE" "OR migration_id = 'v2.9.1_023_permission_evolution.sql'" \
+  "a cascade from develop must not regenerate model defaults before activation"
 assert_file_contains "$PLAN_FILE" "status text NOT NULL DEFAULT 'applied'" "plan should create extended migration table status"
 assert_file_contains "$PLAN_FILE" "app_version text" "plan should create app_version field"
 assert_file_contains "$PLAN_FILE" "source_file text" "plan should create source_file field"
@@ -211,13 +231,15 @@ NEXENT_SQL_MIGRATION_DIR="$SYMLINK_SQL_DIR" \
 NEXENT_SQL_WAIT_TIMEOUT_SECONDS=1 \
   bash "$MIGRATION_SCRIPT" --wait >/tmp/nexent-sql-migration-wait-test.log
 
-[ -f "$WAIT_TABLE_PLAN" ] || fail "wait mode should ensure migration table"
+[ ! -f "$WAIT_TABLE_PLAN" ] || fail "wait mode must not create or modify the migration table"
 [ -f "$WAIT_QUERY_FILE" ] || fail "wait mode should query migration target state"
 assert_file_contains "$WAIT_QUERY_FILE" "__init.sql" "wait query should include init migration target"
 assert_file_contains "$WAIT_QUERY_FILE" "v1_merged_migrations.sql" "wait query should include file-name migration target"
 assert_file_contains "$WAIT_QUERY_FILE" "v2_test.sql" "wait query should include all migration files"
-assert_file_contains "$WAIT_QUERY_FILE" "actual_checksum = expected_checksum" "wait query should wait for current checksums"
+assert_file_contains "$WAIT_QUERY_FILE" "recorded.checksum = expected.checksum" "wait query should wait for current checksums"
 assert_file_contains "$WAIT_QUERY_FILE" "status IN ('applied', 'baselined')" "wait query should accept applied and prior baselined records"
+assert_file_contains "$WAIT_QUERY_FILE" "to_regclass" "wait mode should handle empty or legacy databases"
+assert_file_not_contains "$WAIT_QUERY_FILE" "CREATE TABLE" "wait mode must be read-only"
 assert_file_not_contains "$WAIT_QUERY_FILE" "checksum_mismatch" "wait mode should allow migrator to reapply checksum changes"
 
 if grep -R -n '^-- nexent-migration-' "$DEPLOY_ROOT/sql/migrations" --include='*.sql' >/tmp/nexent-sql-marker-check.log; then

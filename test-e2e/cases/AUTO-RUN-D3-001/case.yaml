@@ -8,9 +8,11 @@ case:
   - AUTO-RUN-OUTCOME-20261027
   - AUTO-WORKBENCH-RUN-20261127
   - AUTO-CURRENT-MODEL-20261127
+  - AUTO-EXECUTE-RESULT-20261210
   business_rule_ids:
   - F-126-RULE-03
   - F-126-RULE-04
+  - F-126-RULE-05
   title: Automation run messages and outcomes through real persistence and streaming
   type: INTEGRATION
   priority: P1
@@ -60,6 +62,10 @@ case:
     expected: Both triggers use the saved current model and write to the source
       conversation. Invalid selections save a model-specific failure without
       dispatching Runtime or adding a conversation message.
+  - order: 6
+    action: Inspect model input for manual and scheduled execution of the existing Workbench task.
+    expected: Runtime receives instructions to execute the saved task now with the proposal tool disabled.
+      The saved source message preserves the original instruction.
   expected_results:
   - Committed prompt and assistant messages are linked to their own run with AUTOMATION
     source; failed execution is FAILED and cannot reuse a previous assistant.
@@ -73,6 +79,7 @@ case:
     execution advances the schedule.
   - Current selections override stale task models. Missing or deleted selections
     fail with AUTOMATION_MODEL_UNAVAILABLE and leave conversation history intact.
+  - Both triggers carry the existing-task execution context and retain the original source message.
   forbidden_side_effects:
   - No business-data mutation, schema migration, ordinary quota bypass, false success
     or association with another run/conversation.
@@ -130,6 +137,12 @@ case:
       model for manual and scheduled execution and reject missing or deleted selections.
     steps: [5]
     expected_results: [5]
+    forbidden_side_effects: [1]
+  - id: AC-06
+    description: Both triggers prepare an existing-task execution with proposal creation disabled
+      and preserve the original persisted instruction.
+    steps: [6]
+    expected_results: [6]
     forbidden_side_effects: [1]
   integration_boundary:
   - Real automation runner, adapter, background orchestration, stream finalizer and

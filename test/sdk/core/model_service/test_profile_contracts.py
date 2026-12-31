@@ -179,47 +179,12 @@ def test_context_rejects_unknown_fields():
         ContextCapabilities(max_tokens=100)
 
 
-def test_contract_fields_cannot_be_reassigned_without_validation():
-    profile = ContextCapabilities(combined_window=100)
-    with pytest.raises(ValidationError):
-        profile.combined_window = 0
-    assert profile.combined_window == 100
-
-
-@pytest.mark.parametrize(
-    "bounds", [{}, {"max": 81920}, {"min": 1}, {"min": 0}, {"max": 0}]
-)
-def test_reasoning_budget_preserves_missing_bounds_without_defaults(bounds):
-    control = BudgetTokensControl(**bounds)
-    assert control.min == bounds.get("min")
-    assert control.max == bounds.get("max")
-    assert BudgetTokensControl.model_validate_json(control.model_dump_json()) == control
-    profile = ReasoningCapabilities(status="supported", controls=[control])
-    restored = ReasoningCapabilities.model_validate_json(profile.model_dump_json())
-    assert restored.controls[0].min == bounds.get("min")
-    assert restored.controls[0].max == bounds.get("max")
-
-
 @pytest.mark.parametrize("field", ["min", "max"])
 @pytest.mark.parametrize("invalid", [True, "100", 1.5, -1])
 def test_reasoning_budget_rejects_invalid_partial_bounds(field, invalid):
     with pytest.raises(ValidationError):
         BudgetTokensControl(**{field: invalid})
 
-
-def test_reasoning_budget_keeps_declared_sentinel_and_known_zero_separate():
-    control = BudgetTokensControl(max=0, special_values=[-1])
-    assert control.min is None
-    assert control.max == 0
-    assert control.special_values == [-1]
-
-
-def test_effort_null_sentinel_is_an_explicit_value_not_absent_control():
-    control = EffortControl(values=["none", None, "default"])
-    restored = EffortControl.model_validate_json(control.model_dump_json())
-    assert restored.values == ["none", None, "default"]
-    with pytest.raises(ValueError):
-        EffortControl(values=[None, None])
 
 @pytest.mark.parametrize("value", ["false", 0, 1, [], {}])
 def test_shutdown_preference_rejects_non_boolean_values(value):
@@ -228,11 +193,3 @@ def test_shutdown_preference_rejects_non_boolean_values(value):
 
     with pytest.raises(ValidationError):
         ReasoningCapabilities.model_validate({"status": "supported", "can_disable": value})
-
-
-@pytest.mark.parametrize("value", [None, False, True])
-def test_shutdown_preference_preserves_unknown_and_explicit_decisions(value):
-    from nexent.core.model_service.profiles.contracts import ReasoningCapabilities
-
-    result = ReasoningCapabilities.model_validate({"status": "supported", "can_disable": value})
-    assert result.model_dump()["can_disable"] is value

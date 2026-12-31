@@ -1,21 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """HTTP endpoints for the independent AIDP search connector."""
 
-from contracts.knowledge import IndependentAidpKnowledgeBaseListRequest
+from contracts.knowledge.scope import IndependentAidpKnowledgeBaseListRequest
 from io import BytesIO
 
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 
+from tools.local.aidp_images import IndependentAidpServiceError
 from management.services.knowledge_base.providers.aidp import (
-    IndependentAidpServiceError,
     fetch_ind_aidp_image_impl,
     fetch_ind_aidp_knowledge_bases_impl,
 )
-from management.services.permission.identity.session import get_current_user_id
+from permission.authentication.session import get_current_user_id
 
 router = APIRouter(prefix="/ind-aidp", tags=["independent-aidp"])
 

@@ -13,7 +13,7 @@ async def test_wire_timeout_and_recovery(tenant_a_admin):
     async with mock_asset() as mock:
         auth = await mock.auth_fixture('idkey', 'appkey')
         async with discovered_agent(tenant_a_admin, mock, 'CTR-043', profile='idkey', auth=auth,
-                                    timeout=30) as (api, agent_id, nonce):
+                                    timeout=45) as (api, agent_id, nonce):
             path = f'/a2a/client/agents/{agent_id}'
             assert_status(await api.put(path + '/security-credentials', json={
                 'security_credentials': auth['security_credentials'], 'selected_security_requirement_index': 0,
@@ -27,7 +27,7 @@ async def test_wire_timeout_and_recovery(tenant_a_admin):
                     if row['method'] == 'POST' and row['scenario'] == 'retry-timeout']
             assert len(wire) == 3 and all(row['authenticated'] for row in wire)
             assert len({row['payload_summary']['metadata_sha256'] for row in wire}) == 1
-            assert 9 <= elapsed < 24
+            assert 30 <= elapsed < 42
             recovered = await api.post(path + '/chat', json=message)
             assert_status(recovered, 200)
             assert 'total=1283' in recovered.text

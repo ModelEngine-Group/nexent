@@ -21,11 +21,13 @@ from d5.scenarios.scenario_security_reliability_deployment import (
     _v260_merged_migration_equivalence,
     _migration_idempotency,
 )
-from shared.asset_registry import runtime_dir
+from shared.asset_registry import mark_asset_state, runtime_dir
 from shared.factories.compose import product_compose_args
+from shared.factories.knowledge import confirm_file_deletion
 from shared.factories.tenant import isolated_accounts
 from shared.cases import special_case_params
 from shared.config import repo_root
+from shared.deployment_guard import DeploymentGuard, SCOPES
 from shared.http import MODEL_TIMEOUT, assert_status, client, config_save_payload, redacted_response_body
 from shared.sse import read_sse
 
@@ -67,22 +69,6 @@ async def _wait_runtime_ready(identity, *, timeout: float = 120) -> None:
             last_error = type(exc).__name__
         await asyncio.sleep(2)
     raise AssertionError(f"runtime did not recover within {timeout}s after restart: {last_error}")
-
-
-async def _wait_data_process_ready(*, timeout: float = 120) -> None:
-    deadline = time.monotonic() + timeout
-    last_error = "no response"
-    while time.monotonic() < deadline:
-        try:
-            async with client("data_process", timeout=10) as api:
-                response = await api.get("/tasks")
-            if response.status_code == 200:
-                return
-            last_error = f"HTTP {response.status_code}"
-        except httpx.TransportError as exc:
-            last_error = type(exc).__name__
-        await asyncio.sleep(2)
-    raise AssertionError(f"data-process did not recover within {timeout}s: {last_error}")
 
 
 async def _scheduler_restart(identity) -> None:
@@ -131,38 +117,112 @@ async def _provider_failure(identity) -> None:
     assert "api_key" not in text and "authorization" not in text
 
 
-async def _data_process_recovery(identity) -> None:
-    destructive_deployment_enabled()
-    async with temporary_knowledge_base(identity, prefix="d5-data-recovery") as kb:
-        uploaded = await _upload_kb_file(identity, kb["index_name"])
-        file_data = {
-            "path_or_url": uploaded["object_name"], "filename": uploaded["payload"]["uploaded_filenames"][0],
-            "file_id": uploaded["record"]["file_id"],
-        }
-        await _compose_service("stop", "nexent-data-process")
-        try:
-            async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
-                failed = await api.post(
-                    "/file/process",
-                    json={"files": [file_data], "index_name": kb["index_name"], "destination": "minio", "chunking_strategy": "basic"},
-                )
-            assert_status(failed, (500, 502, 503, 504))
-        finally:
-            await _compose_service("start", "nexent-data-process")
-        await _wait_data_process_ready()
-        async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
-            retry = await api.post(
-                "/file/process",
-                json={"files": [file_data], "index_name": kb["index_name"], "destination": "minio", "chunking_strategy": "basic"},
+def _owned_file_state(index, file_id):
+    from shared.postgres import postgres_scalar
+
+    assert re.fullmatch(r"[A-Za-z0-9_.-]+", index) and re.fullmatch(r"[a-f0-9-]+", file_id)
+    return json.loads(postgres_scalar(
+        "SELECT json_build_object('status',status,'bucket',bucket_name,'key',source_key,"
+        "'sha256',source_sha256,'error',error_code,'attempt',processing_attempt,"
+        "'stage',stage,'task_id',process_task_id,'cleanse',cleanse_status,'runtime',runtime_status,"
+        "'worker',(SELECT j.status FROM nexent.file_cleanse_job_t j WHERE j.job_id=f.process_task_id "
+        "AND j.tenant_id=f.tenant_id AND j.file_id=f.file_id)) "
+        "FROM nexent.knowledge_file_lifecycle_t f "
+        f"WHERE index_name='{index}' AND file_id='{file_id}' AND delete_flag='N'"
+    ))
+
+
+async def _process_owned_file(api, index, uploaded):
+    file_id = uploaded["record"]["file_id"]
+    prior = _owned_file_state(index, file_id)
+    response = await api.post("/file/process", json={
+        "files": [_ingestion_spec(uploaded)], "index_name": index,
+        "destination": "minio", "chunking_strategy": "basic",
+    })
+    assert_status(response, 201)
+    task_id = response.json()["process_tasks"]["task_id"]
+    assert task_id
+    # A Management worker lease lasts 300 seconds. Reserve another dispatch cycle
+    # for publishing the child's terminal state to the file lifecycle.
+    deadline = time.monotonic() + 330
+    phases = []
+    while True:
+        state = await asyncio.to_thread(_owned_file_state, index, file_id)
+        phase = tuple(state[name] for name in (
+            "attempt", "stage", "status", "worker", "cleanse", "runtime", "error"
+        ))
+        if not phases or phases[-1] != phase:
+            phases.append(phase)
+        if state["task_id"] == task_id and state["attempt"] > prior["attempt"]:
+            if state["status"] in {"COMPLETED", "FAILED"}:
+                return state
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"Ingestion task {task_id} did not finish. "
+                f"Observed attempt/stage/status/worker/cleanse/runtime/error: {phases[-12:]}"
             )
-        assert_status(retry, 201)
+        await asyncio.sleep(2)
+
+
+async def _data_process_recovery(identity) -> None:
+    # Management owns ingestion now. Restrict the outage to a new case-owned
+    # MinIO source instead of stopping storage or the shared Management API.
+    import hashlib
+    from shared.factories.object_storage import configured_product_storage
+    from shared.postgres import apply_product_postgres_env
+
+    destructive_deployment_enabled()
+    apply_product_postgres_env()
+    async with temporary_knowledge_base(identity, prefix="d5-data-recovery") as kb:
+        index = kb["index_name"]
+        uploaded = await _upload_kb_file(identity, index)
+        file_id = uploaded["record"]["file_id"]
+        state = _owned_file_state(index, file_id)
+        assert state["status"] == "UPLOADED" and state["key"] == uploaded["object_name"]
+        target = {"Bucket": state["bucket"], "Key": state["key"]}
+        async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
+            with configured_product_storage() as storage:
+                s3 = storage._storage_client.client
+                source = s3.get_object(**target)
+                content = source["Body"].read()
+                assert hashlib.sha256(content).hexdigest() == state["sha256"]
+                try:
+                    s3.delete_object(**target)
+                    failed = await _process_owned_file(api, index, uploaded)
+                    assert failed["status"] == "FAILED" and failed["error"] == "CLEANSE_FAILED", failed["error"]
+                    assert failed["cleanse"] == "failed"
+                finally:
+                    restored = s3.put_object(**target, Body=content, ContentType=source["ContentType"],
+                                             Metadata=source["Metadata"], IfNoneMatch="*")
+                    assert restored["ETag"] == source["ETag"]
+
+            # The knowledge page recovers by deleting the failed file and uploading again.
+            removed = await api.delete(
+                f"/indices/{index}/documents", params={"file_id": file_id, "scope": "full"},
+            )
+            await confirm_file_deletion(removed, index, file_id)
+            mark_asset_state("knowledge_files", file_id, "DELETED")
+
+            replacement = await _upload_kb_file(identity, index)
+            new_id = replacement["record"]["file_id"]
+            assert new_id != file_id, "The upload reused the failed file record"
+            assert _ingestion_spec(replacement)["filename"] == _ingestion_spec(uploaded)["filename"]
+            fresh = _owned_file_state(index, new_id)
+            assert fresh["status"] == "UPLOADED" and fresh["key"] == replacement["object_name"]
+            assert fresh["sha256"] == state["sha256"], "The new upload must contain the original bytes"
+            completed = await _process_owned_file(api, index, replacement)
+            assert completed["task_id"] != failed["task_id"]
+            assert completed["status"] == "COMPLETED" and not completed["error"], completed["error"]
 
 
 async def _redis_recovery(identity) -> None:
-    destructive_deployment_enabled()
     from shared.factories.agent import retrieval_agent
 
-    async with retrieval_agent(identity) as agent_id, temporary_conversation(identity, "D5 Redis recovery") as conversation_id:
+    async with (
+        DeploymentGuard("REL-04", *SCOPES["REL-04"]) as deployment,
+        retrieval_agent(identity) as agent_id,
+        temporary_conversation(identity, "D5 Redis recovery") as conversation_id,
+    ):
         async with client("runtime", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
             baseline = await api.get(f"/conversation/{conversation_id}")
         assert_status(baseline, 200)
@@ -197,7 +257,7 @@ async def _redis_recovery(identity) -> None:
                                 continue
                             if not fault_injected and isinstance(event, dict) and event.get("type") == "agent_new_run":
                                 fault_injected = True
-                                await _compose_service("stop", "redis")
+                                await deployment.action("stop", "redis")
                                 try:
                                     async with client("runtime", token=identity.access_token, timeout=30) as stopper:
                                         outage_stop = await stopper.get(f"/agent/stop/{conversation_id}")
@@ -206,14 +266,14 @@ async def _redis_recovery(identity) -> None:
                                     # acceptable; recovery and retry are still required.
                                     pass
                                 finally:
-                                    await _compose_service("start", "redis")
+                                    await deployment.action("start", "redis")
                                 await _wait_runtime_ready(identity)
                         else:
                             stream_finished = True
                 finally:
                     if fault_injected:
                         # Idempotent even when the normal path already started it.
-                        await _compose_service("start", "redis")
+                        await deployment.action("start", "redis")
 
         assert fault_injected, "agent run ended before Redis fault injection; recovery was not tested"
         if outage_stop is not None:
@@ -327,7 +387,7 @@ _REL06_WORKER_LOG_RE = re.compile(
 
 
 def _rel06_expected_topology() -> tuple[dict[str, tuple[str, int]], list[str]]:
-    """Recompute backend/http/data_process_service.py::_build_worker_configs from const.py defaults."""
+    """Recompute the retired Data Process worker settings from their historical defaults."""
     text = (repo_root() / "backend" / 'contracts' / 'constants' / 'environment.py').read_text(encoding="utf-8")
     dp = int(re.search(r'DP_PART_PROCESSOR_COUNT = int\(os\.getenv\("DP_PART_PROCESSOR_COUNT", "(\d+)"\)\)', text).group(1))
     actor_cpus = int(re.search(r'RAY_ACTOR_NUM_CPUS = int\(os\.getenv\("RAY_ACTOR_NUM_CPUS", "(\d+)"\)\)', text).group(1))
@@ -438,7 +498,7 @@ def _rel06_record(evidence: dict) -> None:
         )
 
 
-def _rel06_spec(uploaded: dict) -> dict:
+def _ingestion_spec(uploaded: dict) -> dict:
     return {
         "path_or_url": uploaded["object_name"],
         "filename": uploaded["payload"]["uploaded_filenames"][0],
@@ -476,7 +536,7 @@ async def _forward_queue_isolation(identity) -> None:
                 submitted = await api.post(
                     "/file/process",
                     json={
-                        "files": [_rel06_spec(uploaded) for uploaded in big_files],
+                        "files": [_ingestion_spec(uploaded) for uploaded in big_files],
                         "index_name": index, "destination": "minio", "chunking_strategy": "basic",
                     },
                 )
@@ -508,7 +568,7 @@ async def _forward_queue_isolation(identity) -> None:
                     fault_submit = await api.post(
                         "/file/process",
                         json={
-                            "files": [_rel06_spec(uploaded) for uploaded in fault_files],
+                            "files": [_ingestion_spec(uploaded) for uploaded in fault_files],
                             "index_name": index, "destination": "minio", "chunking_strategy": "basic",
                         },
                     )
@@ -542,7 +602,7 @@ async def _forward_queue_isolation(identity) -> None:
                     retry = await api.post(
                         "/file/process",
                         json={
-                            "files": [_rel06_spec(uploaded) for uploaded in retry_files],
+                            "files": [_ingestion_spec(uploaded) for uploaded in retry_files],
                             "index_name": index, "destination": "minio", "chunking_strategy": "basic",
                         },
                     )

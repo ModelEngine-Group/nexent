@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from management.services.agent import nl2agent as nl2agent_service
+from tools.nl2agent import catalog as nl2agent_catalog
+from management.services.agent.nl2agent import drafts as nl2agent_service
 from management.services.mcp import service as mcp_service
 from management.services.skill import service as skill_service
 from management.services.tool import configuration as tool_configuration
@@ -50,10 +51,10 @@ def _install_catalog_dependencies(monkeypatch, tools: list) -> None:
 @pytest.mark.case_id("UT-BE-AUTO-696FDBCE6806523B")
 @pytest.mark.stage("D1")
 def _check_knowledge_tool_constants_are_defined() -> None:
-    assert nl2agent_service._LOCAL_KNOWLEDGE_TOOL_NAMES == frozenset({
+    assert nl2agent_catalog._LOCAL_KNOWLEDGE_TOOL_NAMES == frozenset({
         "knowledge_base_search",
     })
-    assert nl2agent_service._AIDP_KNOWLEDGE_TOOL_NAME == "aidp_search"
+    assert nl2agent_catalog._AIDP_KNOWLEDGE_TOOL_NAME == "aidp_search"
 
 
 @pytest.mark.stage("D1")

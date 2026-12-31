@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: RESOURCE-GRANT-REGRESSIONS-20261218
+  change_type: bugfix
+  bug_id: RESOURCE-GRANT-REGRESSIONS-20261218
+  title: 修复技能目录、知识库授权、批量权限和模型升级回填
+  description: 让已有资源授权在文件读取、知识库写入、批量编辑及升级后保持一致。
+  observed_behavior: 已授权技能的目录返回 404，普通编辑者无法保存知识库授权，批量改动波及未选组，模型补写可能恢复已清空的授权或留下空租户副本。
+  expected_behavior: 目录遵循查看权限，普通知识库编辑者可为本租户有效组授权，只修改批量选中的组，升级不恢复已撤销的授权。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: 旧断言把普通编辑者视为只读，未区分批量选择和授权成员，也未模拟首次补写前就已撤销授权的模型及两份迁移的重叠。
+  feature_contract_changed: false
+  affected_features:
+    existing: [GRANT-SDK]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SKILL-GRANT-D3-001, KB-GRANT-D3-001, MODEL-GRANT-D3-001, KB-GRANT-D2-007]
+    added: []
+    modified: [GRANT-UI-D4-001, SCHEMA-MIGRATION-D5-012]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/database/test_skill_db.py
+    - test/backend/app/test_skill_grant_app.py
+    - test/backend/app/test_skill_app.py
+    - test/backend/services/test_vectordatabase_service.py
+    - test/backend/app/test_vectordatabase_app.py
+    - test/ext_components/aidp/test_aidp_mgmt_app.py
+    - frontend/tests/component/resourceGrant.test.tsx
+    - frontend/tests/component/mcpServiceGrant.test.tsx
+    behaviors:
+    - 技能文件树轻量查询提供授权判断所需的资源、租户、创建者和来源。
+    - 本地和 AIDP 知识库按编辑权限保存授权，拒绝只读和跨租户修改。
+    - 搜索或取消批量操作不会撤销授权或误改未选中的组。
+    reason: 单元和组件测试覆盖角色判断、保存和选择边界。实际迁移和存储行为由既有 D3、D5 验证。
+  notes: 依据 RESOURCE-GRANT-CONFIG-20261209 和交接包 sdd/resource-grant 中 KB-003、KB-008、UI-003 及升级要求。D5 只在自建事务模式下执行，回滚自有数据。旧字段的物理移除沿用原需求中的兼容待办。

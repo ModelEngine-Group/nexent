@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import {
@@ -6,13 +8,18 @@ import {
   useContext,
   ReactNode,
   useCallback,
+  useRef,
   useEffect,
 } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DOCUMENT_ACTION_TYPES } from "@/const/knowledgeBase";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
-import { DocumentState, DocumentAction } from "@/types/knowledgeBase";
+import type {
+  DocumentState,
+  DocumentAction,
+  DocumentDeletionStatus,
+} from "@/types/knowledgeBase";
 import type { QuotaStatusResponse } from "@/types/quota";
 import log from "@/lib/logger";
 import { areDocumentsEqual } from "@/lib/documentStateUtils";
@@ -24,6 +31,8 @@ const documentReducer = (
 ): DocumentState => {
   switch (action.type) {
     case DOCUMENT_ACTION_TYPES.FETCH_SUCCESS:
+      const { [action.payload.kbId]: previousError, ...loadErrorsByKbId } =
+        state.loadErrorsByKbId ?? {};
       const documentsUnchanged = areDocumentsEqual(
         state.documentsMap[action.payload.kbId],
         action.payload.documents
@@ -31,7 +40,8 @@ const documentReducer = (
       if (
         documentsUnchanged &&
         !state.isLoadingDocuments &&
-        state.error === null
+        state.error === null &&
+        !previousError
       ) {
         return state;
       }
@@ -46,6 +56,7 @@ const documentReducer = (
         },
         isLoadingDocuments: false,
         error: null,
+        loadErrorsByKbId,
       };
     case DOCUMENT_ACTION_TYPES.SELECT_DOCUMENT:
       // Toggle document selection
@@ -126,13 +137,33 @@ const documentReducer = (
         loadingKbIds: newLoadingKbIds,
       };
     case DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS:
+      if (action.kbId) {
+        const documentsMap = { ...state.documentsMap };
+        const loadErrorsByKbId = { ...state.loadErrorsByKbId };
+        const loadingKbIds = new Set(state.loadingKbIds);
+        delete documentsMap[action.kbId];
+        delete loadErrorsByKbId[action.kbId];
+        loadingKbIds.delete(action.kbId);
+        return { ...state, documentsMap, loadErrorsByKbId, loadingKbIds };
+      }
       return {
         ...state,
         documentsMap: {},
         selectedIds: [],
         error: null,
+        loadErrorsByKbId: {},
       };
     case DOCUMENT_ACTION_TYPES.ERROR:
+      if (action.kbId) {
+        return {
+          ...state,
+          loadErrorsByKbId: {
+            ...state.loadErrorsByKbId,
+            [action.kbId]: action.payload,
+          },
+          isLoadingDocuments: false,
+        };
+      }
       return {
         ...state,
         error: action.payload,
@@ -147,6 +178,7 @@ const documentReducer = (
 export const DocumentContext = createContext<{
   state: DocumentState;
   dispatch: React.Dispatch<DocumentAction>;
+  clearDocuments: (kbId: string) => void;
   fetchDocuments: (
     kbId: string,
     forceRefresh?: boolean,
@@ -160,7 +192,7 @@ export const DocumentContext = createContext<{
     kbId: string,
     docId: string,
     fileId?: string
-  ) => Promise<void>;
+  ) => Promise<DocumentDeletionStatus>;
 }>({
   state: {
     documentsMap: {},
@@ -172,9 +204,12 @@ export const DocumentContext = createContext<{
     error: null,
   },
   dispatch: () => {},
+  clearDocuments: () => {},
   fetchDocuments: async () => {},
   uploadDocuments: async () => undefined,
-  deleteDocument: async () => {},
+  deleteDocument: async () => {
+    throw new Error("DocumentProvider is required to delete documents");
+  },
 });
 
 // Custom hook for using the context
@@ -199,8 +234,16 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
     error: null,
   });
 
+  const requests = useRef(new Map<string, AbortController>());
+  const clearDocuments = useCallback((kbId: string) => {
+    requests.current.get(kbId)?.abort();
+    requests.current.delete(kbId);
+    dispatch({ type: DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS, kbId });
+  }, []);
+
   // Listen for document update events
   useEffect(() => {
+    const pending = requests.current;
     const handleDocumentsUpdated = (event: Event) => {
       const customEvent = event as CustomEvent;
       if (
@@ -226,6 +269,8 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
 
     // Cleanup function
     return () => {
+      pending.forEach((controller) => controller.abort());
+      pending.clear();
       window.removeEventListener(
         "documentsUpdated",
         handleDocumentsUpdated as EventListener
@@ -237,7 +282,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
   const fetchDocuments = useCallback(
     async (kbId: string, forceRefresh?: boolean, kbSource?: string) => {
       // Skip if already loading this kb
-      if (state.loadingKbIds.has(kbId)) return;
+      if (requests.current.has(kbId)) return;
 
       // If forceRefresh is false and we have cached data, return directly
       if (
@@ -248,6 +293,8 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
         return; // If we have cached data and don't need force refresh, return directly without server request
       }
 
+      const controller = new AbortController();
+      requests.current.set(kbId, controller);
       dispatch({
         type: DOCUMENT_ACTION_TYPES.SET_LOADING_KB_ID,
         payload: { kbId, isLoading: true },
@@ -257,26 +304,33 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
         // Use getAllFiles() to get documents including those not yet in ES
         const documents = await knowledgeBaseService.getAllFiles(
           kbId,
-          kbSource
+          kbSource,
+          controller.signal
         );
+        if (controller.signal.aborted) return;
         dispatch({
           type: DOCUMENT_ACTION_TYPES.FETCH_SUCCESS,
           payload: { kbId, documents },
         });
       } catch (error) {
+        if (controller.signal.aborted) return;
         log.error(t("document.error.fetch"), error);
         dispatch({
           type: DOCUMENT_ACTION_TYPES.ERROR,
+          kbId,
           payload: t("document.error.load"),
         });
       } finally {
-        dispatch({
-          type: DOCUMENT_ACTION_TYPES.SET_LOADING_KB_ID,
-          payload: { kbId, isLoading: false },
-        });
+        if (requests.current.get(kbId) === controller) {
+          requests.current.delete(kbId);
+          dispatch({
+            type: DOCUMENT_ACTION_TYPES.SET_LOADING_KB_ID,
+            payload: { kbId, isLoading: false },
+          });
+        }
       }
     },
-    [state.loadingKbIds, state.documentsMap, t]
+    [state.documentsMap, t]
   );
 
   // Upload documents to a knowledge base
@@ -296,23 +350,20 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
           payload: true,
         });
 
-        // Get latest status immediately after upload
-        const latestDocuments = await knowledgeBaseService.getAllFiles(kbId);
-        // Update document status
-        dispatch({
-          type: DOCUMENT_ACTION_TYPES.FETCH_SUCCESS,
-          payload: { kbId, documents: latestDocuments },
-        });
-
-        // Trigger document status update event to notify other components
-        window.dispatchEvent(
-          new CustomEvent("documentsUpdated", {
-            detail: {
-              kbId,
-              documents: latestDocuments,
-            },
-          })
-        );
+        try {
+          const latestDocuments = await knowledgeBaseService.getAllFiles(kbId);
+          dispatch({
+            type: DOCUMENT_ACTION_TYPES.FETCH_SUCCESS,
+            payload: { kbId, documents: latestDocuments },
+          });
+          window.dispatchEvent(
+            new CustomEvent("documentsUpdated", {
+              detail: { kbId, documents: latestDocuments },
+            })
+          );
+        } catch (error) {
+          log.error("Failed to refresh documents after upload", error);
+        }
 
         // Clear upload files
         dispatch({ type: DOCUMENT_ACTION_TYPES.SET_UPLOAD_FILES, payload: [] });
@@ -349,17 +400,25 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
   const deleteDocument = useCallback(
     async (kbId: string, docId: string, fileId?: string) => {
       try {
-        await knowledgeBaseService.deleteDocument(docId, kbId, fileId);
-        dispatch({
-          type: DOCUMENT_ACTION_TYPES.DELETE_DOCUMENT,
-          payload: { kbId, docId },
-        });
+        const status = await knowledgeBaseService.deleteDocument(
+          docId,
+          kbId,
+          fileId
+        );
+        if (status === "success") {
+          dispatch({
+            type: DOCUMENT_ACTION_TYPES.DELETE_DOCUMENT,
+            payload: { kbId, docId },
+          });
+        }
+        return status;
       } catch (error) {
         log.error(t("document.error.delete"), error);
         dispatch({
           type: DOCUMENT_ACTION_TYPES.ERROR,
           payload: `${t("document.error.delete")}. ${t("document.error.retry")}`,
         });
+        throw error;
       }
     },
     [t]
@@ -370,6 +429,7 @@ export const DocumentProvider: React.FC<DocumentProviderProps> = ({
       value={{
         state,
         dispatch,
+        clearDocuments,
         fetchDocuments,
         uploadDocuments,
         deleteDocument,

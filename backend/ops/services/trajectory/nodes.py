@@ -4,14 +4,25 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
+from agentos.protocol import RUN_ID_PATTERN
+from nexent.monitor.trajectory.bodies import body_locations
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import READ_CHECKPOINT, TEXT_REFERENCE_BYTES, Text
+from nexent.monitor.agent_core import recorded_core
+from nexent.monitor.agent_failure import known_failure, known_mcp_message
 from nexent.monitor.agent_version import valid_agent_version
+from nexent.monitor.tool_arguments import valid_diagnostic_name
 
+from .argument_rejections import attach_argument_rejections
 from .code_nodes import simplify_code_nodes
+from .node_index import NodeIndex
+from .pre_call import group_call_phases
 from .primitives import finite_number
+from .runtime_preparation import DETAILS
+from .span_index import SpanIndex
 
 BODY_FIELDS = {
     "input": "input.value",
@@ -25,6 +36,31 @@ DEFERRED_TEXT_ATTRIBUTES = frozenset(BODY_FIELDS.values()) | {
     "nexent.run.snapshot",
 }
 FAILURE_REASON_LIMIT = 1024
+_EXECUTOR_NAMES = {"python_interpreter", "nexent_execute_python", "nexent_execute_block"}
+
+
+def _call_attributes(node, attrs):
+    """Use captured identities only. An execution ID is distinct from a model or provider call ID."""
+    keys = {
+        "nexent.model.request_id": "nexent.logical_request_id" if node["kind"] == "model" else "nexent.model.request_id",
+        "nexent.tool.local_call_id": "nexent.tool.local_call_id",
+        "nexent.tool.parent_call_id": "nexent.tool.parent_call_id",
+        "nexent.tool.provider_call_id": "nexent.tool.provider_call_id",
+    }
+    for field, key in keys.items():
+        value = attrs.get(key)
+        if valid_diagnostic_name(value) and (not isinstance(value, Text) or len(value) == value.char_count):
+            node["attributes"][field] = str(value)
+    if node["kind"] == "tool":
+        source = attrs.get("nexent.tool.source")
+        if source in ("tool", "mcp", "a2a", "subagent", "sandbox"):
+            node["attributes"]["nexent.tool.source"] = source
+        if node["name"] in _EXECUTOR_NAMES and source in (None, "sandbox"):
+            node["attributes"]["nexent.tool.is_executor"] = True
+        if attrs.get("nexent.tool.result.is_error") is True:
+            node["attributes"]["nexent.tool.result.is_error"] = True
+        if "nexent.tool.local_call_id" in node["attributes"]:
+            node["attributes"].setdefault("nexent.call_id", node["attributes"]["nexent.tool.local_call_id"])
 
 
 def any_value(value):
@@ -116,9 +152,29 @@ def _agent_display_name(attrs):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _failure_reason(kind, attrs, span_status):
+def _legacy_agent_reason(span, attrs):
+    """Recognize explicit historical markers without returning arbitrary span text."""
+    lang = "zh" if str(attrs.get("agent.language", "")).lower().startswith("zh") else "en"
+    reason = known_failure(attrs.get("error.type"), lang)
+    if reason:
+        return reason
+    messages = [attrs.get("error.message"), span.get("status", {}).get("message")]
+    for event in span.get("events", []):
+        if event.get("name") in ("agent.run.error", "exception"):
+            fields = attributes(event.get("attributes", []))
+            name = fields.get("exception.type") or fields.get("error.type")
+            if isinstance(name, str) and (reason := known_failure(name.rsplit(".", 1)[-1], lang)):
+                return reason
+            messages.append(fields.get("exception.message") or fields.get("error.message"))
+    for message in messages:
+        if reason := known_mcp_message(message, lang):
+            return reason
+    return None
+
+
+def _failure_reason(kind, attrs, span):
     """Expose a bounded diagnostic independently of input and output bodies."""
-    candidates = []
+    candidates = [span.get("status", {}).get("message"), attrs.get("error.type")]
     if kind == "model":
         encoded = attrs.get("nexent.error")
         if isinstance(encoded, str) and (
@@ -129,23 +185,27 @@ def _failure_reason(kind, attrs, span_status):
             except (ValueError, RecursionError):
                 error = None
             if isinstance(error, dict):
-                candidates.extend(
+                candidates = [
                     error.get(key)
                     for key in ("safe_message", "diagnostic_code", "category")
-                )
+                ] + candidates
+    elif kind == "agent":
+        # Older agent exceptions can contain provider or workspace details.
+        candidates = [attrs.get("nexent.preparation.failure_reason"), attrs.get("nexent.agent.failure_reason")]
     else:
-        candidates.append(attrs.get("error.message"))
-    candidates.extend((span_status.get("message"), attrs.get("error.type")))
+        candidates.insert(0, attrs.get("error.message"))
     for value in candidates:
         if not isinstance(value, str) or not value.strip():
             continue
         reason = value.strip()
+        if kind == "tool" and reason in ("Exception", "builtins.Exception"):
+            continue
         if len(reason) > FAILURE_REASON_LIMIT or (
             isinstance(value, Text) and len(value) < value.char_count
         ):
             return reason[: FAILURE_REASON_LIMIT - 1].rstrip() + "…"
         return reason
-    return None
+    return _legacy_agent_reason(span, attrs) if kind == "agent" else None
 
 
 def _defer_attribute_previews(items):
@@ -153,66 +213,97 @@ def _defer_attribute_previews(items):
     for item in items:
         if item["key"] in DEFERRED_TEXT_ATTRIBUTES:
             value = item["value"].get("stringValue")
-            if isinstance(value, Text) and value:
-                item["value"]["stringValue"] = value.without_preview()
+            if isinstance(value, Text):
+                if value:
+                    item["value"]["stringValue"] = value.without_preview()
                 retained += TEXT_REFERENCE_BYTES
     return retained
 
 
-def build_nodes(
+def _index_request(request, spans, fragments, check, defer_previews, archived_bodies, compact):
+    """Drop traversal locals before the next potentially suspended OTLP request."""
+    capture_gap = False
+    for resource in request.get("resourceSpans", []):
+        for scope in resource.get("scopeSpans", []):
+            for span in scope.get("spans", []):
+                retained = 0
+                if archived_bodies:
+                    locations = body_locations(span)
+                    retained += len(locations) * TEXT_REFERENCE_BYTES
+                    for item in span.get("attributes", []):
+                        if item["key"] in locations:
+                            item["value"]["stringValue"] = locations[item["key"]]
+                if defer_previews:
+                    # These requests are owned by the archive parser. Preserve the full
+                    # digest and coordinates so duplicate checks and body reads stay exact.
+                    retained = _defer_attribute_previews(span.get("attributes", []))
+                    for event in span.get("events", []):
+                        retained += _defer_attribute_previews(event.get("attributes", []))
+                attrs = attributes(span.get("attributes", []))
+                fragment = (
+                    span.get("name") == "nexent.trajectory.fragment"
+                    or attrs.get("nexent.span.role") == "fragment"
+                )
+                if not compact or fragment:
+                    retained += len(json.dumps(span, ensure_ascii=False).encode()) * 4
+                else:
+                    # The index accounts for its encoded metadata and recipe references.
+                    retained = 0
+                check(nodes=1, retained=retained)
+                dropped = any(
+                    span.get(field, 0)
+                    for field in (
+                        "droppedAttributesCount",
+                        "droppedEventsCount",
+                        "droppedLinksCount",
+                    )
+                ) or any(
+                    item.get("droppedAttributesCount", 0)
+                    for item in [*span.get("events", []), *span.get("links", [])]
+                )
+                if dropped or attrs.get("nexent.trajectory.gap"):
+                    capture_gap = True
+                if fragment:
+                    owner = f"otel:{span['traceId']}:{attrs.get('nexent.owner_span_id', span.get('parentSpanId', ''))}"
+                    fragments.setdefault(owner, []).append((span, attrs))
+                else:
+                    key = native_id(span)
+                    if key in spans:
+                        # Immutable exports may be repeated; only identical records are valid.
+                        if not _same_export(spans[key][0], span):
+                            raise TrajectoryCorrupt("Conflicting duplicate span")
+                        continue
+                    spans[key] = (span, attrs)
+    return capture_gap
+
+
+def build_nodes(requests, **options):
+    """Synchronous callers supply complete OTLP requests."""
+    return next(item for item in build_node_steps(requests, **options) if item is not READ_CHECKPOINT)
+
+
+def build_node_steps(
     requests,
     *,
     conversation_id,
     complete=True,
     check=lambda **_: None,
     defer_previews=False,
+    archived_bodies=False,
+    run_core_type=None,
+    compact=False,
 ):
-    spans, fragments, aliases = {}, {}, {}
+    """Yield read checkpoints, then the complete execution projection."""
+    spans = SpanIndex(check, attributes) if compact else {}
+    fragments, aliases = {}, {}
     capture_gap = False
     for request in requests:
-        for resource in request.get("resourceSpans", []):
-            for scope in resource.get("scopeSpans", []):
-                for span in scope.get("spans", []):
-                    retained = 0
-                    if defer_previews:
-                        # These requests are owned by the archive parser. Preserve the full
-                        # digest and coordinates so duplicate checks and body reads stay exact.
-                        retained = _defer_attribute_previews(span.get("attributes", []))
-                        for event in span.get("events", []):
-                            retained += _defer_attribute_previews(event.get("attributes", []))
-                    check(
-                        nodes=1,
-                        retained=retained
-                        + len(json.dumps(span, ensure_ascii=False).encode()) * 4,
-                    )
-                    attrs = attributes(span.get("attributes", []))
-                    dropped = any(
-                        span.get(field, 0)
-                        for field in (
-                            "droppedAttributesCount",
-                            "droppedEventsCount",
-                            "droppedLinksCount",
-                        )
-                    ) or any(
-                        item.get("droppedAttributesCount", 0)
-                        for item in [*span.get("events", []), *span.get("links", [])]
-                    )
-                    if dropped or attrs.get("nexent.trajectory.gap"):
-                        complete, capture_gap = False, True
-                    if (
-                        span.get("name") == "nexent.trajectory.fragment"
-                        or attrs.get("nexent.span.role") == "fragment"
-                    ):
-                        owner = f"otel:{span['traceId']}:{attrs.get('nexent.owner_span_id', span.get('parentSpanId', ''))}"
-                        fragments.setdefault(owner, []).append((span, attrs))
-                    else:
-                        key = native_id(span)
-                        if key in spans:
-                            # Immutable exports may be repeated; only identical records are valid.
-                            if not _same_export(spans[key][0], span):
-                                raise TrajectoryCorrupt("Conflicting duplicate span")
-                            continue
-                        spans[key] = (span, attrs)
+        if request is READ_CHECKPOINT:
+            yield READ_CHECKPOINT
+            continue
+        if _index_request(request, spans, fragments, check, defer_previews, archived_bodies, compact):
+            complete, capture_gap = False, True
+        del request
     for key, values in fragments.items():
         if key not in spans:
             fragment, attrs = values[0]
@@ -228,8 +319,12 @@ def build_nodes(
                 attrs,
             )
             complete = False
+    indexed = compact and spans.storage is not None
     captured_names = {}
-    for span, attrs in spans.values():
+    name_sources = spans.values() if not compact or spans.needs_agent_names else ()
+    for ordinal, (span, attrs) in enumerate(name_sources):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         if str(attrs.get("openinference.span.kind", "")).upper() != "AGENT" and not attrs.get("nexent.trajectory.root"):
             continue
         agent_id, display_name = attrs.get("agent.id"), _agent_display_name(attrs)
@@ -237,13 +332,27 @@ def build_nodes(
         if not display_name and isinstance(legacy_name, str):
             display_name = legacy_name.strip()
         if agent_id is not None and display_name:
-            captured_names.setdefault(str(agent_id), set()).add(display_name)
-    nodes = {}
-    for key, (span, attrs) in spans.items():
+            names = captured_names.setdefault(str(agent_id), set())
+            # A second distinct name already makes the legacy fallback ambiguous.
+            if len(names) < 2 and display_name not in names:
+                if indexed:
+                    check(retained=512 + 4 * (len(str(agent_id)) + len(display_name)))
+                names.add(display_name)
+    nodes, runtime_details = {}, []
+    if indexed:
+        nodes = NodeIndex(spans.storage, check)
+        aliases = nodes.aliases
+    source = spans.project() if indexed else spans.items()
+    for ordinal, (key, (span, attrs)) in enumerate(source):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         identity = str(attrs.get("nexent.record_id") or key)
         if identity in nodes:
             raise TrajectoryCorrupt("Business node identity is duplicated")
-        aliases[key] = identity
+        if indexed:
+            aliases.record(key, identity, span, attrs)
+        else:
+            aliases[key] = identity
         started, finished, duration = times(span)
         if finished is None or "nexent.availability.duration_ms" in attrs:
             duration = None
@@ -379,7 +488,6 @@ def build_nodes(
                     "nexent.attempt_id",
                     "nexent.attempt_no",
                     "nexent.call_id",
-                    "nexent.core_type",
                     "llm.ttft_basis",
                 )
             },
@@ -399,10 +507,20 @@ def build_nodes(
                 if f"nexent.availability.{slot}" in attrs
             },
         }
-        if kind in ("model", "tool") and status in ("failed", "error"):
-            failure_reason = _failure_reason(kind, attrs, span_status)
+        if kind in ("model", "tool"):
+            _call_attributes(node, attrs)
+        if kind in ("agent", "model", "tool") and status in ("failed", "error"):
+            failure_reason = _failure_reason(kind, attrs, span)
             if failure_reason is not None:
                 node["failure_reason"] = failure_reason
+            if kind in ("agent", "tool"):
+                run_id = attrs.get("nexent.agentos.run_id" if kind == "tool" else "nexent.agent_run_id")
+                if isinstance(run_id, str) and re.fullmatch(RUN_ID_PATTERN, run_id):
+                    if kind == "tool" or attrs.get("nexent.preparation.failure_reason"):
+                        node["attributes"]["nexent.agent_run_id"] = str(run_id)
+                    elif attrs.get("nexent.agent.failure_reason"):
+                        # Only the complete subtree can confirm a failure before the first call.
+                        node["_worker_run_id"] = str(run_id)
         if kind == "phase" and span.get("name") == "memory.prepare":
             if attrs.get("agent.name"):
                 node["attributes"]["agent.name"] = str(attrs["agent.name"])
@@ -412,10 +530,32 @@ def build_nodes(
                 display_name = next(iter(candidates))
             if display_name:
                 node["attributes"]["agent.display_name"] = display_name
+        if core := recorded_core(attrs.get("nexent.core_type")):
+            node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
+        if indexed:
+            nodes.observe(node)
+        elif compact:
+            # The final graph coexists with the index until all cross-span links are resolved.
+            check(
+                retained=len(json.dumps(node, ensure_ascii=False).encode()) * 4
+                + sum(isinstance(value, Text) for value in bodies.values()) * TEXT_REFERENCE_BYTES
+            )
         nodes[identity] = node
+        if kind == "context" and node["name"] in DETAILS:
+            # Parent IDs are resolved below, before technical nodes leave the public tree.
+            timing = {field: span.get(field) for field in ("startTimeUnixNano", "endTimeUnixNano")}
+            if indexed:
+                check(retained=768 + 4 * len(identity))
+                node = {"id": identity, "name": node["name"]}
+            runtime_details.append((node, timing))
+    if not indexed or nodes.has_rejections:
+        yield from attach_argument_rejections(spans, nodes, aliases, check=check if indexed else None)
     # Fold sandbox implementation phases only when an initialization ancestor exists.
-    for node in nodes.values():
+    candidates = nodes.values() if not indexed or nodes.has_sandbox else ()
+    for ordinal, node in enumerate(candidates):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         if node["kind"] != "phase" or node["name"] not in {"agent.sandbox.warmup", "agent.sandbox.workspace"}:
             continue
         parent = node["parent_id"] or aliases.get(node["_native_parent"], node["_native_parent"])
@@ -425,15 +565,20 @@ def build_nodes(
             ancestor = nodes[parent]
             if ancestor["kind"] == "phase" and ancestor["name"] == "agent.sandbox.initialize":
                 node["kind"] = "context"
+                if indexed:
+                    nodes.has_context = True
+                    nodes[node["id"]] = node
                 break
             parent = ancestor["parent_id"] or aliases.get(ancestor["_native_parent"], ancestor["_native_parent"])
     # Technical spans retain source ancestry but do not become Agent/model/tool calls.
-    for node in nodes.values():
+    for ordinal, node in enumerate(nodes.values()):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         parent = node["parent_id"] or aliases.get(
             node["_native_parent"], node["_native_parent"]
         )
         visited = set()
-        while parent in nodes and nodes[parent]["kind"] == "context":
+        while (not indexed or nodes.has_context) and parent in nodes and nodes[parent]["kind"] == "context":
             if parent in visited:
                 raise TrajectoryCorrupt("Technical parent hierarchy contains a cycle")
             visited.add(parent)
@@ -441,44 +586,57 @@ def build_nodes(
             parent = ancestor["parent_id"] or aliases.get(
                 ancestor["_native_parent"], ancestor["_native_parent"]
             )
-        node["parent_id"] = parent
-        node["_native_parent"] = None
-    nodes = {key: value for key, value in nodes.items() if value["kind"] != "context"}
-    children = {key: [] for key in nodes}
-    roots, missing = [], False
-    for node in nodes.values():
-        native_parent = node.pop("_native_parent")
-        node["parent_id"] = node["parent_id"] or aliases.get(
-            native_parent, native_parent
-        )
-        parent = node["parent_id"]
-        if parent in nodes:
-            children[parent].append(node["id"])
-        elif parent:
-            node["attributes"]["missing_parent"] = True
-            missing = True
+        if indexed:
+            if parent != node["parent_id"]:
+                nodes.reparent(node["id"], parent)
         else:
-            roots.append(node["id"])
+            node["parent_id"] = parent
+            node.pop("_native_parent")
+    if indexed:
+        for node, _ in runtime_details:
+            node["parent_id"] = nodes[node["id"]]["parent_id"]
+        roots, missing = yield from nodes.resolve_parents()
+    else:
+        nodes = {key: value for key, value in nodes.items() if value["kind"] != "context"}
+        children = {key: [] for key in nodes}
+        roots, missing = [], False
+        for node in nodes.values():
+            parent = node["parent_id"]
+            if parent in nodes:
+                children[parent].append(node["id"])
+            elif parent:
+                node["attributes"]["missing_parent"] = True
+                missing = True
+            else:
+                roots.append(node["id"])
     visiting, done = set(), set()
 
+    processed = 0
+
     def aggregate(identity, depth=0):
+        nonlocal processed
+        processed += 1
+        if indexed and processed % 256 == 0:
+            yield READ_CHECKPOINT
         if depth > 128 or identity in visiting:
             raise TrajectoryCorrupt(
                 "Node hierarchy contains a cycle or exceeds depth budget"
             )
-        if identity in done:
-            return
+        if (nodes.completed(identity) if indexed else identity in done):
+            return nodes[identity] if depth else None
         visiting.add(identity)
         node = nodes[identity]
         totals = [0, 0, 0]
         known = [True, True, True]
-        models = tools = 0
+        models = tools = executors = 0
         subtree_complete = complete and not missing
-        for child_id in children[identity]:
-            aggregate(child_id, depth + 1)
-            child = nodes[child_id]
+        child_count = 0
+        for child_id in (nodes.children(identity) if indexed else children[identity]):
+            child = yield from aggregate(child_id, depth + 1)
+            child_count += 1
             models += child["_models"]
             tools += child["_tools"]
+            executors += child["_executors"]
             for index in range(3):
                 totals[index] += child["_totals"][index]
                 known[index] &= child["_known"][index]
@@ -490,11 +648,17 @@ def build_nodes(
                 known[index] &= value is not None
         elif node["kind"] == "tool":
             tools += 1
-        node.update(_models=models, _tools=tools, _totals=totals, _known=known)
-        node["direct_child_count"] = len(children[identity])
+            executors += int(node["attributes"].get("nexent.tool.is_executor", False))
+        node.update(_models=models, _tools=tools, _executors=executors, _totals=totals, _known=known)
+        node["direct_child_count"] = child_count
         if node["kind"] == "agent":
+            worker_id = node.pop("_worker_run_id", None)
+            if worker_id and subtree_complete and not node["parent_id"] and not models and not tools:
+                node["attributes"]["nexent.agent_run_id"] = worker_id
             node["model_call_count"] = models if subtree_complete else None
             node["tool_call_count"] = tools if subtree_complete else None
+            node["business_tool_call_count"] = tools - executors if subtree_complete else None
+            node["executor_call_count"] = executors if subtree_complete else None
             node["usage"] = {
                 field: totals[i] if known[i] and subtree_complete else None
                 for i, field in enumerate(("input", "output", "total"))
@@ -508,19 +672,42 @@ def build_nodes(
                 },
             )
         visiting.remove(identity)
-        done.add(identity)
+        if indexed:
+            nodes.save_totals(node)
+        else:
+            done.add(identity)
+        return node
 
-    for identity in nodes:
-        aggregate(identity)
-    for node in nodes.values():
-        for field in ("_models", "_tools", "_totals", "_known"):
-            node.pop(field)
-    nodes = simplify_code_nodes(nodes, check=check)
+    try:
+        for identity in nodes:
+            yield from aggregate(identity)
+    finally:
+        # Break the recursive closure promptly on completion, cancellation and expiry.
+        del aggregate
     root_id = roots[0] if len(roots) == 1 else None
     if root_id:
-        nodes[root_id]["display_trace_id"] = conversation_id
-    return (
-        list(nodes.values()),
+        root_node = nodes[root_id]
+        root_node["display_trace_id"] = conversation_id
+        nodes[root_id] = root_node
+        if complete and not missing:
+            nodes = yield from group_call_phases(nodes, root_id, spans, aliases, check, runtime_details, indexed=indexed)
+        # Earlier SDK snapshots wrote smolagents even for Jiuwen roots.
+        if nodes[root_id]["kind"] == "agent" and (core := recorded_core(run_core_type)):
+            root_node["attributes"]["nexent.core_type"] = core
+            nodes[root_id] = root_node
+    if indexed:
+        yield READ_CHECKPOINT
+        if nodes.has_executors:
+            yield from simplify_code_nodes(nodes, check=check, indexed=True)
+        result = yield from nodes.finish(root_id)
+    else:
+        for node in nodes.values():
+            for field in ("_models", "_tools", "_executors", "_totals", "_known"):
+                node.pop(field, None)
+        yield from simplify_code_nodes(nodes, check=check)
+        result = list(nodes.values())
+    yield (
+        result,
         root_id,
         {
             "complete": complete and not missing and len(roots) == 1,

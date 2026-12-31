@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: GRANT-EMPTY-SELECTION-20261225
+  change_type: bugfix
+  bug_id: GRANT-EMPTY-SELECTION-20261225
+  title: 防止 MCP 和技能误将空的指定用户组保存为私有
+  description: 内嵌授权表格区分明确的私有选择与尚未完成的用户组选择，创建和编辑时均检查提交状态。
+  observed_behavior: 从租户内公开切换到指定用户组但未勾选，或清空原有勾选时，可以提交空授权，意外撤销原有访问权限。
+  expected_behavior: 有私有选项时，指定用户组至少勾选一组才能提交，返回上一步再进入仍保留待选择状态。选择私有才能明确清空授权。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 原测试主要使用只支持用户组的历史配置，未区分有私有选项时的空选和主动改为私有。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [GRANT-UI-D4-001], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/mcpServiceGrant.test.tsx
+    - frontend/tests/component/skillCreateModal.test.tsx
+    - frontend/tests/component/skillChatEditor.test.tsx
+    - frontend/tests/component/skillRepositoryEditLayout.test.tsx
+    behaviors:
+    - 切换到指定用户组或取消最后一个勾选时禁用提交，保留选择提示和返回上一步后的状态。
+    - 确认指定用户组和明确选择私有时的请求内容，保留默认私有及只读行为。
+    reason: 前端表单校验和授权草稿状态由组件测试验证，沿用已有的后端授权请求格式与权限校验。
+  notes: 对应 GRANT-SDK-RULE-014、017、018，复用 GRANT-UI-D4-001 的授权范围切换场景，空选边界在组件测试中验证。

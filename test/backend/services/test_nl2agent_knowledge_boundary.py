@@ -6,10 +6,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from contracts.nl2agent_resources import VerificationCheck
-from services import nl2agent_resource_flow as flow
-from management.services.agent import nl2agent as legacy
-from services.nl2agent_state_service import ResourceScope
+from contracts.nl2agent.resources import VerificationCheck
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from management.services.agent.nl2agent import drafts as legacy
+from infrastructure.redis.nl2agent_state import ResourceScope
 
 
 @pytest.mark.asyncio
@@ -39,10 +40,10 @@ async def test_recall_verification_and_binding_card_do_not_query_knowledge(monke
     monkeypatch.setattr(legacy, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
     monkeypatch.setattr(legacy, "query_all_enabled_tool_instances", lambda **kwargs: [])
     monkeypatch.setattr(legacy, "query_enabled_skill_instances", lambda **kwargs: [])
-    monkeypatch.setattr(flow, "read_resource_state", AsyncMock(side_effect=lambda _: state))
-    monkeypatch.setattr(flow, "update_resource_state", update)
-    monkeypatch.setattr(flow, "_progress", AsyncMock())
-    monkeypatch.setattr(flow.semantic, "resolve_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(shared_flow, "read_resource_state", AsyncMock(side_effect=lambda _: state))
+    monkeypatch.setattr(shared_flow, "update_resource_state", update)
+    monkeypatch.setattr(shared_flow, "_progress", AsyncMock())
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None))
     result = await flow.discover(scope, None, "bind")
     assert [item["candidate_ref"] for item in result["requirements"][0]["installed_candidates"]] == ["tool:2"]
     await flow.verify(scope, result["verification_batch_id"], [VerificationCheck(
@@ -64,7 +65,7 @@ async def test_recall_verification_and_binding_card_do_not_query_knowledge(monke
 @pytest.mark.parametrize("name,field", [("knowledge_base_search", "index_names"), ("aidp_search", "kds_list")])
 @pytest.mark.parametrize("configured,selected,ready", [(True, True, True), (False, True, False), (True, False, False)])
 async def test_binding_summary_uses_saved_configuration_without_provider(monkeypatch, name, field, configured, selected, ready):
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     resource = {
         "candidate_ref": "tool:2", "resource_type": "tool", "source": "LOCAL_TOOL", "name": name,

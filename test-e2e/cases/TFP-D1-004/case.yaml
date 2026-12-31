@@ -20,8 +20,8 @@ case:
     profile: mock
   steps:
   - order: 1
-    action: Provide an exact official tool, an unknown subclass, a same-name custom tool and an MCP source.
-    expected: Only the approved official source and exact implementation qualify.
+    action: Provide an exact official tool, an unknown subclass, a same-name custom tool and an MCP source. Provide the exact Runtime knowledge tool before and after attaching the trusted implementation.
+    expected: Only the approved official source and exact implementation qualify. A Runtime knowledge tool without an injected implementation delegates.
   - order: 2
     action: Only exact AidpSearchTool from the local source qualifies; MCP, custom, subclass and IndependentAidpSearchTool
       identities cannot impersonate aidp_search. Explicit omission from the allowlist delegates.
@@ -37,3 +37,14 @@ case:
   inputs:
   - Tool identity cannot be forged by names or sources
   assertions: *id001
+  acceptance:
+  - id: AC-01
+    description: Require a trusted local source and exact implementation, including trusted Runtime injection for the knowledge tool.
+    steps: [1]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Preserve AIDP identity and allowlist behavior for local and delegated execution.
+    steps: [2]
+    expected_results: [3]
+    forbidden_side_effects: [1]

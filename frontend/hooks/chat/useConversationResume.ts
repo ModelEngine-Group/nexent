@@ -2,6 +2,8 @@
 
 "use client";
 
+import { getRuntimePlanStore } from "@/lib/planStore";
+import { isPlanningEnabled } from "@/lib/planning";
 import { useEffect, useRef, type RefObject } from "react";
 import type { AssistantRuntime, ChatModelRunResult } from "@assistant-ui/react";
 import type { ConversationDetailReader } from "@/types/conversation";
@@ -41,6 +43,7 @@ export function useConversationResume({
   handleGenerationStopped,
   loadDetail = conversationService.getById,
   invalidateDetail,
+  reconciledSubmission,
 }: {
   runtime: AssistantRuntime;
   activeConversationId: string | undefined;
@@ -53,6 +56,7 @@ export function useConversationResume({
   handleGenerationStopped: (id: number) => void;
   loadDetail?: ConversationDetailReader;
   invalidateDetail?: (id: string) => void;
+  reconciledSubmission?: { conversationId: string; userId: number };
 }) {
   const pendingResumes = useRef(new Set<number>());
   const exhaustedReplay = useRef<
@@ -104,16 +108,26 @@ export function useConversationResume({
     let cancelled = false;
     void loadDetail(String(numericConversationId))
       .then(async (conversation) => {
+        if (cancelled) return;
+        const admittedDraft =
+          reconciledSubmission?.conversationId === String(numericConversationId)
+            ? reconciledSubmission
+            : undefined;
+        const needsHistory =
+          admittedDraft &&
+          !runtime.thread
+            .getState()
+            .messages.some(
+              (message) => message.id === String(admittedDraft.userId)
+            );
+        const hasStream =
+          conversation.streaming_message?.status === "streaming";
         if (
-          cancelled ||
-          conversation.streaming_message?.status !== "streaming" ||
+          (!hasStream && !needsHistory) ||
           resumedConversationIdsRef.current!.has(numericConversationId)
         ) {
           return;
         }
-        const streamingId = String(conversation.streaming_message.message_id);
-        if (exhaustedReplay.current?.messageId === streamingId) return;
-
         pending.add(numericConversationId);
         const remoteId = String(numericConversationId);
         const history = new RemoteConversationHistoryAdapter(
@@ -123,6 +137,16 @@ export function useConversationResume({
         );
         const repository = await history.load();
         if (cancelled || runtime.thread.getState().isRunning) return;
+        if (!hasStream || !conversation.streaming_message) {
+          pending.delete(numericConversationId);
+          runtime.thread.import(repository);
+          return;
+        }
+        const streamingId = String(conversation.streaming_message.message_id);
+        if (exhaustedReplay.current?.messageId === streamingId) {
+          pending.delete(numericConversationId);
+          return;
+        }
         const streaming = repository.messages.find(
           (entry) => entry.message.id === streamingId
         );
@@ -230,7 +254,14 @@ export function useConversationResume({
                   };
                 }
               },
-              enablePlan: chatMode === "planning",
+              planStore: getRuntimePlanStore(
+                runtime,
+                runtime.threads.getState().mainThreadId
+              ),
+              enablePlan: isPlanningEnabled(
+                chatMode === "planning",
+                conversation.workbench_config ? "workbench" : undefined
+              ),
               resume: true,
               resumeMessageId: conversation.streaming_message.message_id,
             },
@@ -254,7 +285,8 @@ export function useConversationResume({
                 },
               });
               const results:
-                AsyncIterable<ChatModelRunResult> | ChatModelRunResult[] =
+                | AsyncIterable<ChatModelRunResult>
+                | ChatModelRunResult[] =
                 Symbol.asyncIterator in resumedRun
                   ? resumedRun
                   : [await resumedRun];
@@ -316,5 +348,6 @@ export function useConversationResume({
     resumedConversationIdsRef,
     loadDetail,
     invalidateDetail,
+    reconciledSubmission,
   ]);
 }

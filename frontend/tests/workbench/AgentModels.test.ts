@@ -29,6 +29,27 @@ const reasoningModelFixture: ModelOption = {
   maxTokens: 0,
   connect_status: "available",
 };
+it("uses the first catalog match when an earlier alias matches a later ID", () => {
+  const catalog: ModelOption[] = [
+    { ...reasoningModelFixture, id: 2, displayName: "11", temperature: 0.2 },
+    { ...reasoningModelFixture, id: 11, temperature: 0.8 },
+  ];
+  const agent: Agent = {
+    ...reasoningAgentFixture,
+    model_ids: [11],
+    model_names: ["Configured model"],
+    model_params_override: { "11": { top_p: 0 } },
+  };
+
+  const [selected] = deriveModelOptions(agent, catalog);
+
+  expect(selected).toMatchObject({
+    id: "11",
+    name: "Configured model",
+    defaultSampling: { temperature: 0.2, top_p: 0 },
+  });
+});
+
 it.each([false, true, undefined])(
   "capability levels are identical in both scopes with saved thinking=%s",
   (enableThinking) => {

@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { App } from "antd";
@@ -41,7 +41,15 @@ vi.mock("@/hooks/model/useModelList", () => ({
   useModelList: () => ({ invalidate: vi.fn(async () => {}) }),
 }));
 
-const verifyCustomModel = vi.fn().mockResolvedValue(true);
+const verifyCustomModel = vi.fn();
+
+function deferChecks() {
+  const complete: Array<(connected: boolean) => void> = [];
+  verifyCustomModel.mockReset().mockImplementation(
+    () => new Promise<boolean>((resolve) => complete.push(resolve))
+  );
+  return () => act(() => complete.forEach((resolve) => resolve(true)));
+}
 
 vi.mock("@/services/modelService", () => ({
   modelService: {
@@ -97,6 +105,7 @@ function rowOf(displayName: string): HTMLElement {
 }
 
 it("lights up every clicked row and probes them all", async () => {
+  const finish = deferChecks();
   const user = userEvent.setup();
   renderSection();
 
@@ -105,27 +114,27 @@ it("lights up every clicked row and probes them all", async () => {
   });
   expect(actions).toHaveLength(2);
 
-  // Two different rows clicked within the 1s debounce window: each row must
-  // light up immediately (the click is never invisible) and keep its own
-  // probe — a shared timer used to drop all but the last clicked row.
+  // Each row shows its own pending probe until that probe completes.
   await user.click(actions[0]);
   expect(within(rowOf("Model A")).getByText("检测中")).toBeInTheDocument();
   await user.click(actions[1]);
   expect(within(rowOf("Model B")).getByText("检测中")).toBeInTheDocument();
+  await finish();
 
   await waitFor(
     () => {
-      expect(within(rowOf("Model A")).getByText("可用")).toBeInTheDocument();
-      expect(within(rowOf("Model B")).getByText("可用")).toBeInTheDocument();
+      expect(within(rowOf("Model A")).getByText("已连通")).toBeInTheDocument();
+      expect(within(rowOf("Model B")).getByText("已连通")).toBeInTheDocument();
     },
     { timeout: 3000 }
   );
   expect(verifyCustomModel).toHaveBeenCalledTimes(2);
-  expect(verifyCustomModel).toHaveBeenCalledWith("Model A", "llm");
-  expect(verifyCustomModel).toHaveBeenCalledWith("Model B", "embedding");
+  expect(verifyCustomModel).toHaveBeenCalledWith("Model A", "llm", undefined);
+  expect(verifyCustomModel).toHaveBeenCalledWith("Model B", "embedding", undefined);
 });
 
 it("collapses rapid re-clicks of the same row into a single probe", async () => {
+  const finish = deferChecks();
   const user = userEvent.setup();
   renderSection();
 
@@ -133,10 +142,10 @@ it("collapses rapid re-clicks of the same row into a single probe", async () => 
     name: "检测连通性",
   });
   await user.click(actions[0]);
-  // The row shows feedback immediately; the disabled action (or the per-row
-  // debounce) keeps re-clicks from queueing a second probe.
+  // A pending probe keeps re-clicks from starting a second probe.
   expect(within(rowOf("Model A")).getByText("检测中")).toBeInTheDocument();
   await user.click(actions[0]);
+  await finish();
 
   await waitFor(
     () => {
@@ -146,7 +155,7 @@ it("collapses rapid re-clicks of the same row into a single probe", async () => 
   );
   await waitFor(
     () => {
-      expect(within(rowOf("Model A")).getByText("可用")).toBeInTheDocument();
+      expect(within(rowOf("Model A")).getByText("已连通")).toBeInTheDocument();
     },
     { timeout: 3000 }
   );

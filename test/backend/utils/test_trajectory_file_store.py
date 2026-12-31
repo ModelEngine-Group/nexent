@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryConflict,
     TrajectoryCorrupt,
@@ -26,7 +26,7 @@ def test_importing_trajectory_storage_does_not_require_fcntl():
     result = subprocess.run(
         [sys.executable, "-c",
          "import sys; sys.modules['fcntl'] = None; "
-         "from infrastructure.trace.trajectory_store import TrajectoryFileStore"],
+         "from nexent.monitor.trajectory.store import TrajectoryFileStore"],
         cwd=repository, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
@@ -254,7 +254,8 @@ def test_mixed_ownership_payload_is_rejected_without_confirmation(store, identit
         assert store.manifest(identity)["runs"][0]["confirmed_bytes"] == 0
 
 
-def test_commit_uncertainty_retries_without_duplicate_or_lost_hash(store, identity, monkeypatch):
+@pytest.mark.parametrize("mirror", [False, True])
+def test_commit_uncertainty_retries_without_duplicate_or_lost_hash(store, identity, monkeypatch, mirror):
     with start(store, identity) as writer:
         payload = request(identity, writer.trajectory_id)
         batch = str(uuid4())
@@ -266,9 +267,16 @@ def test_commit_uncertainty_retries_without_duplicate_or_lost_hash(store, identi
 
         monkeypatch.setattr(store, "_save_manifest", save_then_fail)
         with pytest.raises(OSError):
-            writer.append([payload], batch_id=batch, expected_offset=0)
+            writer.append([payload], batch_id=batch, expected_offset=0, collect_for_export=mirror)
         monkeypatch.setattr(store, "_save_manifest", original)
-        receipt = writer.append([payload], batch_id=batch, expected_offset=0)
+        receipt = writer.append([payload], batch_id=batch, expected_offset=0, collect_for_export=mirror)
+        if mirror:
+            committed, = receipt["export_requests"]
+            span, = committed["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            assert span["attributes"][-1] == {"key": "nexent.export_seq", "value": {"intValue": "1"}}
+            assert "export_requests" not in store.manifest(identity)["runs"][0]["last_batch"]["receipt"]
+            replay = writer.append([payload], batch_id=batch, expected_offset=0, collect_for_export=True)
+            assert replay["export_requests"] == []
         receipt = writer.append(
             [request(identity, writer.trajectory_id, span_id="0000000000000002")],
             batch_id=str(uuid4()),
@@ -377,15 +385,19 @@ def test_manual_cleanup_uses_requested_days_and_preserves_default_retention(stor
     assert not list(store.root.rglob("*.otlp.jsonl"))
 
 
-def test_shorter_retention_persists_and_later_extension_does_not_revive_history(store, identity):
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_cleanup_uses_current_task_days_even_after_old_expiry(store, identity, scheduled):
+    store.retention_days = 7
     with start(store, identity) as writer:
         writer.finish("completed")
-    store.retention_days = 7
-    assert store.cleanup(identity, now=NOW + timedelta(days=2))["deleted_runs"] == 0
-    assert store.manifest(identity)["runs"][0]["expires_at"] == "2026-11-16T00:00:00Z"
-    store.retention_days = 30
-    assert store.cleanup(identity, now=NOW + timedelta(days=7))["deleted_runs"] == 1
-    assert store.manifest(identity)["runs"][0]["capture_state"] == "expired"
+    deadline = NOW + timedelta(days=365)
+    before = store.cleanup(identity, before_days=365, scheduled=scheduled, now=deadline - timedelta(microseconds=1))
+    assert before["deleted_runs"] == 0
+    run = store.manifest(identity)["runs"][0]
+    assert run["capture_state"] == "ready" and run["cleanup_reason"] is None
+    assert store.cleanup(identity, before_days=365, scheduled=scheduled, now=deadline)["deleted_runs"] == 1
+    reason = "retention" if scheduled else "manual"
+    assert store.manifest(identity)["runs"][0]["cleanup_reason"] == reason
 
 
 def test_deleted_tombstone_expires_after_seven_days_while_coverage_summary_remains(store, identity):

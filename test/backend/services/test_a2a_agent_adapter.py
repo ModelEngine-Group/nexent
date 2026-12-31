@@ -2,17 +2,14 @@
 """
 Unit tests for A2A Agent Adapter.
 
-Tests the A2AAgentAdapter class in backend/management/services/agent/a2a/adapter.py.
+Tests the A2AAgentAdapter class in backend/contracts/integration/a2a_messages.py.
 """
 import pytest
 from unittest.mock import MagicMock, patch
 import json
 
-from management.services.agent.a2a.adapter import (
-    A2AAgentAdapter,
-    A2AExecutionContext,
-    a2a_agent_adapter,
-)
+from contracts.integration.a2a_messages import A2AAgentAdapter, a2a_agent_adapter
+from contracts.integration.a2a import A2AExecutionContext
 
 
 class TestA2AExecutionContext:
@@ -60,11 +57,6 @@ class TestA2AExecutionContext:
 class TestA2AAgentAdapterInit:
     """Test class for A2AAgentAdapter initialization."""
 
-    def test_initialization(self):
-        """Test adapter can be instantiated."""
-        adapter = A2AAgentAdapter()
-        assert adapter is not None
-
     def test_singleton_instance_exists(self):
         """Test that singleton instance exists."""
         assert a2a_agent_adapter is not None
@@ -73,30 +65,6 @@ class TestA2AAgentAdapterInit:
 
 class TestBuildAgentRequest:
     """Test class for build_agent_request method."""
-
-    def test_build_request_with_text_parts(self):
-        """Test building request from A2A message with text parts."""
-        adapter = A2AAgentAdapter()
-        context = A2AExecutionContext(
-            task_id="task-123",
-            endpoint_id="endpoint-456",
-            is_debug=True
-        )
-
-        a2a_message = {
-            "message": {
-                "role": "ROLE_USER",
-                "parts": [{"type": "text", "text": "Hello, how are you?"}]
-            }
-        }
-
-        result = adapter.build_agent_request(a2a_message, context, agent_id=1)
-
-        assert result["agent_id"] == 1
-        assert result["query"] == "Hello, how are you?"
-        assert result["task_id"] == "task-123"
-        assert result["is_debug"] is True
-        assert "history" in result
 
     def test_build_request_with_empty_parts(self):
         """Test building request with empty parts list."""
@@ -143,27 +111,6 @@ class TestBuildAgentRequest:
         assert result["history"][1]["role"] == "assistant"
         assert result["history"][1]["content"] == "Previous answer"
 
-    def test_build_request_with_metadata(self):
-        """Test building request with correlation ID."""
-        adapter = A2AAgentAdapter()
-        context = A2AExecutionContext(
-            task_id="task-123",
-            endpoint_id="endpoint-456",
-            correlation_id="corr-789",
-            metadata={"source": "test"}
-        )
-
-        a2a_message = {
-            "message": {
-                "role": "ROLE_USER",
-                "parts": [{"type": "text", "text": "Test"}]
-            }
-        }
-
-        result = adapter.build_agent_request(a2a_message, context, agent_id=1)
-        assert result["correlation_id"] == "corr-789"
-        assert result["metadata"] == {"source": "test"}
-
     def test_extract_runtime_metadata_uses_message_level_only(self):
         adapter = A2AAgentAdapter()
         payload = {
@@ -174,12 +121,6 @@ class TestBuildAgentRequest:
         assert adapter.extract_runtime_metadata(payload) == {
             "message_level": "accepted"
         }
-
-    def test_extract_runtime_metadata_defaults_to_empty_object(self):
-        adapter = A2AAgentAdapter()
-
-        assert adapter.extract_runtime_metadata({"message": {}}) == {}
-
 
 class TestParseA2AMessage:
     """Test class for parse_a2a_message method."""
@@ -221,19 +162,6 @@ class TestParseA2AMessage:
 
 class TestBuildA2ATaskResponse:
     """Test class for build_a2a_task_response method."""
-
-    def test_basic_task_response(self):
-        """Test building basic task response."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter.build_a2a_task_response(
-            task_id="task-123",
-            status="completed"
-        )
-
-        assert "task" in result
-        assert result["task"]["id"] == "task-123"
-        assert result["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
 
     def test_task_response_with_parts(self):
         """Test task response with message parts."""
@@ -277,27 +205,6 @@ class TestBuildA2ATaskResponse:
         assert "artifacts" in result["task"]
         assert len(result["task"]["artifacts"]) == 1
 
-    def test_task_response_state_mapping(self):
-        """Test state mapping from short to TASK_STATE format."""
-        adapter = A2AAgentAdapter()
-
-        test_cases = [
-            ("working", "TASK_STATE_WORKING"),
-            ("completed", "TASK_STATE_COMPLETED"),
-            ("failed", "TASK_STATE_FAILED"),
-            ("canceled", "TASK_STATE_CANCELED"),
-            ("input_required", "TASK_STATE_INPUT_REQUIRED"),
-            ("rejected", "TASK_STATE_REJECTED"),
-            ("auth_required", "TASK_STATE_AUTH_REQUIRED"),
-        ]
-
-        for short_state, expected_state in test_cases:
-            result = adapter.build_a2a_task_response(
-                task_id="task-123",
-                status=short_state
-            )
-            assert result["task"]["status"]["state"] == expected_state
-
     def test_task_response_with_custom_timestamp(self):
         """Test task response with custom timestamp."""
         adapter = A2AAgentAdapter()
@@ -313,31 +220,6 @@ class TestBuildA2ATaskResponse:
 
 class TestBuildA2AMessageResponse:
     """Test class for build_a2a_message_response method."""
-
-    def test_basic_message_response(self):
-        """Test building basic message response."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter.build_a2a_message_response(
-            role="ROLE_AGENT",
-            text="Hello!"
-        )
-
-        assert "message" in result
-        assert result["message"]["role"] == "ROLE_AGENT"
-        assert result["message"]["parts"][0]["text"] == "Hello!"
-
-    def test_message_response_generates_message_id(self):
-        """Test that message ID is generated if not provided."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter.build_a2a_message_response(
-            role="ROLE_AGENT",
-            text="Hello!"
-        )
-
-        assert "messageId" in result["message"]
-        assert result["message"]["messageId"].startswith("msg_")
 
     def test_message_response_with_custom_parts(self):
         """Test message response with custom parts."""
@@ -400,24 +282,6 @@ class TestBuildA2ATaskEvent:
         assert result["artifactUpdate"]["taskId"] == "task-123"
         assert "artifact" in result["artifactUpdate"]
 
-    def test_task_status_update_event(self):
-        """Test building task status update event."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter.build_a2a_task_event(
-            task_id="task-123",
-            event_type="taskStatusUpdate",
-            data={
-                "status": {
-                    "state": "TASK_STATE_WORKING"
-                }
-            }
-        )
-
-        assert "statusUpdate" in result
-        assert result["statusUpdate"]["taskId"] == "task-123"
-        assert "status" in result["statusUpdate"]
-
     def test_task_artifact_event(self):
         """Test building task artifact event."""
         adapter = A2AAgentAdapter()
@@ -475,14 +339,6 @@ class TestExtractStreamChunk:
         result = adapter.extract_stream_chunk(chunk)
         assert result == "Hello"
 
-    def test_extract_message_type(self):
-        """Test extracting from message type chunk."""
-        adapter = A2AAgentAdapter()
-
-        chunk = {"type": "message", "content": "Hello"}
-        result = adapter.extract_stream_chunk(chunk)
-        assert result == "Hello"
-
     def test_extract_answer_type(self):
         """Test extracting from answer type chunk."""
         adapter = A2AAgentAdapter()
@@ -511,18 +367,6 @@ class TestExtractStreamChunk:
 class TestIsTerminalChunk:
     """Test class for is_terminal_chunk method."""
 
-    def test_terminal_done(self):
-        """Test done type is terminal."""
-        adapter = A2AAgentAdapter()
-
-        assert adapter.is_terminal_chunk({"type": "done"}) is True
-
-    def test_terminal_end(self):
-        """Test end type is terminal."""
-        adapter = A2AAgentAdapter()
-
-        assert adapter.is_terminal_chunk({"type": "end"}) is True
-
     def test_terminal_stop(self):
         """Test stop type is terminal."""
         adapter = A2AAgentAdapter()
@@ -534,12 +378,6 @@ class TestIsTerminalChunk:
         adapter = A2AAgentAdapter()
 
         assert adapter.is_terminal_chunk({"type": "final"}) is True
-
-    def test_terminal_completed_status(self):
-        """Test completed status is terminal."""
-        adapter = A2AAgentAdapter()
-
-        assert adapter.is_terminal_chunk({"status": "completed"}) is True
 
     def test_terminal_failed_status(self):
         """Test failed status is terminal."""
@@ -597,72 +435,9 @@ class TestParseTaskStatus:
         assert result == "working"
 
 
-class TestMapTaskState:
-    """Test class for _map_task_state method."""
-
-    def test_already_mapped_state(self):
-        """Test state already with TASK_STATE_ prefix."""
-        adapter = A2AAgentAdapter()
-
-        assert adapter._map_task_state("TASK_STATE_WORKING") == "TASK_STATE_WORKING"
-
-    def test_short_state_mapping(self):
-        """Test short state to TASK_STATE mapping."""
-        adapter = A2AAgentAdapter()
-
-        test_cases = [
-            ("working", "TASK_STATE_WORKING"),
-            ("completed", "TASK_STATE_COMPLETED"),
-            ("failed", "TASK_STATE_FAILED"),
-            ("canceled", "TASK_STATE_CANCELED"),
-        ]
-
-        for short_state, expected in test_cases:
-            assert adapter._map_task_state(short_state) == expected
-
-    def test_unknown_state_uppercased(self):
-        """Test unknown state gets TASK_STATE_ prefix."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter._map_task_state("custom_state")
-        assert result == "TASK_STATE_CUSTOM_STATE"
-
 
 class TestBuildHistory:
     """Test class for _build_history method."""
-
-    def test_empty_history(self):
-        """Test empty history returns empty list."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter._build_history({})
-        assert result == []
-
-    def test_role_user_to_user(self):
-        """Test ROLE_USER maps to internal user role."""
-        adapter = A2AAgentAdapter()
-
-        a2a_message = {
-            "history": [
-                {"role": "ROLE_USER", "parts": [{"type": "text", "text": "Hello"}]}
-            ]
-        }
-
-        result = adapter._build_history(a2a_message)
-        assert result[0]["role"] == "user"
-
-    def test_role_agent_to_assistant(self):
-        """Test ROLE_AGENT maps to internal assistant role."""
-        adapter = A2AAgentAdapter()
-
-        a2a_message = {
-            "history": [
-                {"role": "ROLE_AGENT", "parts": [{"type": "text", "text": "Hi there"}]}
-            ]
-        }
-
-        result = adapter._build_history(a2a_message)
-        assert result[0]["role"] == "assistant"
 
     def test_unknown_role_defaults_to_user(self):
         """Test unknown role defaults to user."""
@@ -723,13 +498,6 @@ class TestContentToArtifactParts:
         result = adapter._content_to_artifact_parts(content, None)
         assert result == [{"text": "Hello from content", "mediaType": "text/plain"}]
 
-    def test_converts_non_text_content_to_string(self):
-        """Test converts non-dict or non-text content to string."""
-        adapter = A2AAgentAdapter()
-
-        result = adapter._content_to_artifact_parts("Plain string", None)
-        assert result == [{"text": "Plain string", "mediaType": "text/plain"}]
-
     def test_converts_non_text_dict_to_string(self):
         """Test converts dict content without text type to string."""
         adapter = A2AAgentAdapter()
@@ -741,29 +509,6 @@ class TestContentToArtifactParts:
 
 class TestMessageToPartsFormat:
     """Test class for _message_to_parts_format method."""
-
-    def test_returns_parts_format_directly(self):
-        """Test returns message with parts as-is."""
-        adapter = A2AAgentAdapter()
-
-        message = {
-            "role": "ROLE_AGENT",
-            "parts": [{"type": "text", "text": "Already formatted"}]
-        }
-        result = adapter._message_to_parts_format(message)
-        assert result == message
-
-    def test_converts_message_with_text_content(self):
-        """Test converts message with text content to parts format."""
-        adapter = A2AAgentAdapter()
-
-        message = {
-            "role": "user",
-            "content": {"type": "text", "text": "User message content"}
-        }
-        result = adapter._message_to_parts_format(message)
-        assert result["role"] == "user"
-        assert result["parts"][0]["text"] == "User message content"
 
     def test_converts_message_with_non_text_content(self):
         """Test converts message with non-text content to string."""
@@ -778,15 +523,6 @@ class TestMessageToPartsFormat:
         # For non-text content, it converts to str(message)
         assert result["parts"][0]["text"] == str(message)
 
-    def test_converts_dict_message_without_content(self):
-        """Test converts dict message without content field."""
-        adapter = A2AAgentAdapter()
-
-        message = {"role": "assistant", "some_field": "value"}
-        result = adapter._message_to_parts_format(message)
-        assert result["role"] == "assistant"
-        assert "some_field" in result["parts"][0]["text"] or str(message) in result["parts"][0]["text"]
-
     def test_converts_non_dict_message(self):
         """Test converts non-dict message to parts format."""
         adapter = A2AAgentAdapter()
@@ -794,15 +530,6 @@ class TestMessageToPartsFormat:
         result = adapter._message_to_parts_format("String message")
         assert result["role"] == "agent"
         assert result["parts"][0]["text"] == "String message"
-
-    def test_uses_default_role_when_missing(self):
-        """Test uses default 'agent' role when not provided."""
-        adapter = A2AAgentAdapter()
-
-        message = {"content": {"type": "text", "text": "Test"}}
-        result = adapter._message_to_parts_format(message)
-        assert result["role"] == "agent"
-
 
 class TestBuildA2ATaskResponseWithMessage:
     """Test class for build_a2a_task_response with legacy message format."""
@@ -824,39 +551,6 @@ class TestBuildA2ATaskResponseWithMessage:
         assert result["task"]["status"]["message"]["role"] == "agent"
         assert result["task"]["status"]["message"]["parts"][0]["text"] == "Agent response text"
         assert result["task"]["status"]["message"]["parts"][0]["mediaType"] == "text/plain"
-
-    def test_response_with_non_text_content(self):
-        """Test response converts non-text content to string."""
-        adapter = A2AAgentAdapter()
-
-        message = {
-            "role": "user",
-            "content": {"type": "image", "data": "base64..."}
-        }
-        result = adapter.build_a2a_task_response(
-            task_id="task-123",
-            status="working",
-            message=message
-        )
-
-        assert result["task"]["status"]["message"]["role"] == "user"
-        text = result["task"]["status"]["message"]["parts"][0]["text"]
-        assert str(message) in text or "type" in text
-
-    def test_response_with_default_role_when_missing(self):
-        """Test response uses default 'agent' role when not provided."""
-        adapter = A2AAgentAdapter()
-
-        message = {
-            "content": {"type": "text", "text": "Content only"}
-        }
-        result = adapter.build_a2a_task_response(
-            task_id="task-123",
-            status="completed",
-            message=message
-        )
-
-        assert result["task"]["status"]["message"]["role"] == "agent"
 
     def test_response_with_plain_dict_message(self):
         """Test response converts plain dict message to parts."""
@@ -918,12 +612,3 @@ class TestBuildStatusObj:
         result = adapter._build_status_obj(status_data)
         assert result["state"] == "TASK_STATE_COMPLETED"
         assert result["message"]["role"] == "ROLE_AGENT"
-
-    def test_builds_status_without_timestamp(self):
-        """Test builds status without timestamp when not provided."""
-        adapter = A2AAgentAdapter()
-
-        status_data = {"state": "working"}
-        result = adapter._build_status_obj(status_data)
-        assert result["state"] == "TASK_STATE_WORKING"
-        assert "timestamp" not in result

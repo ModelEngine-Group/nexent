@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from psycopg2.extensions import parse_dsn
 from sqlalchemy import text, select
 from sqlalchemy.orm import sessionmaker
-from local_auth import disposable_database, ROOT
+from local_auth import disposable_database, ROOT, initialize_target
 
 
 @contextmanager
@@ -39,7 +39,7 @@ def isolated_runtime():
         }.items():
             patch.setenv(name, value)
         from infrastructure.system_configuration import runtime as configuration_runtime
-        from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+        from contracts.system.settings_catalog import DEFAULT_CATALOG
         from infrastructure.system_configuration.models import SystemConfiguration
 
         configuration = configuration_runtime.SystemConfigurationRuntime(
@@ -84,61 +84,17 @@ def isolated_runtime():
             models.AgentInfo,
             models.KnowledgeRecord,
         ]
-        with engine.begin() as connection:
-            connection.execute(text("CREATE SCHEMA nexent"))
-            for model in tables:
-                model.__table__.create(connection, checkfirst=True)
-            # Seed only legacy grants exercised here. New OPS/SU operations grants come from the product upgrade.
-            for role in ("ADMIN", "DEV", "USER", "SU"):
-                routes = (
-                    ["/resource-manage"]
-                    if role == "ADMIN"
-                    else ["/agents"]
-                    if role == "DEV"
-                    else ["/newchat"]
-                    if role == "USER"
-                    else ["/resource-manage", "/agents"]
-                )
-                for route in ["/", *routes]:
-                    connection.execute(
-                        models.RolePermission.__table__.insert().values(
-                            user_role=role,
-                            permission_category="VISIBILITY",
-                            permission_type="LEFT_NAV_MENU",
-                            permission_subtype=route,
-                        )
-                    )
-                connection.execute(
-                    models.RolePermission.__table__.insert().values(
-                        user_role=role,
-                        permission_category="RESOURCE",
-                        permission_type="MODEL",
-                        permission_subtype="READ",
-                    )
-                )
-            connection.execute(
-                models.RolePermission.__table__.insert().values(
-                    user_role="SU",
-                    permission_category="RESOURCE",
-                    permission_type="TENANT.LIST",
-                    permission_subtype="READ",
-                )
-            )
-            # Fixture setup applies the current additive role upgrade, never modifies historical SQL.
-            upgrades = sorted((ROOT / "deploy/sql/migrations").glob("*_ops_roles.sql"))
-            if len(upgrades) != 1:
-                raise RuntimeError("Expected the versioned operations-role migration")
-            connection.connection.cursor().execute(upgrades[0].read_text(encoding="utf-8"))
-            for pattern in ("*_su_system_configuration.sql", "*_ops_page_identifiers.sql"):
-                for migration in sorted((ROOT / "deploy/sql/migrations").glob(pattern)):
-                    connection.connection.cursor().execute(migration.read_text(encoding="utf-8"))
-        from management.services.permission.identity import authentication as auth
+        initialize_target(dsn)
+        from managed_user_http import add_bulk_schema
+
+        add_bulk_schema()
+        from management.services.identity import authentication as auth
         from management.api.identity import api_key, user_management, user, invitation, group, tenant
         from management.api.configuration import tenant_config
-        from management.api.model import model_managment
-        from management.services.permission.identity import session as helpers
-        from management.api.permission import ops_access as access
-        from backend.http.server.app_factory import create_app
+        from management.api.model import management as model_managment
+        from permission.authentication import session as helpers
+        from permission.operations import routes as access
+        from web.server.app_factory import create_app
 
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())
         patch.setattr(auth, "init_skill_list_for_tenant", AsyncMock())
@@ -147,7 +103,7 @@ def isolated_runtime():
         app = create_app(enable_monitoring=False)
         for module in (user_management, user, invitation, group, tenant, api_key, tenant_config, model_managment, access):
             app.include_router(module.router if hasattr(module, "router") else module.model_manager_router)
-        from permissions import rbac
+        from permission.authorization import rbac
 
         rbac.init_rbac()
         runtime = Runtime(app, engine, models, helpers)
@@ -205,7 +161,10 @@ class Runtime:
                     self.group = group.group_id
                 else:
                     self.foreign_group = group.group_id
-                for key, value in (("TENANT_NAME", "Owned " + tenant), ("DEFAULT_GROUP_ID", str(group.group_id))):
+                for key, value in (
+                    ("TENANT_ID", tenant), ("TENANT_NAME", "Owned " + tenant),
+                    ("DEFAULT_GROUP_ID", str(group.group_id)),
+                ):
                     session.add(
                         self.models.TenantConfig(tenant_id=tenant, config_key=key, config_value=value, delete_flag="N")
                     )

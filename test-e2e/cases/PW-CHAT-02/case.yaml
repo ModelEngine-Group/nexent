@@ -20,7 +20,7 @@ case:
     legacy_asset_declaration: config/models.yaml；config/mcp.yaml；services/test-mcp/
   steps:
   - order: 1
-    action: 打开newchat选择已绑定Test Tool的Agent，确认Execution。
+    action: 打开智能体对话，选择已绑定测试工具的智能体并确认输入框可编辑。
     expected: Execution可真实调用Tool且UI不锁死。
   - order: 2
     action: 输入明确要求调用测试工具并返回编号的问题。
@@ -54,7 +54,7 @@ case:
     legacy_row: 39
   actor: Nexent browser user
   journey:
-  - 打开newchat选择已绑定Test Tool的Agent，确认Execution。
+  - 打开智能体对话，选择已绑定测试工具的智能体并确认输入框可编辑。
   - 输入明确要求调用测试工具并返回编号的问题。
   - 发送并等待streaming。
   - 观察当前DOM真实存在的工具调用/执行状态。

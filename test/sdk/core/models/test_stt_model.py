@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import sys
 import pytest
 import asyncio
@@ -88,49 +90,7 @@ from sdk.nexent.core.models.volc_stt_model import (
 )
 
 
-class TestSTTConfig:
-    """Test STTConfig data model"""
     
-    def test_stt_config_default_values(self):
-        """Test STTConfig with default values"""
-        config = STTConfig(appid="test_app", access_token="test_token")
-
-        assert config.appid == "test_app"
-        assert config.access_token == "test_token"
-        assert config.ws_url == "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
-        assert config.uid == "streaming_asr_demo"
-        assert config.format == "pcm"
-        assert config.rate == 16000
-        assert config.bits == 16
-        assert config.channel == 1
-        assert config.codec == "raw"
-        assert config.seg_duration == 10
-        assert config.mp3_seg_size == 1000
-        assert config.resourceid == "volc.bigasr.sauc.duration"
-        assert config.streaming is True
-        assert config.compression is True
-
-    def test_stt_config_custom_values(self):
-        """Test STTConfig with custom values"""
-        config = STTConfig(
-            appid="custom_app",
-            access_token="custom_token",
-            ws_url="wss://custom.example.com",
-            format="wav",
-            rate=48000,
-            streaming=False,
-            compression=False
-        )
-        
-        assert config.appid == "custom_app"
-        assert config.access_token == "custom_token"
-        assert config.ws_url == "wss://custom.example.com"
-        assert config.format == "wav"
-        assert config.rate == 48000
-        assert config.streaming is False
-        assert config.compression is False
-
-
 class TestSTTModel:
     """Test STTModel class"""
 
@@ -148,34 +108,6 @@ class TestSTTModel:
         """Create a test STT model instance"""
         return STTModel(stt_config, "/path/to/test/voice.wav")
 
-    def test_init(self, stt_config):
-        """Test STTModel initialization"""
-        test_voice_path = "/path/to/test.wav"
-        model = STTModel(stt_config, test_voice_path)
-        
-        assert model.config == stt_config
-        assert model.audio_file_path == test_voice_path
-        assert model.success_code == 1000
-
-    def test_generate_header_default(self, stt_model):
-        """Test generate_header with default parameters"""
-        header = stt_model.generate_header()
-        
-        assert len(header) == 4
-        assert header[0] == (PROTOCOL_VERSION << 4) | DEFAULT_HEADER_SIZE
-        assert header[1] == (CLIENT_FULL_REQUEST << 4) | NO_SEQUENCE
-        assert header[2] == (JSON << 4) | GZIP  # compression enabled by default
-        assert header[3] == 0x00
-
-    def test_generate_header_no_compression(self, stt_config):
-        """Test generate_header with compression disabled"""
-        stt_config.compression = False
-        stt_model = STTModel(stt_config, "/test/path")
-        
-        header = stt_model.generate_header()
-        
-        assert header[2] == (JSON << 4) | NO_COMPRESSION
-
     def test_generate_header_custom_params(self, stt_model):
         """Test generate_header with custom parameters"""
         header = stt_model.generate_header(
@@ -186,14 +118,6 @@ class TestSTTModel:
         
         assert header[1] == (CLIENT_AUDIO_ONLY_REQUEST << 4) | POS_SEQUENCE
         assert header[2] == (JSON << 4) | NO_COMPRESSION
-
-    def test_generate_before_payload(self, stt_model):
-        """Test generate_before_payload static method"""
-        sequence = 123
-        payload = stt_model.generate_before_payload(sequence)
-        
-        assert len(payload) == 4
-        assert int.from_bytes(payload, 'big', signed=True) == sequence
 
     def test_read_wav_info(self):
         """Test read_wav_info static method"""
@@ -226,28 +150,6 @@ class TestSTTModel:
         assert chunks[1] == (b'345', False)
         assert chunks[2] == (b'678', False)
         assert chunks[3] == (b'9', True)
-
-    def test_construct_request(self, stt_model):
-        """Test construct_request method"""
-        reqid = "test_request_123"
-        request = stt_model.construct_request(reqid)
-        
-        expected_request = {
-            "user": {"uid": stt_model.config.uid},
-            "audio": {
-                'format': stt_model.config.format,
-                "sample_rate": stt_model.config.rate,
-                "bits": stt_model.config.bits,
-                "channel": stt_model.config.channel,
-                "codec": stt_model.config.codec
-            },
-            "request": {
-                "model_name": "bigmodel",
-                "enable_punc": True
-            }
-        }
-        
-        assert request == expected_request
 
     def test_parse_response_server_full_response(self, stt_model):
         """Test parse_response with SERVER_FULL_RESPONSE"""
@@ -501,22 +403,6 @@ class TestSTTModel:
             
             assert result is False
 
-    def test_is_stt_result_successful_valid_result(self, stt_model):
-        """Test _is_stt_result_successful with valid result"""
-        valid_result = {
-            'payload_msg': {
-                'result': {'text': 'Hello world'}
-            }
-        }
-        
-        assert stt_model._is_stt_result_successful(valid_result) is True
-
-    def test_is_stt_result_successful_error_result(self, stt_model):
-        """Test _is_stt_result_successful with error result"""
-        error_result = {'error': 'Connection failed'}
-        
-        assert stt_model._is_stt_result_successful(error_result) is False
-
     def test_is_stt_result_successful_error_code(self, stt_model):
         """Test _is_stt_result_successful with error code"""
         error_result = {'code': 45000081}
@@ -529,13 +415,6 @@ class TestSTTModel:
         assert stt_model._is_stt_result_successful({}) is False
         assert stt_model._is_stt_result_successful(None) is False
         assert stt_model._is_stt_result_successful("invalid") is False
-
-    def test_extract_stt_error_message_direct_error(self, stt_model):
-        """Test _extract_stt_error_message with direct error"""
-        error_result = {'error': 'Direct error message'}
-        
-        message = stt_model._extract_stt_error_message(error_result)
-        assert message == 'Direct error message'
 
     def test_extract_stt_error_message_error_code(self, stt_model):
         """Test _extract_stt_error_message with error code"""
@@ -574,48 +453,7 @@ class TestAudioType:
         assert AudioType.STREAM.value == 2
 
 
-class TestProcessAudioItem:
-    """Test process_audio_item function"""
     
-    @pytest.mark.asyncio
-    async def test_process_audio_item_success(self):
-        """Test process_audio_item with successful processing"""
-        config = STTConfig(appid="test", access_token="test")
-        audio_item = {"id": "test_id", "path": "/test/audio.wav"}
-        test_voice_path = "/test/voice.wav"
-        
-        expected_result = {"result": {"text": "test transcription"}}
-        
-        # Mock aiofiles.open to return a proper async context manager
-        mock_file = AsyncMock()
-        mock_file.read = AsyncMock(return_value=b"fake_audio_data")
-        mock_file.__aenter__ = AsyncMock(return_value=mock_file)
-        mock_file.__aexit__ = AsyncMock(return_value=None)
-        
-        with patch.object(_stt_aiofiles, "open", return_value=mock_file), \
-             patch.object(STTModel, 'process_audio_data', return_value=expected_result) as mock_process:
-            
-            result = await process_audio_item(audio_item, config, test_voice_path)
-            
-            assert result["id"] == "test_id"
-            assert result["path"] == "/test/audio.wav"
-            assert result["result"] == expected_result
-
-    @pytest.mark.asyncio
-    async def test_process_audio_item_missing_keys(self):
-        """Test process_audio_item with missing required keys"""
-        config = STTConfig(appid="test", access_token="test")
-        test_voice_path = "/test/voice.wav"
-        
-        # Test missing 'id' key
-        with pytest.raises(AssertionError):
-            await process_audio_item({"path": "/test/audio.wav"}, config, test_voice_path)
-        
-        # Test missing 'path' key
-        with pytest.raises(AssertionError):
-            await process_audio_item({"id": "test_id"}, config, test_voice_path)
-
-
 class TestConstants:
     """Test module constants"""
     

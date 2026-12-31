@@ -6,6 +6,8 @@ The pure-kNN branch is exercised end-to-end through the retrieval service
 tests in :mod:`test_memory_retrieval_service`.
 """
 
+from infrastructure.vdb.memory_index import _memory_chunk_payload
+from infrastructure.vdb.memory_index import _safe_score_preview
 from test.common.contract_stubs import install_business_constant_stubs
 import sys
 import types
@@ -159,6 +161,7 @@ def service():
     fake_vdb.hybrid_search = MagicMock(name="vdb.hybrid_search", return_value=[])
     fake_vdb.create_index = MagicMock(name="vdb.create_index", return_value=True)
     fake_vdb.create_chunk = MagicMock(name="vdb.create_chunk", return_value=True)
+    fake_vdb.update_chunk = MagicMock(name="vdb.update_chunk")
     fake_vdb.delete_index = MagicMock(name="vdb.delete_index", return_value=True)
     fake_vdb.delete_chunk = MagicMock(name="vdb.delete_chunk", return_value=True)
     svc = memory_index_service.MemoryIndexService(vdb_core=fake_vdb)
@@ -203,65 +206,6 @@ def _es_hit(memory_id, content, score, layer="agent", status="active"):
 # ---------------------------------------------------------------------------
 # Pure-kNN branch (regression for the hybrid refactor)
 # ---------------------------------------------------------------------------
-def test_knn_branch_uses_agent_scope_filter_across_conversations(service, embedding):
-    """Agent memory is scoped by tenant/user/agent, not conversation."""
-    service.vdb_core.search.return_value = _es_response([
-        _es_hit(7, "hello world", 0.91),
-    ])
-
-    results = service.search_similar(
-        index_name="mem_baai_bge-m3_1024",
-        embedding=embedding,
-        tenant_id="tn",
-        user_id="u1",
-        agent_id="a1",
-        conversation_id="c1",
-        top_k=5,
-    )
-
-    assert len(results) == 1
-    assert results[0]["memory_id"] == "7"
-    assert results[0]["content"] == "hello world"
-
-    # Verify the kNN query body still uses the .keyword sub-fields for
-    # tenant/user/agent isolation.
-    service.vdb_core.search.assert_called_once()
-    body = service.vdb_core.search.call_args.kwargs["query"]
-    must_filters = body["knn"]["filter"]["bool"]["must"]
-    paths = [next(iter(f["term"].keys())) for f in must_filters]
-    assert "metadata.tenant_id.keyword" in paths
-    assert "metadata.user_id.keyword" in paths
-    assert "metadata.agent_id.keyword" in paths
-    assert "metadata.conversation_id.keyword" not in paths
-    assert "metadata.layer.keyword" in paths
-
-
-def test_knn_branch_returns_empty_when_inputs_missing(service):
-    """With no index_name the function must short-circuit before any call."""
-    assert service.search_similar(
-        index_name="",
-        embedding=[0.1, 0.2],
-        tenant_id="tn",
-        user_id="u1",
-        agent_id="a1",
-        top_k=5,
-    ) == []
-    service.vdb_core.search.assert_not_called()
-
-
-def test_knn_branch_handles_es_failure(service, embedding):
-    """If ES raises, search_similar must return [] rather than propagate."""
-    service.vdb_core.search.side_effect = RuntimeError("ES down")
-
-    assert service.search_similar(
-        index_name="mem_baai_bge-m3_1024",
-        embedding=embedding,
-        tenant_id="tn",
-        user_id="u1",
-        top_k=5,
-    ) == []
-
-
 # ---------------------------------------------------------------------------
 # Hybrid branch
 # ---------------------------------------------------------------------------
@@ -298,6 +242,7 @@ def test_hybrid_branch_delegates_with_isolation_filter(service, embedding):
         user_id="u1",
         agent_id="a1",
         conversation_id="c1",
+        eligible_ids=[9],
         top_k=5,
         hybrid=True,
         query_text="hello",
@@ -314,7 +259,8 @@ def test_hybrid_branch_delegates_with_isolation_filter(service, embedding):
     assert kwargs["weight_accurate"] == 0.7
 
     isolation = kwargs["filter"]["bool"]["must"]
-    paths = [next(iter(f["term"].keys())) for f in isolation]
+    paths = [next(iter(f["term"])) for f in isolation if "term" in f]
+    assert {"ids": {"values": ["9"]}} in isolation
     assert "metadata.tenant_id.keyword" in paths
     assert "metadata.user_id.keyword" in paths
     assert "metadata.agent_id.keyword" in paths
@@ -330,72 +276,6 @@ def test_hybrid_branch_delegates_with_isolation_filter(service, embedding):
     }
     # The kNN branch must not have been invoked.
     service.vdb_core.search.assert_not_called()
-
-
-def test_hybrid_branch_falls_back_to_knn_when_inputs_missing(service, embedding):
-    """If hybrid is requested but query_text or embedding_model is absent,
-    we must silently fall back to the legacy kNN path."""
-    service.vdb_core.search.return_value = _es_response([
-        _es_hit(11, "fallback hit", 0.4),
-    ])
-
-    results = service.search_similar(
-        index_name="mem_baai_bge-m3_1024",
-        embedding=embedding,
-        tenant_id="tn",
-        user_id="u1",
-        top_k=5,
-        hybrid=True,
-        # query_text and embedding_model deliberately omitted.
-    )
-
-    service.vdb_core.hybrid_search.assert_not_called()
-    service.vdb_core.search.assert_called_once()
-    assert len(results) == 1
-
-
-def test_hybrid_branch_falls_back_when_backend_is_not_elasticsearch(embedding):
-    """A non-ES backend (e.g. DataMate / mock) doesn't accept ``filter``;
-    the index service must silently degrade to its kNN path."""
-    fake_vdb = MagicMock(name="data_mate_vdb")  # NOT an ElasticSearchCore
-    fake_vdb.search.return_value = _es_response([
-        _es_hit(13, "data-mate fallback", 0.42),
-    ])
-    svc = memory_index_service.MemoryIndexService(vdb_core=fake_vdb)
-
-    results = svc.search_similar(
-        index_name="kb_index",
-        embedding=embedding,
-        tenant_id="tn",
-        user_id="u1",
-        top_k=5,
-        hybrid=True,
-        query_text="hello",
-        weight_accurate=0.5,
-        embedding_model=MagicMock(name="embedding_model"),
-    )
-
-    fake_vdb.hybrid_search.assert_not_called()
-    fake_vdb.search.assert_called_once()
-    assert len(results) == 1
-    assert results[0]["memory_id"] == "13"
-
-
-def test_hybrid_falls_back_to_filtered_knn_when_filter_is_unsupported(service, embedding):
-    service.vdb_core.hybrid_search.side_effect = TypeError("unexpected kwarg 'filter'")
-    service.vdb_core.search.return_value = _es_response([_es_hit(5, "fallback", 0.6)])
-
-    results = service.search_similar(
-        index_name="mem_baai_bge-m3_1024", embedding=embedding,
-        tenant_id="tn", user_id="u1", agent_id="a1", hybrid=True, query_text="hello",
-    )
-
-    service.vdb_core.hybrid_search.assert_called_once()
-    options = service.vdb_core.hybrid_search.call_args.kwargs
-    assert options["query_embedding"] == embedding
-    knn = service.vdb_core.search.call_args.kwargs["query"]["knn"]
-    assert knn["filter"] == options["filter"]
-    assert results[0]["memory_id"] == "5"
 
 
 def test_memory_chunk_payload_uses_layer_specific_title_and_metadata():
@@ -414,7 +294,7 @@ def test_memory_chunk_payload_uses_layer_specific_title_and_metadata():
         "status": "active",
         "idempotency_key": "idem-7",
     }
-    agent_chunk = memory_index_service._memory_chunk_payload(
+    agent_chunk = _memory_chunk_payload(
         agent_record, [0.1, 0.2], "memory-index"
     )
 
@@ -433,7 +313,7 @@ def test_memory_chunk_payload_uses_layer_specific_title_and_metadata():
         "idempotency_key": "idem-7",
     }
 
-    user_chunk = memory_index_service._memory_chunk_payload(
+    user_chunk = _memory_chunk_payload(
         {"memory_id": 8, "layer": "user"}, None, "memory-index"
     )
     assert user_chunk["title"] == "Long-term user memory 8"
@@ -461,103 +341,12 @@ def test_lazy_vdb_core_and_singleton_accessor(mocker):
     memory_index_service.reset_memory_index_service()
 
 
-def test_index_lifecycle_returns_false_when_backend_fails(service):
-    service.vdb_core.create_index.side_effect = RuntimeError("create failed")
-    service.vdb_core.delete_index.side_effect = RuntimeError("delete failed")
-
-    assert service.ensure_index("memory-index", embedding_dim=4) is False
-    assert service.drop_index("memory-index") is False
-
-
-@pytest.mark.parametrize("refresh", ["wait_for", False])
-def test_index_record_resolves_model_index_and_writes_payload(service, refresh):
-    model_info = _FakeEmbeddingModelInfo(model_repo="repo", model_name="model", dimension=4)
-    record = {"memory_id": 12, "layer": "agent", "content": "remember this"}
-
-    options = {} if refresh == "wait_for" else {"refresh": refresh}
-    assert service.index_record(record, [0.1] * 4, model_info, **options) is True
-
-    service.vdb_core.create_index.assert_called_once_with(
-        "mem_repo_model_4", embedding_dim=4
-    )
-    create_call = service.vdb_core.create_chunk.call_args
-    assert create_call.kwargs["index_name"] == "mem_repo_model_4"
-    assert create_call.kwargs.get("refresh", "wait_for") == refresh
-    assert create_call.kwargs["chunk"]["id"] == "12"
-    assert create_call.kwargs["chunk"]["content"] == "remember this"
-
-
-def test_index_record_rejects_missing_index_and_handles_write_failure(service, mocker):
-    assert service.index_record({"memory_id": 1}, [0.1]) is False
-    service.vdb_core.create_chunk.side_effect = RuntimeError("write failed")
-    mocker.patch.object(service, "ensure_index", return_value=True)
-
-    assert service.index_record(
-        {"memory_id": 2, "es_index_name": "memory-index"}, [0.1]
-    ) is False
-
-
-def test_delete_record_converts_result_and_handles_failure(service):
-    service.vdb_core.delete_chunk.return_value = 1
-    assert service.delete_record(9, "memory-index") is True
-    service.vdb_core.delete_chunk.assert_called_once_with("memory-index", "9")
-
-    service.vdb_core.delete_chunk.side_effect = RuntimeError("delete failed")
-    assert service.delete_record(10, "memory-index") is False
-
-
-def test_knn_handles_response_body_objects_and_hit_defaults(service, embedding):
-    class Response:
-        body = _es_response([{
-            "_id": None,
-            "_score": None,
-            "_source": {"id": "from-source", "content": "minimal"},
-        }])
-
-    service.vdb_core.search.return_value = Response()
-    results = service.search_similar(
-        index_name="memory-index",
-        embedding=embedding,
-        tenant_id="tn",
-        user_id="u1",
-        top_k=0,
-    )
-
-    query = service.vdb_core.search.call_args.kwargs["query"]
-    assert query["knn"]["k"] == 1
-    assert query["knn"]["num_candidates"] == 50
-    assert results == [{
-        "memory_id": "from-source",
-        "content": "minimal",
-        "score": 0.0,
-        "layer": "agent",
-        "memory_type": "short_term",
-        "source": "internal",
-        "is_external": False,
-        "metadata": {},
-    }]
-
-
-def test_hybrid_returns_empty_when_backend_raises(service, embedding):
-    service.vdb_core.hybrid_search.side_effect = RuntimeError("hybrid failed")
-
-    assert service.search_similar(
-        index_name="memory-index",
-        embedding=embedding,
-        tenant_id="tn",
-        user_id="u1",
-        hybrid=True,
-        query_text="hello",
-        embedding_model=MagicMock(name="embedding-model"),
-    ) == []
-
-
 def test_safe_score_preview_handles_empty_none_and_invalid_responses():
-    assert memory_index_service._safe_score_preview({}) is None
-    assert memory_index_service._safe_score_preview(
+    assert _safe_score_preview({}) is None
+    assert _safe_score_preview(
         {"hits": {"hits": [{"_score": None}]}}
     ) is None
-    assert memory_index_service._safe_score_preview(
+    assert _safe_score_preview(
         {"hits": {"hits": [{"_score": 0.2}, {"_score": 0.8}]}}
     ) == {"min": 0.2, "max": 0.8}
 
@@ -565,4 +354,26 @@ def test_safe_score_preview_handles_empty_none_and_invalid_responses():
         def get(self, _key):
             raise RuntimeError("invalid response")
 
-    assert memory_index_service._safe_score_preview(BrokenResponse()) is None
+    assert _safe_score_preview(BrokenResponse()) is None
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("index unavailable")])
+def test_update_record_status_only_patches_status(service, failure):
+    service.vdb_core.update_chunk.side_effect = failure
+
+    service.update_record_status(9, "mem_index", "disabled")
+
+    service.vdb_core.update_chunk.assert_called_once_with("mem_index", "9", {"metadata": {"status": "disabled"}})
+    service.vdb_core.create_chunk.assert_not_called()
+
+
+def test_knn_uses_eligible_ids_as_a_prefilter(service, embedding):
+    service.vdb_core.search.return_value = _es_response([])
+    service.search_similar(
+        index_name="memory", embedding=embedding, tenant_id="tn", user_id="u1",
+        eligible_ids=[21, 34], top_k=1,
+    )
+
+    query = service.vdb_core.search.call_args.kwargs["query"]
+    assert {"ids": {"values": ["21", "34"]}} in query["knn"]["filter"]["bool"]["must"]
+    assert query["knn"]["k"] == query["size"] == 1

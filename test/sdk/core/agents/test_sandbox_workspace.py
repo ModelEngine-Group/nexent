@@ -54,6 +54,13 @@ def test_permission_probe_failure_is_not_ignored(mocker):
     container.exec_run.return_value = SimpleNamespace(exit_code=1, output=b'Permission denied')
     with pytest.raises(RuntimeError, match='workspace access failed'):
         probe_workspace(container, Path('/mnt/run'))
+    assert container.exec_run.call_args.kwargs['user'] == 'sandbox'
+
+
+def mock_docker_bridge(mocker):
+    """Native SESSION creation resolves the host gateway before building the executor."""
+    client = mocker.patch('docker.from_env').return_value
+    client.networks.get.return_value.attrs = {"IPAM": {"Config": [{"Gateway": "172.18.0.1"}]}}
 
 
 @pytest.mark.parametrize('scope', list(sandbox.SandboxScope))
@@ -67,7 +74,7 @@ def test_bind_mount_has_distinct_source_and_target(tmp_path, mocker, scope):
     mocker.patch('smolagents.remote_executors.DockerExecutor', Mock())
     mocker.patch.object(sandbox, '_wrap_executor', side_effect=lambda executor, *_: executor)
     mocker.patch.object(sandbox, '_ensure_sandbox_control_network')
-    mocker.patch('docker.from_env')
+    mock_docker_bridge(mocker)
     method = '_build_system_docker_executor' if scope == sandbox.SandboxScope.SYSTEM else '_build_session_docker_executor'
     build = mocker.patch.object(manager, method, return_value=SimpleNamespace())
     manager._build_docker_executor(config, logging.getLogger('test'))
@@ -94,13 +101,15 @@ def test_deployment_bind_mount_uses_docker_host_source(tmp_path, mocker, scope, 
     mocker.patch('smolagents.remote_executors.DockerExecutor', Mock())
     mocker.patch.object(sandbox, '_wrap_executor', side_effect=lambda executor, *_: executor)
     mocker.patch.object(sandbox, '_is_containerized_runtime', return_value=False)
-    mocker.patch('docker.from_env')
+    mock_docker_bridge(mocker)
     method = '_build_system_docker_executor' if scope == sandbox.SandboxScope.SYSTEM else '_build_session_docker_executor'
     build = mocker.patch.object(manager, method, return_value=SimpleNamespace())
 
     manager._build_docker_executor(config, logging.getLogger('test'))
 
     kwargs = build.call_args.args[2]
+    if scope == sandbox.SandboxScope.SESSION and not tmp_path.drive:
+        assert kwargs["extra_hosts"] == {"host.docker.internal": "172.18.0.1"}
     assert kwargs['log_config'] == {'Type': 'json-file', 'Config': {'max-size': '10m', 'max-file': '3'}}
     mount, = kwargs['mounts']
     assert mount['Source'] == str(docker_source)
@@ -197,7 +206,9 @@ def test_sandbox_archive_pull_reports_transfer_failure_only_in_strict_mode(tmp_p
         ({}, False, False),
     ],
 )
-def test_recovery_checks_deployment_bind_mount(mocker, mount_update, workspace_label_matches, expected):
+def test_recovery_checks_deployment_bind_mount(
+    mocker, mount_update, workspace_label_matches, expected, docker_system_inspect, tmp_path,
+):
     manager = object.__new__(sandbox.SandboxPoolManager)
     source = '/srv/nexent-data/agent-workspace'
     target = '/mnt/nexent/workdir'
@@ -205,6 +216,11 @@ def test_recovery_checks_deployment_bind_mount(mocker, mount_update, workspace_l
         level=sandbox.SandboxLevel.DOCKER, scope=sandbox.SandboxScope.SYSTEM,
         docker_workspace_source=source, extra_kwargs={'workspace_root': target},
     )
+    if tmp_path.drive:
+        # A native Windows Runtime needs an explicit POSIX container target.
+        config.workspace_mode = 'bind'
+        config.container_workspace_root = target
+        config.extra_kwargs['workspace_root'] = str(tmp_path)
     container = Mock(
         status='running',
         short_id='sandbox-id',
@@ -226,13 +242,14 @@ def test_recovery_checks_deployment_bind_mount(mocker, mount_update, workspace_l
     tls = mocker.patch.object(sandbox, 'load_container_tls')
     tls.return_value.http.get.return_value.json.return_value = []
 
-    recovered = manager._recover_docker_container(config, logging.getLogger('test'), host_tools_exist=False)
-
+    docker_system_inspect(container)
     if expected:
+        recovered = manager._recover_docker_container(config, logging.getLogger('test'), host_tools_exist=False)
         assert recovered.container is container
         tls.assert_called_once_with(container)
     else:
-        assert recovered is None
+        with pytest.raises(sandbox.SandboxBackendUnavailableError, match="workspace"):
+            manager._recover_docker_container(config, logging.getLogger('test'), host_tools_exist=False)
         tls.assert_not_called()
 
 
@@ -243,7 +260,7 @@ def test_strict_creation_failure_never_constructs_local(mocker, scope, error):
     config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.DOCKER, scope=scope, failure_policy='error')
     mocker.patch('smolagents.remote_executors.DockerExecutor', Mock())
     mocker.patch.object(sandbox, '_ensure_sandbox_control_network')
-    mocker.patch('docker.from_env')
+    mock_docker_bridge(mocker)
     local = mocker.patch.object(sandbox, '_make_local_executor')
     method = '_build_system_docker_executor' if scope == sandbox.SandboxScope.SYSTEM else '_build_session_docker_executor'
     mocker.patch.object(manager, method, side_effect=error)
@@ -351,7 +368,7 @@ def test_allowed_creation_failure_keeps_local_fallback(mocker, scope):
     config = sandbox.SandboxConfig(level=sandbox.SandboxLevel.DOCKER, scope=scope, failure_policy='local')
     mocker.patch('smolagents.remote_executors.DockerExecutor', Mock())
     mocker.patch.object(sandbox, '_ensure_sandbox_control_network')
-    mocker.patch('docker.from_env')
+    mock_docker_bridge(mocker)
     local = mocker.patch.object(sandbox, '_make_local_executor', return_value=SimpleNamespace())
     wrap = mocker.patch.object(sandbox, '_wrap_executor', side_effect=lambda executor, *_: executor)
     method = '_build_system_docker_executor' if scope == sandbox.SandboxScope.SYSTEM else '_build_session_docker_executor'

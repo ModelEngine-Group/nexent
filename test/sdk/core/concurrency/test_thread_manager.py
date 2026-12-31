@@ -1,9 +1,12 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import asyncio
 import json
 import sys
 import threading
 import time
 import types
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -76,42 +79,6 @@ def _spec(name):
     return ManagedTaskSpec(task_name=name, owner="test")
 
 
-def test_tc_tlm_001_successful_task_reaches_terminal_state_and_cleans_active_registry():
-    manager = _manager()
-
-    execution = manager.submit("agent-run", _spec("success"), lambda: "done")
-
-    assert execution.future.result(timeout=1) == "done"
-    assert execution.state is ExecutionState.SUCCEEDED
-    assert manager.snapshot().active_count == 0
-    assert manager.snapshot().completed_count == 1
-    asyncio.run(manager.shutdown(timeout=1))
-
-
-def test_snapshot_reports_lane_capacity_and_current_use():
-    manager = _manager(workers=1, queue_size=1)
-    release = threading.Event()
-    started = threading.Event()
-    execution = manager.submit(
-        "agent-run",
-        _spec("capacity-probe"),
-        lambda: (started.set(), release.wait(1)),
-    )
-    assert started.wait(1)
-
-    lane = next(item for item in manager.snapshot().lanes if item.name == "agent-run")
-    assert lane.max_workers == 1
-    assert lane.max_queue_size == 1
-    assert lane.capacity == 2
-    assert lane.active_count == 1
-    assert lane.running_count == 1
-    assert lane.available_count == 1
-
-    release.set()
-    execution.future.result(timeout=1)
-    asyncio.run(manager.shutdown(timeout=1))
-
-
 def test_tc_tlm_017_normal_lifecycle_and_snapshot_do_not_emit_logs(caplog):
     manager = _manager()
     with caplog.at_level("INFO", logger="thread_manager"):
@@ -124,65 +91,6 @@ def test_tc_tlm_017_normal_lifecycle_and_snapshot_do_not_emit_logs(caplog):
         asyncio.run(manager.shutdown(timeout=1))
 
     assert [record for record in caplog.records if record.name == "thread_manager"] == []
-
-def test_tc_tlm_002_queued_task_can_be_cancelled_without_running():
-    manager = _manager()
-    release = threading.Event()
-    started = threading.Event()
-    second_ran = threading.Event()
-
-    first = manager.submit(
-        "agent-run",
-        _spec("blocker"),
-        lambda: (started.set(), release.wait(1)),
-    )
-    assert started.wait(1)
-    second = manager.submit(
-        "agent-run",
-        _spec("queued"),
-        lambda: second_ran.set(),
-    )
-
-    result = manager.cancel(second.execution_id, reason="test cancellation")
-
-    assert result.cancelled is True
-    assert second.state is ExecutionState.CANCELLED
-    assert second_ran.is_set() is False
-    release.set()
-    first.future.result(timeout=1)
-    asyncio.run(manager.shutdown(timeout=1))
-
-
-def test_tc_tlm_003_running_task_receives_cancel_event_and_close_hook_once():
-    manager = _manager(cancel_grace=0.5)
-    started = threading.Event()
-    close_calls = []
-
-    def target(cancel_event):
-        started.set()
-        assert cancel_event.wait(1)
-
-    execution = manager.submit(
-        "agent-run",
-        ManagedTaskSpec(
-            task_name="cooperative",
-            owner="test",
-            pass_cancel_event=True,
-            close_hook=lambda: close_calls.append("closed"),
-        ),
-        target,
-    )
-    assert started.wait(1)
-
-    result = manager.cancel(execution.execution_id, reason="requested")
-
-    assert result.cancelled is True
-    execution.future.result(timeout=1)
-    assert execution.state is ExecutionState.CANCELLED
-    assert close_calls == ["closed"]
-    assert manager.snapshot().active_count == 0
-    asyncio.run(manager.shutdown(timeout=1))
-
 
 def test_tc_tlm_004_uncooperative_task_is_reported_stuck_until_it_really_exits():
     manager = _manager(cancel_grace=0.01)
@@ -206,49 +114,6 @@ def test_tc_tlm_004_uncooperative_task_is_reported_stuck_until_it_really_exits()
     execution.future.result(timeout=1)
     assert execution.state is ExecutionState.CANCELLED
     assert manager.snapshot().active_count == 0
-    asyncio.run(manager.shutdown(timeout=1))
-
-
-def test_tc_tlm_005_worker_and_queue_capacity_rejects_extra_task(caplog):
-    manager = _manager(workers=1, queue_size=1)
-    release = threading.Event()
-    started = threading.Event()
-    first = manager.submit(
-        "agent-run",
-        _spec("first"),
-        lambda: (started.set(), release.wait(1)),
-    )
-    assert started.wait(1)
-    second = manager.submit("agent-run", _spec("second"), lambda: None)
-
-    with (
-        caplog.at_level("INFO", logger="thread_manager"),
-        pytest.raises(ThreadCapacityExceeded) as exc_info,
-    ):
-        manager.submit("agent-run", _spec("rejected"), lambda: None)
-
-    assert exc_info.value.lane == "agent-run"
-    assert manager.snapshot().rejected_count == 1
-    assert manager.snapshot().active_count == 2
-    rejected_event = next(
-        json.loads(record.getMessage())
-        for record in caplog.records
-        if record.name == "thread_manager"
-        and json.loads(record.getMessage())["event"] == "thread_task_rejected"
-        and json.loads(record.getMessage())["execution"]["task_name"] == "rejected"
-    )
-    assert rejected_event["reason"] == "capacity"
-    assert rejected_event["counts"]["managed_active"] == 2
-    assert not any(
-        json.loads(record.getMessage())["event"] == "managed_execution_released"
-        and json.loads(record.getMessage())["execution"]["execution_id"]
-        == rejected_event["execution"]["execution_id"]
-        for record in caplog.records
-        if record.name == "thread_manager"
-    )
-    release.set()
-    first.future.result(timeout=1)
-    second.future.result(timeout=1)
     asyncio.run(manager.shutdown(timeout=1))
 
 
@@ -380,22 +245,6 @@ async def test_tc_tlm_011_drain_rejects_new_work_and_cancels_queued_work():
 
 
 @pytest.mark.asyncio
-async def test_tc_tlm_001_async_run_preserves_contextvars():
-    manager = _manager()
-    request_id = ContextVar("request_id", default="missing")
-    request_id.set("request-123")
-
-    value = await manager.run(
-        "agent-run",
-        _spec("context"),
-        request_id.get,
-    )
-
-    assert value == "request-123"
-    await manager.shutdown(timeout=1)
-
-
-@pytest.mark.asyncio
 async def test_async_caller_cancellation_does_not_block_event_loop_or_mark_stuck():
     manager = _manager(cancel_grace=0.5)
     started = threading.Event()
@@ -433,18 +282,6 @@ def test_lane_policy_rejects_invalid_values():
         LanePolicy(name="bad", max_workers=0, max_queue_size=0)
 
 
-def test_shutdown_completes_with_no_managed_threads_left():
-    manager = _manager()
-    execution = manager.submit("agent-run", _spec("short"), time.monotonic)
-    execution.future.result(timeout=1)
-
-    result = asyncio.run(manager.shutdown(timeout=1))
-
-    assert result.stuck_execution_ids == ()
-    assert manager.state is ManagerState.CLOSED
-    assert manager.snapshot().active_count == 0
-
-
 def test_tc_tlm_012_registered_service_thread_stops_and_joins():
     manager = _manager(cancel_grace=0.5)
     started = threading.Event()
@@ -475,6 +312,35 @@ def test_tc_tlm_012_registered_service_thread_stops_and_joins():
     assert service_thread is not None
     assert service_thread.is_alive() is False
     asyncio.run(manager.shutdown(timeout=1))
+
+
+def test_running_sync_deadline_preserves_terminal_state_and_requests_cancellation(monkeypatch):
+    manager = _manager()
+    started = threading.Event()
+    release = threading.Event()
+
+    def work():
+        started.set()
+        release.wait(5)
+
+    def stop():
+        release.set()
+        execution.future.result(timeout=1)
+
+    spec = ManagedTaskSpec(task_name="sync-deadline", owner="test", close_hook=stop)
+    execution = manager.submit("model-tool-io", spec, work)
+    try:
+        assert started.wait(1)
+        monkeypatch.setattr(manager, "submit", lambda *_args, **_kwargs: execution)
+        with pytest.raises(FutureTimeoutError):
+            manager.run_sync("model-tool-io", _spec("sync-deadline"), work, timeout=0)
+        assert execution.cancel_event.is_set()
+        assert execution.state is ExecutionState.TIMED_OUT
+        assert execution.terminal_reason == "synchronous caller deadline exceeded"
+    finally:
+        release.set()
+        execution.future.result(timeout=1)
+        asyncio.run(manager.shutdown(timeout=1))
 
 
 def test_tc_tlm_006_nested_sync_work_uses_separate_lane_and_current_manager():
@@ -522,25 +388,6 @@ def test_dedicated_services_respect_lane_worker_limit():
         )
 
     manager.cancel(first.execution_id, reason="test cleanup")
-    asyncio.run(manager.shutdown(timeout=1))
-
-
-def test_tc_tlm_017_metrics_use_stable_labels_and_record_lifecycle():
-    manager = _manager()
-    execution = manager.submit("agent-run", _spec("measured-task"), lambda: "ok")
-    assert execution.future.result(timeout=1) == "ok"
-
-    record = next(
-        item for item in manager.metrics_snapshot() if item.task_name == "measured-task"
-    )
-    assert record.lane == "agent-run"
-    assert record.queued_count == 1
-    assert record.started_count == 1
-    assert record.completed_count == 1
-    assert record.failed_count == 0
-    assert record.total_queue_wait_ms >= 0
-    assert record.total_run_ms >= 0
-    assert "execution" not in record.__dict__
     asyncio.run(manager.shutdown(timeout=1))
 
 

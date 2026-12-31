@@ -18,6 +18,27 @@ beforeEach(() => {
 });
 
 describe("trajectory HTTP adapter", () => {
+  it("preserves repeated filters and literal punctuation in model names", async () => {
+    await trajectoryService.records({
+      view: "conversation",
+      status: ["success", "cancelled"],
+      model: ["a,b", "model + /?"],
+    });
+    const params = new URL(String(request.mock.calls[0][0]), "http://localhost")
+      .searchParams;
+    expect(params.getAll("status")).toEqual(["success", "cancelled"]);
+    expect(params.getAll("model")).toEqual(["a,b", "model + /?"]);
+    request.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 0, data: { items: [] } }))
+    );
+    await trajectoryService.records({ status: [], model: [] });
+    const cleared = new URL(
+      String(request.mock.calls[1][0]),
+      "http://localhost"
+    ).searchParams;
+    expect(cleared.has("status") || cleared.has("model")).toBe(false);
+  });
+
   it("uses tenant-scoped GET and PUT for the cleanup policy with cancellation", async () => {
     const signal = new AbortController().signal;
     await trajectoryService.cleanupSchedule("tenant + ?", signal);
@@ -95,6 +116,7 @@ describe("trajectory HTTP adapter", () => {
       cursor: "cursor",
       snapshot_id: "snapshot",
       node_id: "parent",
+      resume_cursor: "next /+?",
     });
     const parsed = new URL(
       String(request.mock.calls[0][0]),
@@ -107,6 +129,9 @@ describe("trajectory HTTP adapter", () => {
       trajectory_id: "execution",
       cursor: "cursor",
       snapshot_id: "snapshot",
+      node_id: "parent",
+      progressive: "true",
+      resume_cursor: "next /+?",
       limit: "500",
     });
   });
@@ -117,9 +142,83 @@ describe("trajectory HTTP adapter", () => {
       1048575
     );
     const url = String(request.mock.calls[0][0]);
+    expect(request).toHaveBeenCalledOnce();
     expect(url).toContain("signed%2F%2B%3F");
+    expect(url).toContain("progressive=true");
     expect(url).toContain("limit=65536");
     expect(url).toContain("offset=1048575");
+  });
+  it("resumes body verification without changing the requested byte range", async () => {
+    const signal = new AbortController().signal;
+    const pending = {
+      preparing: true,
+      processed_bytes: 50,
+      total_bytes: 100,
+      resume_cursor: "first/+?",
+    };
+    const chunk = {
+      offset: 64,
+      next_offset: 68,
+      text: "done",
+      complete: true,
+      offset_unit: "utf8_bytes",
+      byte_count: 68,
+      char_count: 68,
+    };
+    for (const data of [
+      pending,
+      {
+        ...pending,
+        catchup_id: "replica",
+        catchup_bytes: 25,
+        resume_cursor: "second",
+      },
+      chunk,
+    ])
+      request.mockResolvedValueOnce(Response.json({ code: 0, data }));
+    await expect(
+      trajectoryService.content(record.conversation_id, "body", 64, signal)
+    ).resolves.toEqual(chunk);
+    expect(request).toHaveBeenCalledTimes(3);
+    const source = new URL(
+      String(request.mock.calls[0][0]),
+      "http://localhost"
+    );
+    expect(source.searchParams.has("resume_cursor")).toBe(false);
+    for (const [index, [url, options]] of request.mock.calls.entries()) {
+      const step = new URL(String(url), "http://localhost");
+      expect(step.pathname).toEqual(source.pathname);
+      expect(Object.fromEntries(step.searchParams)).toEqual({
+        offset: "64",
+        limit: "65536",
+        progressive: "true",
+        ...(index && { resume_cursor: index === 1 ? "first/+?" : "second" }),
+      });
+      expect(options).toMatchObject({ signal, cache: "no-store" });
+    }
+  });
+  it("stops a body verification when the owning request is aborted", async () => {
+    const controller = new AbortController();
+    request.mockImplementationOnce(async () => {
+      controller.abort();
+      return Response.json({
+        data: {
+          preparing: true,
+          processed_bytes: 30,
+          total_bytes: 100,
+          resume_cursor: "unused",
+        },
+      });
+    });
+    await expect(
+      trajectoryService.content(
+        record.conversation_id,
+        "body",
+        0,
+        controller.signal
+      )
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(request).toHaveBeenCalledOnce();
   });
   it("only posts days and cursor, never list tenant or path", async () => {
     await trajectoryService.cleanup(30, "cursor");

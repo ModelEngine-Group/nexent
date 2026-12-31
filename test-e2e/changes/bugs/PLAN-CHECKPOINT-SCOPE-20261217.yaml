@@ -1,0 +1,62 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-CHECKPOINT-SCOPE-20261217
+  change_type: bugfix
+  bug_id: PLAN-CHECKPOINT-SCOPE-20261217
+  title: Persist ordinary plan checkpoints independently of sandbox deployment
+  description: Derive trusted plan scope from the authorized actor, conversation and
+    logical prepared run, and reuse the bounded Runtime Redis adapter.
+  observed_behavior: 'Actual owned Docker conversations had no Redis checkpoint: scope
+    construction required the Kubernetes sandbox lifecycle. Existing compiler UT only
+    checked Redis object injection.'
+  expected_behavior: Both runtimes persist and consume same-owner checkpoints in ordinary
+    Docker/local and Kubernetes runs; debug and disabled planning remain isolated,
+    unavailable persistence cannot authorize recovery.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Missing no-coordinator scope and actual create/update/checkpoint/recover
+      assertions; debug D3 protocol evidence was insufficient for ordinary persistence.
+  feature_contract_changed: false
+  affected_features:
+    existing:
+    - F-059
+    - V5-PW-CHAT-03
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - AGT-025
+    added: []
+    modified:
+    - PW-CHAT-03
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Prepare both cores with and without a sandbox coordinator and verify exact actor/conversation/logical-run
+      scope.
+    - 'Exercise actual Backend host tools and PlanRepo: save, update, clear only the
+      live plan pointer, then recover the same owner checkpoint and continue.'
+    - Keep debug and planning-disabled runs free of persistence; unavailable Runtime
+      persistence cannot enable recovery.
+    - Reuse compiler, state, repository and receipt regressions; Runtime Redis retains
+      its existing finite connection/read timeouts.
+    reason: Real Redis inspection found no checkpoints despite a configured client.
+      Focused regressions detect the original condition; no redundant D1 Case is added.
+    test_selectors:
+    - test/backend/app/test_planning_scope_persistence.py
+    - test/backend/app/test_agentos_evaluation_compiler.py
+    - test/backend/runtime/test_shared_plan_state.py
+    - test/backend/runtime/test_plan_repo.py
+  notes: 'Existing D3 debugging protocol remains memory-only. P1 ordinary browser
+    flow retains public stopped/final plan oracles for separate read-only real Redis
+    comparison under exact owned account/conversation/admitted-run scope. Case-owned
+    Agents/conversations/files use existing cleanup; no new approval/history parsing,
+    HTTP route, configuration variable, Dockerfile or model network override. Real
+    browser same-origin fetch, not an anonymous APIRequestContext, performs cleanup
+    discovery. Supply the existing complete material to the cancel proposal so legitimate
+    missing-scope clarification is not mistaken for a plan card. Candidate final mutation
+    restored the old lifecycle condition: 2 failures/6 passes; restoring the fix gives
+    8 passes.'

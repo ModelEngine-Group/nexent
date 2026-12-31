@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: AUTO-EXECUTE-RESULT-20261210
+  change_type: bugfix
+  bug_id: AUTO-EXECUTE-RESULT-20261210
+  title: Execute existing automation and present readable results
+  description: Set automation-only execution context and show final replies and terminal errors clearly.
+  observed_behavior: A run can interpret a reminder as a new task request and try the unavailable proposal tool. Recent Result joins code, step metrics, errors and answers and hides timeout details.
+  expected_behavior: The model receives explicit execution context for an existing task. Recent Result prioritizes the final reply or a localized error summary and offers cleaned expandable details.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Existing run integration and result journey do not assert execution context, final-only display, timeout summaries or expandable clean logs.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-126]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AUTO-RUN-D3-001, AUTO-RESULT-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/services/test_agent_automation_prepared.py::test_automation_records_projection_before_dispatch_and_keeps_uncertain_start
+    - test/backend/runtime/test_public_automation_ingress.py::test_local_automation_compiler_preserves_the_saved_turn_boundary
+    - frontend/tests/workbench/AutomationResultExpansion.test.tsx
+    behaviors:
+    - Runtime and Management add execution guidance for an owned run, preserve the original source and keep creation disabled.
+    - Recent Result preserves a legacy text reply, filters typed units, cleans ANSI controls and reports failed and timed out runs.
+    reason: Isolated checks detect incorrect preparation or result rendering. Existing D3 and D4 cases prove the applicable persistence and browser boundaries.
+  notes: >
+    Design in nexent-doc/docs/Developing/chat-automation-proposal-routing/design.md.
+    D3 owns and drops its temporary PostgreSQL schema and Redis journal keys.
+    D4 uses an isolated browser and controlled responses and releases its browser context.

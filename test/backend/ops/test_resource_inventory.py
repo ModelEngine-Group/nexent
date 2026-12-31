@@ -9,8 +9,8 @@ from sqlalchemy import Column, MetaData, Table, create_engine, text
 from sqlalchemy.orm import Session
 
 from management.db.models import AgentInfo, KnowledgeRecord, McpRecord, ModelRecord
-from management.services.permission import ops_access as access
-from permissions.models import CurrentUser
+from permission.resources import inventory as access
+from permission.authorization.models import CurrentUser
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def inventory(mocker):
         with Session(engine.execution_options(schema_translate_map=schema_map)) as session:
             db = mocker.patch.object(access, "get_db_session", side_effect=lambda: nullcontext(session))
             mocker.patch(
-                "permissions.resource_access.has_permission",
+                "permission.resources.access.has_permission",
                 side_effect=lambda roles, action: action == "resource.inventory:read" and bool(set(roles) & {"OPS", "SU"}),
             )
             yield db

@@ -143,7 +143,9 @@ export function KnowledgeSelectionList({
                   ? () => (
                       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         {details.map((text, index) => (
-                          <span key={index}>{text}</span>
+                          <span key={index} className="line-clamp-2 break-words">
+                            {text}
+                          </span>
                         ))}
                       </span>
                     )

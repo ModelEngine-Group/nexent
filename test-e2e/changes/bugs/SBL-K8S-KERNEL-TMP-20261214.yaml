@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-K8S-KERNEL-TMP-20261214
+  change_type: bugfix
+  bug_id: SBL-K8S-KERNEL-TMP-20261214
+  title: Use the Runtime-prepared temporary directory for Kubernetes kernels
+  description: A protected Python call in a Kubernetes SYSTEM Pod must bootstrap under the execution UID.
+  observed_behavior: Creating .cache under the Runtime-owned run root failed even though outputs and tmp were writable.
+  expected_behavior: Use the existing run tmp on Kubernetes, reject unsafe or unwritable paths before READY, and preserve Docker private cache behavior.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The workspace replay test exercised Docker only and did not enforce the nonwritable Kubernetes root.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBL-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBL-JIUWEN-K8S-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Test the actual executor backend, temporary file creation and kernel replay.
+    - Reject missing, symlinked or unwritable Kubernetes tmp before announcing readiness.
+    reason: The existing D3 case covers promotion and reuse. Unit tests isolate directory selection and failures.
+    test_selectors:
+    - test/sdk/core/agents/test_nexent_agent_bind_workspace.py
+  notes: Reuse SBL-R02 and SBL-R03 under runtime-sandbox-on-demand-loading. Verify live SYSTEM promotion, reuse and teardown with the published procurement agents.

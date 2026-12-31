@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: AGENT-GRANT-D2-001
+implementations:
+- framework: pytest
+  file: test_api.py
+  selector: AGENT-GRANT-D2-001
+acceptance_bindings:
+  AC-01: [test_grant_field_decides_access]
+  AC-02: [test_legacy_fields_yield_to_the_grant_field]
+  AC-03: [test_update_keeps_its_status_codes]
+  AC-04: [test_delete_removes_the_agent_and_its_grants]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Requires the running Gateway and Management. Each test creates its own temporary tenants and
+  accounts, creates case-owned groups and Agents through the product routes and removes both before the
+  temporary tenants are deleted; a failed test leaves both to the owned-resource cleanup of the worker.
+  Not executed in the development environment, which has no running stack.

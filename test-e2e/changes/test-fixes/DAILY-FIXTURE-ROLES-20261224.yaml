@@ -1,0 +1,214 @@
+schema_version: '1.0'
+change:
+  change_id: DAILY-FIXTURE-ROLES-20261224
+  change_type: test-fix
+  title: Use scoped Daily fixture identities and current test service contracts
+  description: Create drafts as developers and keep consumer actions under their original
+    identities. Release the owned group membership before its group, verify review
+    ownership and use isolated stores for memory, creator, monitoring and official
+    skill scenarios. Exercise the current review and runtime endpoints, scoped file
+    outage recovery and deferred deletion receipts without changing product acceptance
+    criteria. Verify the isolated load-test Gateway's loopback address against
+    the published port of the selected Compose container. Use the D5 deployment
+    guard to locate and recover the exact Redis container in REL-04. Delete
+    owned parent Agents before their referenced children during browser cleanup.
+    Record load-run correlation identifiers and sanitized HTTP and SSE error codes.
+    Bind the real UI campaign to the verified private Management fixture volume
+    when using a loopback Compose deployment, locate the current image-tool label,
+    start with the editor's persisted disabled verification defaults, and use
+    the active turn's own accessible context popover.
+    Register the conversation memory completion table before creating the
+    model-controls test schema so Runtime can persist its terminal projection.
+    Give the full Linux resource suite time to finish its sequential variants
+    while retaining the existing per-scenario assertions and deadlines.
+    Record visible tool names and the run ID when the Jiuwen image smoke fails
+    its first tool-call count.
+    Bind the Jiuwen release smoke to the fixture MCP server's published wire
+    name and integer parameters, and verify Skill effects in a disposable
+    Docker sandbox workspace. Check the saved model outlet's tool protocol
+    before running its resource chain.
+    Keep the process-wide Jiuwen Runner alive across the release smoke's
+    Native, Text, and collaboration stages, then drain its test-owned manager.
+    Verify the Pod UIDs of the application workloads in the current Kubernetes
+    chart after the standalone Data Process service was retired.
+    Load system configuration from its current infrastructure module when seeding
+    isolated Kubernetes identities, Workbench sessions, and creator sessions.
+    Assert the current THREAD_POOL_CAPACITY_FULL wire code for Runtime admission
+    overload, retaining the retry headers and unchanged-state checks.
+    Record sanitized expired replay and admission conflict responses when a
+    proxy response diverges from the expected error contract.
+    Preserve Runtime scaling transition and model-call evidence before the count
+    assertion, and record scheduler and provider state if the peer-restart
+    fixture cannot observe its first scheduled execution.
+    Select the controlled model on the peer-restart fixture's scheduled
+    conversation before releasing the scheduler lock.
+    Confirm each owned Uvicorn process has bound its port before accepting an
+    HTTP readiness response, and exercise a delayed bind conflict in the retry test.
+    Declare Docker at the Jiuwen resource and output call sites that execute Skill
+    scripts. The D5 recovery run owns its provider, workspace, manager and sandbox
+    pool and closes them after checking the original Skill effect.
+  affected_features:
+    existing:
+    - AGENT-CORE-CONFIG
+    - CHAT-MODEL-CONTROLS
+    - DPR-KNOWLEDGE
+    - RUNTIME-REPLICAS
+    - F-044
+    - F-045
+    - F-052
+    - F-055
+    - F-056
+    - F-057
+    - F-058
+    - F-059
+    - F-060
+    - F-061
+    - F-062
+    - F-063
+    - F-064
+    - F-066
+    - F-067
+    - F-068
+    - F-071
+    - F-072
+    - F-075
+    - F-095
+    - F-106
+    - F-111
+    - F-112
+    - F-120
+    - F-123
+    - F-124
+    - F-126
+    - F-127
+    - F-128
+    - F-129
+    - F-135
+    - F-137
+    - F-146
+    - F-147
+    - F-148
+    - F-150
+    - JIUWEN-OUTPUT
+    - JIUWEN-RESOURCES
+    - OPS-BOOTSTRAP
+    - OPS-MODEL-MONITORING
+    - V5-PERF-01
+    - V5-PERF-02
+    - V5-PERF-07
+    - V5-PW-MODEL-02
+    - V5-PW-SKILL-02
+    - V5-REL-01
+    - V5-REL-02
+    - V5-REL-03
+    - V5-REL-04
+    - V5-SEC-02
+    - V5-SEC-10
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGT-001
+    - AGT-002
+    - AGT-013
+    - AGT-015
+    - AGT-016
+    - AGT-017
+    - AGT-018
+    - AGT-020
+    - AGT-021
+    - AGT-022
+    - AGT-023
+    - AGT-024
+    - AGT-026
+    - AGT-027
+    - AGT-029
+    - AGT-030
+    - AGT-031
+    - AGT-032
+    - AGT-033
+    - AGT-034
+    - AGT-035
+    - AGT-036
+    - AGT-037
+    - AGT-038
+    - AGT-039
+    - AGT-051
+    - AGT-054
+    - AGT-056
+    - AGT-057
+    - AGT-058
+    - AGT-059
+    - AGT-061
+    - AGT-064
+    - AGT-065
+    - AGT-066
+    - AGT-067
+    - AGT-068
+    - AGT-069
+    - AGT-070
+    - AGT-AUTO-7A2120E630C381C7
+    - API-064
+    - API-067
+    - API-069
+    - API-070
+    - API-074
+    - API-081
+    - API-082
+    - API-096
+    - API-120
+    - API-124
+    - API-126
+    - API-128
+    - API-129
+    - API-130
+    - API-153
+    - API-154
+    - API-164
+    - CHAT-MODEL-CONTROLS-D3-001
+    - CHAT-MODEL-CONTROLS-D3-002
+    - CTR-018
+    - CTR-019
+    - DPR-LOCAL-SOURCE-D5-001
+    - JIUWEN-AGENT-CREATOR-D4-001
+    - JIUWEN-CREATOR-RESOURCES-D4-001
+    - JIUWEN-DELEGATION-D4-001
+    - JIUWEN-IMAGE-D3-001
+    - JIUWEN-REAL-UI-D4-001
+    - JIUWEN-RELEASE-D3-001
+    - JIUWEN-OUTPUT-D3-001
+    - JIUWEN-RESOURCES-D3-001
+    - JIUWEN-RESOURCES-D3-002
+    - JIUWEN-RESOURCES-D5-001
+    - JIUWEN-SKILL-FILES-D4-001
+    - MEM-RECORD-D3-001
+    - MEM-RECORD-D3-002
+    - NB-CHAT-DISCONNECT-001
+    - NB-CHAT-FINAL-ANSWER-D2-001
+    - NL2A-COMPLETION-D3-001
+    - NL2A-COVERAGE-D3-001
+    - OPS-BOOTSTRAP-D5-001
+    - OPS-MODEL-MONITORING-D5-001
+    - PERF-01
+    - PERF-02
+    - PERF-07
+    - PW-MODEL-02
+    - PW-SKILL-02
+    - REL-01
+    - REL-02
+    - REL-03
+    - REL-04
+    - RUNTIME-ADMISSION-D2-001
+    - RUNTIME-ADMISSION-D3-001
+    - RUNTIME-DIRECT-DEPLOY-D5-001
+    - RUNTIME-POD-RESTART-D5-001
+    - RUNTIME-STREAM-CONTROL-D3-001
+    - SEC-001
+    - SEC-02
+    - SEC-10
+    - SKILL-OFFICIAL-MEDIA-D3-001
+    - SKILL-OFFICIAL-NATIVE-KB-D3-001
+    retired: []

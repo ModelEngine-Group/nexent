@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 '''D2 API-IT for POST /indices/search/hybrid.
 
 Covers the tag_predicates passthrough contract on the hybrid search endpoint:
@@ -19,6 +20,7 @@ import pytest
 
 from d3.assets import model_id, model_request
 from shared.asset_registry import AssetDependencyError, mark_asset_state, register_asset
+from shared.asset_cleanup import confirm_index_deletion
 from shared.http import assert_no_server_error, assert_status, client, redacted_response_body
 from shared.model_health import create_configured_model_dependency
 from shared.model_selection import MissingConfiguredModelError
@@ -150,7 +152,10 @@ async def _assign_document_tag(api, provider, knowledge_base_id, document_id, va
 
 async def _delete_kb(api, index_name):
     response = await api.delete(f'/indices/{index_name}')
-    assert_status(response, (200, 404))
+    if response.status_code == 202:
+        await confirm_index_deletion(api, f'/indices/{index_name}', response)
+    else:
+        assert_status(response, (200, 404))
     mark_asset_state('owned_knowledge',str(index_name),'DELETED')
 
 

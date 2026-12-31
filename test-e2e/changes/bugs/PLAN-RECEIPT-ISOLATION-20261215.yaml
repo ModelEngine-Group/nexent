@@ -1,0 +1,48 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-RECEIPT-ISOLATION-20261215
+  change_type: bugfix
+  bug_id: PLAN-RECEIPT-ISOLATION-20261215
+  title: Isolate planning receipts and retire incomplete local calls
+  description: Preserve trusted receipt ownership and review boundaries across both runtimes.
+  observed_behavior: A Jiuwen plan preview is incorrectly serialized as confirmed terminal content while awaiting input, causing NEXENT_TERMINAL_INVALID; an extra model argument can override the bound update operation and register a plan through update_plan; a rejected frontend request retires an active plan stream before admission; receipt metadata aliases the internal scope; pending raw MCP receipts do not block new mutations; duplicate receipt IDs skip identity checks; JSON numeric aliases can match a checkpoint scope.
+  expected_behavior: Preserve the plan preview event while keeping awaiting-input final_content/final_block_ids empty; retain strict terminal validation. Bind each tool operation independently of model arguments; reserve request order without replacing the active plan stream until acceptance; late acceptance cannot reclaim a newer stream. Detached receipt metadata cannot mutate trusted scope; a pending receipt must be consumed before another local planning call; duplicates retain identity checks; checkpoint scope matches exact JSON types. Missing optional legacy planning fields remain disabled, and cleanup evidence always finalizes.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing receipt and snapshot UT omitted reference aliasing, outstanding receipt ordering, duplicate identity tampering and bool/integer scope aliases. Existing SDK regression assertions already expose omitted optional binding defaults. Earlier live plan probes accepted a partial plan result without rejecting subsequent terminal errors; the strengthened probe and producer-to-projector regression now enforce this boundary.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-059, V5-PW-CHAT-03, CHAT-CLARIFICATION-HISTORY]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [AGT-025, PW-CHAT-03, CHAT-CLARIFICATION-HISTORY-D4-001]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Actual Jiuwen plan tool output, event finalization and legacy output projection agree on awaiting-input semantics; completed/error/stopped answers keep existing contracts.
+    - Detached receipt identity and ordered local-call delivery before any further state transition.
+    - Exact checkpoint JSON scope types and preserved disabled defaults for optional legacy inputs.
+    - Irrecoverable active state advises a new run, never prohibited same-owner re-registration.
+    - Mandatory evidence finalization on cleanup errors; failed rebind must preserve the existing owner.
+    test_selectors:
+    - test/backend/runtime/test_jiuwen_plan_terminal.py
+    - test/backend/utils/test_nexent_output.py
+    - frontend/tests/workbench/PlanningStreams.test.ts
+    - frontend/tests/workbench/PlanningScope.test.ts
+    - test/backend/runtime/test_planning_receipts.py
+    - test/backend/runtime/test_plan_repo.py
+    - test/sdk/core/agents/test_optional_plan_binding.py
+    - test/sdk/core/agents/test_shared_agent_policy.py
+    - test/sdk/core/agents/test_completed_turn_checkpoint.py
+    - test/sdk/core/agents/test_core_agent.py
+    - test/sdk/core/agents/test_pr4005_continuation.py
+    - test/sdk/core/agents/test_sdk_prompt_template_catalog.py
+    - test/sdk/core/agents/test_system_prompt_copy.py
+    reason: These are internal ownership and lifecycle unit contracts; reuse existing runtime/API and browser planning regressions rather than duplicate them as new D1.
+  notes: Reuse chat-auto-planning detailed-design API-07 and AP-AC-07/08/14/19. Formal AGT-025/PW-CHAT-03 retain original preparation and may remain BLOCKED by missing super_admin. No approval inference from historical forms, new endpoint or writable SDK plan state.

@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: DOCKER-SYSTEM-CALLBACK-20261224
+  change_type: bugfix
+  bug_id: DOCKER-SYSTEM-CALLBACK-20261224
+  title: Preserve host tool callbacks for offline SYSTEM Docker kernels
+  description: Use the Runtime IPv4 address on the inspected internal control network for host tool calls.
+  observed_behavior: Explicit upload_to_s3 fails during hostname resolution even when finalization later publishes the file.
+  expected_behavior: The kernel can invoke the Runtime tool without DNS or outbound access.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_boundary
+    description: SBE-ACQUIRE-D3-001 covers owner reuse and rejection. TFP-D3-001 uses SESSION and does not exercise offline SYSTEM callbacks.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBE-001, NSC-NETWORK]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBE-ACQUIRE-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox.py
+    behaviors:
+      - Check each shared kernel uses the Runtime endpoint instead of the sandbox endpoint while offline.
+      - Exercise a live host tool through the generated proxy and retain the default callback for online kernels.
+    reason: Separate explicit callback success from automatic output collection.
+  notes: >-
+    See docs/Developing/runtime-sandbox-network-control/proposal.md and NSC-NETWORK-R3.
+    In a deployed offline Smolagents SYSTEM session, require an explicit upload result and verify downloaded PDF bytes.
+    SBE-ACQUIRE-D3-001 remains an owner lifecycle regression only.

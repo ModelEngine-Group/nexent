@@ -27,6 +27,7 @@ import {
 } from "@/app/newchat/adapter/attachment-adapter";
 import { skillFileUploadsRegistry } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useGlobalConfigStore } from "@/stores/global";
 import type { CompleteAttachment } from "@assistant-ui/react";
 
 vi.mock("react-i18next", () => ({
@@ -312,6 +313,72 @@ test("ConversationArtifactsPanel preview opens the shared drawer", () => {
     })
   );
   expect(screen.getByTestId("file-preview-drawer")).toBeTruthy();
+});
+
+const panelArtifacts = (attachment: CompleteAttachment) =>
+  collectConversationArtifacts([
+    {
+      id: "m-preview-switch",
+      role: "assistant",
+      content: [{ type: "text", skillFileAttachments: [attachment] }],
+    },
+  ]);
+
+test("ConversationArtifactsPanel hides preview for documents when the switch is on", () => {
+  useGlobalConfigStore.setState({
+    config: { DISABLE_FILE_PREVIEW: "true" },
+  });
+  try {
+    render(
+      <TooltipProvider>
+        <ConversationArtifactsPanel
+          open
+          artifacts={panelArtifacts(makeAttachment("a1", "summary.pptx"))}
+          onClose={() => {}}
+        />
+      </TooltipProvider>
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "chat.artifacts.preview" })
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "chat.artifacts.download" })
+    ).toBeTruthy();
+  } finally {
+    useGlobalConfigStore.setState({ config: {} });
+  }
+});
+
+test("ConversationArtifactsPanel keeps preview for images when the switch is on", () => {
+  useGlobalConfigStore.setState({
+    config: { DISABLE_FILE_PREVIEW: "true" },
+  });
+  try {
+    render(
+      <TooltipProvider>
+        <ConversationArtifactsPanel
+          open
+          artifacts={panelArtifacts(
+            makeAttachment("a2", "chart.png", {
+              contentType: "image/png",
+              type: "image",
+            })
+          )}
+          onClose={() => {}}
+        />
+      </TooltipProvider>
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "chat.artifacts.preview" })
+    );
+    expect(previewDrawerMock.open).toHaveBeenCalledWith(
+      expect.objectContaining({ open: true, fileName: "chart.png" })
+    );
+  } finally {
+    useGlobalConfigStore.setState({ config: {} });
+  }
 });
 
 test("ConversationArtifactsPanel download uses the download url", () => {

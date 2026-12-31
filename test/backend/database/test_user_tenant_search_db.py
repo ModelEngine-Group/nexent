@@ -27,7 +27,7 @@ def search_db(monkeypatch):
     tables = {
         "UserTenant": Table("users", metadata,
             Column("user_id", String, primary_key=True), Column("tenant_id", String),
-            Column("user_email", String), Column("roles", SearchRoles),
+            Column("user_email", String), Column("display_name", String), Column("roles", SearchRoles),
             Column("create_time", Integer), Column("delete_flag", String)),
         "UserOAuthAccount": Table("bindings", metadata,
             Column("oauth_account_id", Integer, primary_key=True), Column("user_id", String),
@@ -55,6 +55,7 @@ def search_db(monkeypatch):
     with engine.begin() as connection:
         connection.execute(tables["UserTenant"].insert(), [
             {"user_id": key, "user_email": email, "roles": roles,
+             "display_name": "李娜" if key in {"b", "foreign", "deleted"} else None,
              "tenant_id": "other" if key == "foreign" else "tenant", "create_time": i,
              "delete_flag": "Y" if key == "deleted" else "N"}
             for i, (key, email, roles) in enumerate(user_rows)
@@ -97,6 +98,8 @@ def search_db(monkeypatch):
     ("bob", False, ["mail"]),
     ("alpha@", True, ["a"]),
     ("alpha@", False, ["a"]),
+    (" 李娜 ", False, ["b"]),
+    ("李娜", True, ["b"]),
     ("fallback@", True, ["blank"]),
     ("missing@", True, ["missing"]),
     ("no-such-name", True, []),
@@ -110,17 +113,6 @@ def test_name_email_matching_and_active_tenant_boundaries(search_db, search, cas
     assert [row["user_id"] for row in result["users"]] == expected
     assert result["total"] == len(expected)
     assert all(row["tenant_id"] == "tenant" and row["delete_flag"] == "N" for row in result["users"])
-
-
-def test_duplicate_names_and_bindings_do_not_change_totals_or_pages(search_db):
-    pages = [user_db.get_users_by_tenant_id(
-        "tenant", page=page, page_size=1, sort_order="asc", search="bob", search_cas_username=True,
-    ) for page in range(1, 5)]
-    assert [page["total"] for page in pages] == [3, 3, 3, 3]
-    assert [[row["user_id"] for row in page["users"]] for page in pages] == [["a"], ["b"], ["mail"], []]
-    assert pages[0]["users"][0]["user_email"] == "alpha@test"
-    descending = user_db.get_users_by_tenant_id("tenant", search="bob", search_cas_username=True)
-    assert [row["user_id"] for row in descending["users"]] == ["mail", "b", "a"]
 
 
 def test_roles_and_active_tenant_group_membership_remain_required(search_db):

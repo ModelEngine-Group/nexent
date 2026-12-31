@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: MEMORY-RECORD-READ-20261215
+  change_type: bugfix
+  bug_id: BUG-MEMORY-RECORD-READ
+  title: Keep Agent memory list loads read-only
+  description: Remove implicit Agent record updates from memory list refreshes.
+  observed_behavior: Opening the memory page changes persisted Agent record statuses based on embedding compatibility.
+  expected_behavior: Loading records displays the persisted status and never writes memory records.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: API coverage and the existing real conversation journey do not assert that list loads leave incompatible records active and disabled records disabled.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-120, V5-PW-MEM-02]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-120, API-121, PW-MEM-02]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Load Agent records without attempting an automatic write in either direction.
+    - Display the saved status independently of embedding compatibility.
+    test_selectors:
+    - frontend/tests/component/memoryManager.test.tsx
+    reason: A controlled frontend test exercises both compatibility outcomes at the request boundary.

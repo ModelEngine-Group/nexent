@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D4
+module: OPS-PLATFORM
+case:
+  case_id: OPS-CONTEXT-COMPACTION-D4-001
+  feature_id: OPS-CONTEXT-COMPACTION
+  requirement_ids:
+  - OPS-CONTEXT-COMPACTION-20261215
+  business_rule_ids:
+  - OPS-CONTEXT-COMPACTION-RULE-02
+  title: Read context compaction in overview and for one Agent
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Read context compaction in overview and for one Agent
+  preconditions:
+  - Source Web is available with a browser-local API fixture.
+  test_data:
+    profile: mock
+    scenario: Four known counts 1, 2, 0 and 1 across two Agents, two valid savings estimates, and an uncovered date.
+  steps:
+  - order: 1
+    action: View totals in overview, visit all Agents and verify no compaction panel or additional reads, then select one Agent and verify scoped metrics. Change dates to an uncovered range.
+    expected: Overview shows 75%, 4 applications, 140 Tokens saved, 14% savings and 2 sampled turns, with the amount before the rate. The selected Agent
+      shows 0% and 0 applications with no savings estimate. Each card shows a placeholder in the uncovered range,
+      and requests retain the selected authorized scope.
+  expected_results:
+  - The covered overview displays four metrics and the savings sample count. The selected Agent keeps genuine zeros
+    distinct from missing savings, and each card displays a placeholder in an uncovered range. Tenant and
+    dates stay scoped.
+  forbidden_side_effects:
+  - Do not return or process a different tenant's turn.
+  - Do not render a compaction panel or issue compaction reads on the all-Agent page.
+  acceptance:
+  - id: AC-01
+    description: The covered overview shows 75%, 4 applications, 140 Tokens saved, 14% savings and 2 sampled turns. The selected Agent shows two genuine zeros and no savings estimate. All four metrics show individual placeholders when
+      the dates are uncovered, and requests retain their authorized scope.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+    - 2
+  actor: Operations administrator
+  journey:
+  - Open overview, verify all Agents omits compaction reads, select one Agent to view scoped metrics, and change dates
+  final_business_result:
+  - The operator can distinguish a genuine zero from missing data.
+  failure_evidence:
+  - Browser trace and percent/total/scope assertions

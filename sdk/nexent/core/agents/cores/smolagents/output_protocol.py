@@ -388,10 +388,11 @@ def extract_max_step_summary(output: Any) -> str:
     text = projection.push(output) + projection.flush_visible_tail()
     text = _MODEL_CONTROL_TOKEN_RE.sub("", text)
     text = strip_protocol_padding(re.sub(THINK_PREFIX_PATTERN, "", text, flags=re.DOTALL))
-    envelope = _FINAL_ENVELOPE_RE.fullmatch(text)
-    if envelope and text.lower().count("<final_answer>") == 1 and text.lower().count("</final_answer>") == 1:
-        return strip_protocol_padding(envelope.group("body"))
-    return strip_protocol_padding(re.sub(r"</?final_answer>", "", text, flags=re.IGNORECASE))
+    text = strip_protocol_padding(re.sub(r"</?final_answer>", "", text, flags=re.IGNORECASE))
+    examples = _markdown_spans(text)
+    if any(not _position_in_spans(marker.start(), examples) for marker in _PROTOCOL_MARKER_RE.finditer(text)):
+        return ""
+    return text
 
 
 def _classify_final_envelope(

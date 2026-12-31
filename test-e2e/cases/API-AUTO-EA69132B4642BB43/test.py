@@ -1,104 +1,86 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Exercise the Management route and admission service up to the storage boundary."""
 
-'''D2 contract test for POST /tasks chain enqueue.
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, Mock
 
-Covers the endpoint contract introduced when create_task switched to calling
-submit_process_forward_chain directly:
-
-* success -> HTTP 201 with a non-empty chain task_id;
-* enqueue failure (empty task_id) -> HTTP 503 with the fixed detail;
-* request schema validation (source / source_type required).
-
-Only submit_process_forward_chain (the contract boundary between the HTTP
-layer and the Celery process->forward->cleanup chain) is stubbed so both the
-201 and 503 branches are exercised deterministically.
-'''
-
-from __future__ import annotations
-
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 import pytest
 
-CASE_ID = 'API-AUTO-EA69132B4642BB43'
-ENQUEUE_DETAIL = 'Failed to enqueue data processing task'
+from agentos.identity import ServicePrincipal
+from management.api.file import management
+from management.services.knowledge_base.ingestion import admission
+from nexent.storage.errors import Unavailable
+
+pytestmark = [pytest.mark.case_id("API-AUTO-EA69132B4642BB43"), pytest.mark.stage("D2")]
+ROUTE = "/api/file/process"
+FILE = {"file_id": "a" * 32, "path_or_url": "files/owned.txt", "filename": "owned.txt"}
+BODY = {"files": [FILE], "index_name": "owned", "destination": "minio", "chunking_strategy": "basic"}
 
 
-def _valid_payload() -> dict:
-    return {
-        'source': 'contract-test://document.txt',
-        'source_type': 'local',
-        'chunking_strategy': 'basic',
-        'index_name': 'contract_test_index',
-        'original_filename': 'document.txt',
-        'tenant_id': 'contract-test-tenant',
-        'telemetry_context': {'case_id': CASE_ID},
-    }
+@pytest.fixture
+def api(monkeypatch):
+    actor = ServicePrincipal("owner", "tenant")
+    monkeypatch.setattr(management, "get_current_user_id", lambda _: (actor.user_id, actor.tenant_id))
+    permission = Mock()
+    monkeypatch.setattr(management, "require_knowledge_base_edit_permission", permission)
+    monkeypatch.setattr(admission, "knowledge_resource_ports", lambda *a, **kw: nullcontext(None))
 
+    def select(records, identity, index, details, *, destination, context):
+        assert identity == actor and index == "owned" and destination == "minio"
+        return {"file_id": details["file_id"], "original_filename": details["filename"]}
 
-@pytest.mark.case_id(CASE_ID)
-@pytest.mark.stage('D2')
-def test_post_tasks_chain_enqueue_contract(monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    import contracts.constants.environment as const
-
-    # This route contract stubs enqueue; it must never require a live broker.
-    # Patch canonical configuration before importing the Celery task package.
-    monkeypatch.setattr(const, 'REDIS_URL', 'memory://')
-    monkeypatch.setattr(const, 'REDIS_BACKEND_URL', 'cache+memory://')
-    from data_process.api.tasks.routes import router
-
+    monkeypatch.setattr(admission, "resolve_ingestion_file", select)
+    accept = AsyncMock()
+    monkeypatch.setattr(admission, "default_coordinator", lambda: Mock(accept=accept))
     app = FastAPI()
-    app.include_router(router)
-    client = TestClient(app)
-    payload = _valid_payload()
+    app.include_router(management.file_management_config_router, prefix="/api")
+    with TestClient(app) as client:
+        yield client, accept, permission
 
-    # Schema contract: source and source_type are required fields.
-    missing_source = {k: v for k, v in payload.items() if k != 'source'}
-    response = client.post('/tasks', json=missing_source)
-    assert response.status_code == 422, response.text
 
-    chain_id = '0f0e1a2b3c4d5e6f7a8b9c0d1e2f3a4b'
+def test_owned_submission(api):
+    client, accept, permission = api
+    accept.return_value = {"process_task_id": "cleanse-owned-123"}
+    response = client.post(ROUTE, json=BODY)
+    assert response.status_code == 201
+    assert response.json()["process_tasks"] == {"task_id": "cleanse-owned-123"}
+    permission.assert_called_once_with("owned", "owner", "tenant")
+    accept.assert_awaited_once()
+    assert accept.await_args.args == (FILE["file_id"], ServicePrincipal("owner", "tenant"))
+    assert accept.await_args.kwargs["chunking_strategy"] == "basic"
 
-    # Success path: non-empty chain id -> HTTP 201 and non-empty task_id.
-    monkeypatch.setattr(
-        'data_process.api.tasks.routes.submit_process_forward_chain',
-        lambda **kwargs: chain_id,
-    )
-    response = client.post('/tasks', json=payload)
-    assert response.status_code == 201, response.text
+
+def test_invalid_input_never_submitted(api):
+    client, accept, _ = api
+    for field in ("files", "index_name", "destination"):
+        assert client.post(ROUTE, json={k: v for k, v in BODY.items() if k != field}).status_code == 422
+    accept.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fault", ["empty", "unavailable"])
+def test_unconfirmed_admission_never_returns_task(api, fault):
+    client, accept, _ = api
+    if fault == "empty":
+        accept.return_value = {"process_task_id": ""}
+    else:
+        accept.side_effect = Unavailable()
+    response = client.post(ROUTE, json=BODY)
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Data process service failed"}
+    accept.assert_awaited_once()
+
+
+def test_partial_failure_does_not_replay(api):
+    client, accept, _ = api
+    other = {**FILE, "file_id": "b" * 32}
+    accept.side_effect = [{"process_task_id": "owned"}, {"process_task_id": ""}]
+    response = client.post(ROUTE, json={**BODY, "files": [FILE, other]})
+    assert response.status_code == 201
     body = response.json()
-    assert body == {'task_id': chain_id}
-    assert isinstance(body['task_id'], str) and body['task_id']
-
-    # The chain submission receives the parameters from the request body.
-    captured: dict = {}
-
-    def recording_submit(**kwargs):
-        captured.update(kwargs)
-        return chain_id
-
-    monkeypatch.setattr(
-        'data_process.api.tasks.routes.submit_process_forward_chain',
-        recording_submit,
-    )
-    response = client.post('/tasks', json=payload)
-    assert response.status_code == 201, response.text
-    assert captured['source'] == payload['source']
-    assert captured['source_type'] == payload['source_type']
-    assert captured['chunking_strategy'] == payload['chunking_strategy']
-    assert captured['index_name'] == payload['index_name']
-    assert captured['original_filename'] == payload['original_filename']
-    assert captured['tenant_id'] == payload['tenant_id']
-
-    # Failure path: empty task_id -> HTTP 503 with the fixed detail string,
-    # and the response body does not leak internal stack traces or secrets.
-    monkeypatch.setattr(
-        'data_process.api.tasks.routes.submit_process_forward_chain',
-        lambda **kwargs: '',
-    )
-    response = client.post('/tasks', json=payload)
-    assert response.status_code == 503, response.text
-    assert response.json() == {'detail': ENQUEUE_DETAIL}
-    raw = response.text.lower()
-    for secret_marker in ('api_key', 'password', 'secret', 'token', 'authorization'):
-        assert secret_marker not in raw, raw
+    assert body["process_tasks"]["task_ids"] == ["owned"]
+    [failed] = body["failed_files"]
+    assert failed["file_id"] == other["file_id"]
+    assert failed["error_code"] == "KNOWLEDGE_OUTCOME_UNKNOWN"
+    assert [call.args[0] for call in accept.await_args_list] == [FILE["file_id"], other["file_id"]]

@@ -11,6 +11,14 @@ import {
 } from "react";
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react";
 
+function conversationKey(
+  id: string,
+  items: readonly { id: string; remoteId?: string | null }[],
+  serverIds?: ReadonlyMap<string, string>,
+) {
+  return serverIds?.get(id) ?? items.find((item) => item.id === id)?.remoteId ?? id;
+}
+
 type RunState = "running" | "completed";
 type Indicators = {
   running: ReadonlySet<string>;
@@ -34,23 +42,16 @@ export function useConversationRunIndicators(
   const [states, setStates] = useState<Record<string, RunState>>({});
   const acknowledge = useCallback(
     (id: string) => {
-      const localIds = aui
-        .threads()
-        .getState()
-        .threadItems.filter(
-          (row) =>
-            row.id === id ||
-            row.remoteId === id ||
-            serverConversationIds?.get(row.id) === id
-        )
-        .map((row) => row.id);
-      localIds.push(id);
+      const { threadItems } = aui.threads().getState();
+      const key = (rowId: string) => conversationKey(rowId, threadItems, serverConversationIds);
+      const target = key(id);
       setStates((previous) => {
-        if (!localIds.some((localId) => previous[localId] === "completed"))
-          return previous;
+        const completed = Object.keys(previous).filter(
+          (rowId) => previous[rowId] === "completed" && key(rowId) === target
+        );
+        if (!completed.length) return previous;
         const next = { ...previous };
-        for (const localId of localIds)
-          if (next[localId] === "completed") delete next[localId];
+        for (const rowId of completed) delete next[rowId];
         return next;
       });
     },
@@ -64,9 +65,13 @@ export function useConversationRunIndicators(
     const last = runtime?.threads.getById(threadId).getState().messages.at(-1);
     const completed =
       last?.role === "assistant" && last.status.type === "complete";
+    const { mainThreadId, threadItems } = aui.threads().getState();
+    const viewed = document.visibilityState === "visible" && !!mainThreadId &&
+      conversationKey(mainThreadId, threadItems, serverConversationIds) ===
+      conversationKey(threadId, threadItems, serverConversationIds);
     setStates((previous) => {
       const next = { ...previous };
-      if (completed) next[threadId] = "completed";
+      if (completed && !viewed) next[threadId] = "completed";
       else delete next[threadId];
       return next;
     });

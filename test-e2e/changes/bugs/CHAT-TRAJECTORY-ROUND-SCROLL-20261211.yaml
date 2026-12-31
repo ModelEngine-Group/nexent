@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-ROUND-SCROLL-20261211
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-ROUND-SCROLL-20261211
+  title: 修复长会话时间线滚动翻页和回看
+  description: 四段轨迹预览占用的高度不足一屏时，页面仍须保留用户正在查看的轮次。
+  observed_behavior: 初次打开即连续请求全部短轮次，前几轮被移出缓存。回看后又会立即自动向后翻页。
+  expected_behavior: 首屏填充保持第一段；滚动到边缘和手动按钮均按用户指定方向加载，各次请求沿用同一快照。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: 既有组件测试用按钮操作四段窗口，原浏览器综合旅程只浏览两个轮次，没有覆盖实际视口中的双向滚动和回看。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [CHAT-TRAJECTORY-ROUND-SCROLL-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 首屏填充在逐出首段前停止；用户滚动、点击按钮时按指定方向翻页，保持四段缓存和原详情快照。
+    reason: 组件层检查方向、请求和缓存。D4 验证真实浏览器中的视口、滚轮和可见轮次。
+    test_selectors:
+    - frontend/tests/component/trajectoryConversation.test.tsx
+  notes: >-
+    可观测性负责。CHAT-TRAJECTORY-JOURNEY-D4-001 还受无关的权限和轨迹缺口场景阻塞，
+    CHAT-TRAJECTORY-PROGRESSIVE-TABLE-D4-001 负责节点正文分页。本次独立浏览器用例
+    复用隔离登录和接口路由，释放本用例使用的浏览器资源，不需要共享测试数据。

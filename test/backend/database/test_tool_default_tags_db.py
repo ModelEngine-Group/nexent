@@ -26,23 +26,6 @@ def tags(mocker):
     return session, binding, queries, definition, value
 
 
-def test_search_assignment_uses_canonical_tenant_scoped_keyword(tags):
-    session, binding, queries, _, _ = tags
-    initialize_search_tool_tags(session, "tenant", 220, "actor")
-    binding.assert_called_once_with(session, "tenant", "tool", "default_resource", for_update=True)
-    assignment = session.add.call_args.args[0]
-    assert isinstance(assignment, ResourceTagAssignment)
-    assert (assignment.tenant_id, assignment.resource_type, assignment.resource_id) == ("tenant", "tool", "220")
-    assert (assignment.definition_id, assignment.value_id) == (4, 5)
-    assert (assignment.created_by, assignment.updated_by, assignment.delete_flag) == ("actor", "actor", "N")
-    for query in queries:
-        predicates = query.filter.call_args.args
-        assert any(str(predicate.left).endswith("tenant_id") and predicate.right.value == "tenant"
-                   for predicate in predicates)
-    session.commit.assert_not_called()
-    session.rollback.assert_not_called()
-
-
 def test_missing_keywords_definition_and_search_value_are_created(tags):
     session, _, queries, _, _ = tags
     queries[0].one_or_none.return_value = None

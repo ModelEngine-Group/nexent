@@ -1,0 +1,43 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-ONTOLOGY-UPGRADE
+  change_type: bugfix
+  bug_id: AIDP-ONTOLOGY-UPGRADE
+  title: Preserve ontology retrieval settings and clarify knowledge management
+  description: DTS2612180044062, DTS2612180042284 and DTS2612180034794. Repair missing rerank definitions after upgrade, retain export failure reasons, and align ontology dates, entity controls, text and task filtering. Validate ontology and knowledge inputs and separate property labels from identifiers. Reuse the first knowledge base page for totals and label ontology tasks by action. Show complete AIDP timestamps and explain rules and property notes with examples. Make retrieval subgraphs opt-in and align date and numeric metadata across all input forms. Unify rule text validation and estimate upload progress across batches.
+  observed_behavior: The catalog can fail when the legacy Count route is missing or when the last page still returns next_link. Page-local knowledge base counts can also truncate the catalog after 100 rows. Old tool catalogs discard saved enhancement settings. An HTTP export failure can hide the upstream message. Truncated text and hidden selection counts obscure entity configuration. A single input conflates property names with identifiers and some invalid inputs only fail on submit. Changing a property type can save a stale value. Header counts lag behind edits, long titles obscure actions and numeric rules can silently lose precision. Graph retrieval always requests trace data and date ranges use milliseconds instead of seconds. Rule descriptions hide simultaneous length errors, long names stretch linked tables and long waits replace the queue estimate. Long text overflows the viewport and detail labels wrap.
+  expected_behavior: The catalog uses total_count from page one, including zero, and falls back to Count only when needed. Continue only on full pages with a next_link, including when total_count is page-local. Stop at a short or empty page even if a link persists, and cap requests at 1,000 pages. Both local AIDP tools retain their configured methods. Failed exports display the upstream reason without a download. Creation and update times include seconds when supplied. Calendar dates stay date-only. Selection counts and full text are accessible. Entity forms omit object category controls and tasks filter by type. Property names and identifiers are independently editable and visible in details. Missing property labels use the API name with an explanatory tooltip. Existing numeric conditions and legacy property identifiers remain editable. Invalid form inputs show inline feedback and block submission. Batch metadata preserves explicit clears and date precision. Refresh the overview with list changes. Clear the property value on a user-initiated type change and preserve untouched legacy values. Reject lossy numeric conversions, oversized rule payloads and overlong filter text. Show only error_message.message for failed or partially successful tasks, and keep full titles and timestamps accessible. Support 64-byte metadata names, 256-byte text values and UTC+8 timestamps to the second. Date ranges use Unix seconds. Only request a trace when the user enables it on a graph channel. Both rule inputs reject backticks and report byte and character violations together. Long linked names expose full text on hover. Keep long text readable in bounded, scrollable tooltips and keep detail labels on one line. Estimate forwarding from send speed initially, then from observed server waits. Extend overdue estimates without replacing the queue headline.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: Fresh catalogs and successful exports missed legacy parameter sets and HTTP failure messages. Fixtures also missed paginated totals, properties without labels and filter values that lose precision. Upload tests ended before a slow response could replace the estimate and short text did not exercise viewport limits.
+  feature_contract_changed: false
+  affected_features:
+    existing: [AIDP-RETRIEVAL, F-111]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AIDP-RET-RUNTIME-D3-001, AIDP-FE-LIST-01, AIDP-FE-FILES-01]
+    added: []
+    modified: [AIDP-RET-PROTOCOL-D2-001, AIDP-RET-REAL-D3-001, AOS-TRANSPORT-D3-001, UT-FE-AUTO-BA4BBC902BC06BE6]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/ext_components/aidp/test_aidp_client_helpers.py
+    - test/backend/ext_components/aidp/test_aidp_ontology_routes.py
+    - test/backend/app/test_agentos_prepared_shared_aidp.py
+    - test/backend/consts/test_knowledge_scope_models.py
+    - test/ext_components/aidp/test_aidp_service.py
+    - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
+    - test/sdk/test_aidp_retrieval_client.py
+    - test/sdk/test_aidp_retrieval_config.py
+    behaviors:
+    - Preserve top-level and nested HTTP failure messages and keep valid exports.
+    - Cover global and page-local counts, stale links, empty pages, the request cap and 64-byte metadata field names.
+    - Restore explicit trace options, preserve signed integers and reject lossy decimal and offset date filters.
+    - Keep the independent AgentOS transport and SDK aligned on 64-byte metadata names, second-level dates and numeric precision.
+    - Include only selected rerank methods in fusion requests. Verify graph switches and second-precision date filters.
+    reason: Exercise response decoding and SDK serialization separately from the deployed upgrade and browser checks.
+  notes: Existing cases cover neighboring retrieval and knowledge views. Verify the old catalog upgrade on PostgreSQL and use focused browser and API checks for input boundaries, entity property round trips and the other UI fixes. Existing cases do not establish those checks.

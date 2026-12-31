@@ -6,10 +6,10 @@ import time
 import jwt
 import pytest
 
-from gateway.identity.downstream import (
+from permission.identity.downstream import (
     IdentityError, sign_identity, verify_identity, sign_lookup, verify_lookup,
 )
-from gateway.identity.policy import is_public_request
+from permission.identity.policy import is_public_request
 
 KEY = "local-signature-fixture-which-is-not-a-deployment-secret"
 IDENTITY = {"user_id": "u1", "tenant_id": "t1", "role": "USER", "kind": "session", "language": "zh"}
@@ -62,6 +62,8 @@ def test_anonymous_envelope_does_not_grant_protected_access():
 @pytest.mark.parametrize("method,path,expected", [
     ("POST", "/api/user/signin", True), ("GET", "/api/user/signin", False),
     ("GET", "/api/user/oauth/accounts", False), ("GET", "/api/user/oauth/callback", True),
+    ("GET", "/api/tenant_config/deployment_version", True),
+    ("GET", "/api/tenant_config/resource_denylist", False),
     ("GET", "/nb/a2a/x/.well-known/agent-card.json", True),
     ("POST", "/nb/a2a/x/message:send", False), ("GET", "/api/share/token", True),
     ("POST", "/api/share/conversation/1", False),
@@ -72,7 +74,7 @@ def test_public_policy_has_method_and_path_boundaries(method, path, expected):
 
 def test_signing_key_requires_configuration_and_separates_session_key(monkeypatch):
     from contracts.constants import environment
-    from gateway.identity.downstream import signing_key
+    from permission.identity.downstream import signing_key
 
     monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", "")
     monkeypatch.setattr(environment, "JWT_SECRET", "")

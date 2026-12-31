@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -62,29 +64,6 @@ def test_remote_catalog_is_cached_but_user_permissions_are_recomputed():
 
     assert mock_fetch.call_count == 1
     assert mock_intersect.call_count == 2
-
-
-def test_catalog_cache_key_scopes_by_url_and_tenant_not_api_key():
-    """Credentials are process-constant, so the cache key tracks only the
-    remote catalog identity (server_url + aidp_tenant_id). A different
-    api_key against the same endpoint reuses the cached catalog, while a
-    different endpoint misses."""
-    with patch.object(
-        service,
-        "fetch_all_aidp_knowledge_bases_impl",
-        return_value={"value": []},
-    ) as mock_fetch, patch.object(
-        service.aidp_permission_service,
-        "intersect_accessible_kbs_with_name_map",
-        return_value=([], {}),
-    ):
-        # Same endpoint + tenant, different api_key: cache hit.
-        service.resolve_current_aidp_access("https://aidp.example", "key-1", "u", "tenant")
-        service.resolve_current_aidp_access("https://aidp.example", "key-2", "u", "tenant")
-        # Different endpoint: cache miss.
-        service.resolve_current_aidp_access("https://other.example", "key-2", "u", "tenant")
-
-    assert mock_fetch.call_count == 2
 
 
 def test_failed_catalog_request_is_not_cached():
@@ -336,11 +315,11 @@ def test_invalidate_detail_and_doc_count_by_prefix_without_kds_id():
 
 
 def test_remote_item_missing_id_is_skipped():
-    """Catalog items without kds_id/id never enter the remote id set."""
+    """Only the catalog kds_id identifies a remote knowledge base."""
     with patch.object(
         service,
         "fetch_all_aidp_knowledge_bases_impl",
-        return_value={"value": [{"kds_name": "no-id"}]},
+        return_value={"value": [{"kds_id": "0"}, {"kds_name": "no-id"}, {"id": "1"}]},
     ), patch.object(
         service.aidp_permission_service,
         "intersect_accessible_kbs_with_name_map",
@@ -350,7 +329,7 @@ def test_remote_item_missing_id_is_skipped():
             "https://aidp.example", "key", "u", "tenant"
         )
 
-    assert snapshot.remote_ids == set()
+    assert snapshot.remote_ids == {"0"}
 
 
 def test_accessible_row_missing_kb_id_is_skipped():

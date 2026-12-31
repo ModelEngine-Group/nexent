@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-SAME-ORIGIN-AGENT-URLS-20261209
+  change_type: requirement
+  requirement_id: WEB-SAME-ORIGIN-AGENT-URLS-20261209
+  title: 从当前 Web 入口生成北向和 A2A 示例
+  description: 调用与分享及发布页使用当前 Web 入口。后端在 Agent Card 中公布显式配置的地址，未配置时使用实际获取卡片的入口。
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: [AGENT-PUBLICATION, V5-PW-A2A-PUBLISH-01]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-PUBLICATION-D4-001, PW-A2A-PUBLISH-01, WEB-STATIC-ENTRY-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 地址生成、公开配置以及两个页面的展示和复制有独立的单元测试。
+    behaviors:
+    - 根路径、子路径、NodePort 及反向代理部署使用当前 Web 的公开地址。
+    - 北向 cURL 使用 /nb/v1/chat/run，Agent Card 和已开启的协议使用 /nb/a2a/{endpoint_id} 下的地址。
+    - 卡片请求的公开地址经过 Gateway 签名，显式配置优先，切换入口时按照返回内容重新验证 ETag。
+    test_selectors:
+    - frontend/tests/agentUsageGuide.test.ts
+    - frontend/tests/component/agentUsageGuide.test.tsx
+    - frontend/tests/component/agentPublication.test.tsx
+    - frontend/tests/frontendConfig.test.ts
+    - frontend/tests/apiProxyRouting.test.mjs
+    - test/backend/gateway/test_agent_card_entry.py
+    - test/backend/app/test_management_northbound_proxy.py
+    - test/backend/services/test_a2a_server_service_agent_card.py
+    - test/backend/utils/test_northbound_external_url.py
+  notes: D4 在专用环境创建并回收测试智能体及自建 API Key，独立客户端使用卡片公布的 HTTP+JSON 地址。D3 检查启动时的公开配置。

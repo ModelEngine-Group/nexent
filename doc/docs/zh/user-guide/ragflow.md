@@ -18,7 +18,7 @@ Nexent 支持通过 `ragflow_search` 工具检索 RAGFlow 平台的知识库（D
 | --- | --- |
 | **server_url** | RAGFlow API 基础 URL，如 `http://<host>:9380` |
 | **api_key** | RAGFlow API 密钥（以密码框显示） |
-| **dataset_ids** | 点击选择框，从同步的列表中勾选要检索的 RAGFlow 知识库（可多选） |
+| **index_names** | 点击选择框，从同步的列表中勾选要检索的 RAGFlow 知识库（可多选） |
 | **top_k** | 返回给 LLM 的搜索结果最大数量，默认 3（1–100） |
 | **similarity_threshold** | 结果的最小相似度阈值，默认 0.2（0–1） |
 | **vector_similarity_weight** | 混合搜索中向量相似度的权重，默认 0.3（0.0–1.0） |
@@ -35,7 +35,7 @@ Nexent 支持通过 `ragflow_search` 工具检索 RAGFlow 平台的知识库（D
 
 - **query**：搜索查询词
 - **doc_id**（可选）：限定搜索到特定文档，可传单个文档 ID 或 JSON 数组
-- **dataset_ids**（可选）：临时覆盖本次搜索的知识库范围
+- **index_names**（可选）：从当前可用范围中选择本次要搜索的知识库
 
 ## 注意事项
 

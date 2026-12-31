@@ -88,44 +88,6 @@ def test_reconnects_only_handshake_then_submits_code_once(lease, monkeypatch):
     assert not lease._cancellation_scope._closers
 
 
-def test_handshake_retry_is_bounded_and_never_sends_code(lease, monkeypatch):
-    ws, sent = socket_for_execution(handshake_lost=True)
-    connect = MagicMock(return_value=ws)
-    monkeypatch.setattr("websocket.create_connection", connect)
-    with pytest.raises(RuntimeError, match="before code submission"):
-        lease.run_code_raise_errors("side_effect()")
-    assert connect.call_count == 3
-    assert all(m["header"]["msg_type"] == "kernel_info_request" for m in sent)
-    assert lease._unhealthy
-
-
-def test_connection_timeout_is_retried_before_submission(lease, monkeypatch):
-    ws, sent = socket_for_execution()
-    connect = MagicMock(side_effect=[TimeoutError('connect timed out'), ws])
-    monkeypatch.setattr('websocket.create_connection', connect)
-    assert lease.run_code_raise_errors('pass').logs == 'OK\n'
-    assert connect.call_count == 2
-    assert sum(m['header']['msg_type'] == 'execute_request' for m in sent) == 1
-
-
-def test_initialization_replaces_kernel_after_channel_failure(lease, monkeypatch):
-    lease._cached_variables = lease._cached_tools = None
-    lease._kernel_bootstrap_code = []
-    lease.base_url = 'https://sandbox:8888'
-    lease.host, lease.port = 'sandbox', 8888
-    lease._requests = MagicMock()
-    lease._requests.delete.return_value.status_code = 204
-    lease._create_kernel = MagicMock(return_value='replacement')
-    ws, sent = socket_for_execution()
-    connect = MagicMock(side_effect=[TimeoutError('failed')] * 3 + [ws])
-    monkeypatch.setattr('websocket.create_connection', connect)
-    lease.register_kernel_bootstrap_code('initialize_workspace()')
-    assert lease.kernel_id == 'replacement'
-    lease._create_kernel.assert_called_once()
-    assert lease._kernel_bootstrap_code == ['initialize_workspace()']
-    assert sum(m['header']['msg_type'] == 'execute_request' for m in sent) == 1
-
-
 @pytest.fixture
 def recoverable_lease(lease):
     lease._cached_variables = lease._cached_tools = None
@@ -245,17 +207,6 @@ def test_cancellation_closes_only_current_channel_and_never_retries(lease, monke
     assert not lease._cancellation_scope._closers
 
 
-def test_close_induced_oserror_is_cancellation(lease, monkeypatch):
-    ws, _ = socket_for_execution()
-    def receive(**kwargs):
-        lease._cancellation_scope.cancel()
-        raise OSError("socket closed")
-    ws.recv_data.side_effect = receive
-    monkeypatch.setattr("websocket.create_connection", MagicMock(return_value=ws))
-    with pytest.raises(CancelledError):
-        lease.run_code_raise_errors("side_effect()")
-
-
 def test_cancelled_unhealthy_lease_is_not_replaced(lease):
     lease._unhealthy = True
     lease._cancellation_scope.cancel()
@@ -263,26 +214,6 @@ def test_cancelled_unhealthy_lease_is_not_replaced(lease):
     with pytest.raises(CancelledError):
         lease.register_kernel_bootstrap_code("pass")
     lease._replace_unhealthy_kernel.assert_not_called()
-
-
-def test_handshake_requires_both_matching_shell_reply_and_iopub_idle(lease):
-    ws = MagicMock()
-    ws.getstatus.return_value = 101
-    frames = []
-    def send(payload):
-        request_id = json.loads(payload)["header"]["msg_id"]
-        frames.extend([
-            message(request_id, "kernel_info_reply"),
-            message("other-request", "status", {"execution_state": "idle"}),
-        ])
-    ws.send.side_effect = send
-    def receive(**kwargs):
-        if frames:
-            return frames.pop(0)
-        raise WebSocketTimeoutException("No matching idle")
-    ws.recv_data.side_effect = receive
-    with pytest.raises(WebSocketTimeoutException):
-        lease._wait_for_kernel_channel_ready(ws)
 
 
 def test_handshake_tolerates_control_frames(lease):

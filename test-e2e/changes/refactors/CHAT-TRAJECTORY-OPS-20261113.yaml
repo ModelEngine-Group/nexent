@@ -27,7 +27,7 @@ change:
     test_selectors:
     - test/backend/ops/test_trajectory_migration.py
     - test/backend/ops/test_bootstrap.py
-    - test/backend/ops/test_trajectory_proxy.py
+    - test/backend/gateway/test_ops_trajectory.py
     - test/backend/services/trajectory/test_collection.py
     - test/backend/services/trajectory/test_catalog.py
     - test/backend/services/trajectory/test_summary_projection.py

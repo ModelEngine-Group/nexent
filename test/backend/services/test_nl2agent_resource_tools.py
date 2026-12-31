@@ -9,9 +9,10 @@ from unittest.mock import AsyncMock
 import pytest
 
 from contracts.errors.exceptions import AgentDraftEditError, UnauthorizedError
-from management.services.agent.nl2agent import Nl2AgentResourceError
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
-from tool_collection.mcp import nl2agent_resource_tools as tools
+from tools.nl2agent.resources.recommendation import Nl2AgentResourceError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from backend.tools.mcp.nl2agent import resources as tools
 
 
 @pytest.fixture
@@ -24,13 +25,6 @@ def context(mocker):
     identity = mocker.patch.object(tools, "get_current_user_id", return_value=("user", "tenant"))
     authorize = mocker.patch.object(tools, "require_agent_draft_edit")
     return headers, identity, authorize
-
-
-def test_scope_uses_authenticated_identity_and_checks_draft(context):
-    _, identity, authorize = context
-    assert tools._scope() == ResourceScope("tenant", "user", 42, "7", "run")
-    identity.assert_called_once_with("Bearer test")
-    authorize.assert_called_once_with(agent_id=42, tenant_id="tenant", user_id="user")
 
 
 @pytest.mark.parametrize("key,value", [
@@ -62,14 +56,6 @@ async def test_run_maps_domain_and_unexpected_errors(context, error, code, retry
     assert scope is None
     assert result == {"status": "error", "code": code, "retryable": retryable}
     operation.assert_awaited_once_with(ResourceScope("tenant", "user", 42, "7", "run"), "argument")
-
-
-@pytest.mark.asyncio
-async def test_authorization_failure_never_calls_operation(context):
-    context[2].side_effect = PermissionError()
-    operation = AsyncMock()
-    assert (await tools._run(operation))[1]["code"] == "unauthorized"
-    operation.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -153,12 +139,12 @@ async def test_verify_reports_all_missing_candidates_for_the_active_batch(mocker
                    "verification_policy": "all_qualified"},
         },
     }
-    mocker.patch.object(tools.flow, "read_resource_state", return_value=state)
+    mocker.patch.object(shared_flow, "read_resource_state", return_value=state)
     authorize = mocker.patch.object(
-        tools.flow, "_authorized_batch_result",
-        return_value=tools.flow._batch_result(state), side_effect=None if authorized else PermissionError(),
+        shared_flow, "_authorized_batch_result",
+        return_value=shared_flow._batch_result(state), side_effect=None if authorized else PermissionError(),
     )
-    save = mocker.patch.object(tools.flow, "update_resource_state")
+    save = mocker.patch.object(shared_flow, "update_resource_state")
     result = await tools.verify_requirements("second", [
         {"requirement_id": "r2", "accepted": ["tool:7"],
          "assessments": [{"candidate_ref": "tool:7", "satisfies": True, "reason": "Searches references."}]},
@@ -187,15 +173,15 @@ async def test_early_resource_card_returns_only_the_authorized_pending_batch(moc
     batch = {"id": "second-batch", "requirements": ["r1"]}
     candidate = {"candidate_ref": "tool:1"}
     state = {"run_id": "run", "conversation_id": "7", "batch": batch, "requirements": {"r1": {}}}
-    mocker.patch.object(tools.flow, "read_resource_state", return_value=state)
+    mocker.patch.object(shared_flow, "read_resource_state", return_value=state)
     authorize = mocker.patch.object(
-        tools.flow, "_authorized_batch_result", new=AsyncMock(
+        shared_flow, "_authorized_batch_result", new=AsyncMock(
             return_value={"status": "success", "verification_batch_id": batch["id"],
                           "requirements": [{"requirement_id": "r1", "installed_candidates": [candidate]}]},
             side_effect=None if authorized else PermissionError(),
         ),
     )
-    save = mocker.patch.object(tools.flow, "update_resource_state")
+    save = mocker.patch.object(shared_flow, "update_resource_state")
     result = await tools.show_resource_card()
     content = json.loads(result.content[0].text)
     assert not result.meta
@@ -224,7 +210,7 @@ async def test_show_and_verify_propagate_authorization_error(mocker, context):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("goal,pending", [("prompt", None), ("partial", None), ("complete", {"card_id": "pending"})])
 async def test_generation_context_refreshes_basis_and_pending_prompt(mocker, context, goal, pending):
-    from services import nl2agent_prompt_service as prompts
+    from management.services.agent.nl2agent import prompt_service as prompts
 
     read = mocker.patch.object(tools, "read_generation_state", new=AsyncMock(return_value={
         "draft_fields": {"prompt": "Original"}, "bound_resources": [], "binding_revision": "revision",

@@ -3,7 +3,7 @@
 """AC-PARAM-FORM: explicit thinking formats are frozen, validated and sent consistently."""
 
 import pytest
-from contracts.model import ModelOutletPatchRequest, ModelProfilePreviewRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest, ModelProfilePreviewRequest
 from contracts.errors.exceptions import ModelOutletValidationError
 from management.services.model.profiles import apply_outlet_patch, build_outlet_draft, list_atomic_profiles
 from nexent.core.model_service.registry import model_service_references

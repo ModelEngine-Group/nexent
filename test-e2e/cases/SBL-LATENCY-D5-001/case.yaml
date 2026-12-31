@@ -1,0 +1,57 @@
+schema_version: '1.0'
+stage: D5
+module: RUNTIME-SANDBOX
+case:
+  case_id: SBL-LATENCY-D5-001
+  feature_id: SBL-001
+  business_rule_ids: [SBL-R01, SBL-R02]
+  title: Deferred trusted actions save more time than the local decision costs
+  type: PERFORMANCE
+  priority: P1
+  status: active
+  automation: automated
+  objective: Compare eager and deferred execution with real Docker under the same configuration, tool and input.
+  preconditions:
+    - Use a local Docker Linux engine and the same compatible preloaded sandbox image for every sample.
+    - Use an owned fixture pool and run paired samples sequentially.
+  test_data:
+    samples: Three pairs in each scope using the same official Skill configuration query.
+    scopes: Cold Docker SESSION and pre-acquired Docker SYSTEM without an active kernel.
+  steps:
+    - order: 1
+      action: For each scope run the same trusted action with and without deferred execution three times, alternating order.
+      expected: Outputs match and each action calls its tool once. Deferred execution has zero pool and kernel acquisitions for each sample.
+    - order: 2
+      action: Record decision, action and end-to-end timings and compare the medians within each scope.
+      expected: The deferred median end-to-end time is lower than eager. Its measured decision time is smaller than the saved time in both scopes.
+  expected_results:
+    - Deferred execution saves acquisitions while preserving trusted-tool results.
+    - Report per-sample timing and medians, with cold and warm Docker kept distinguishable.
+  forbidden_side_effects:
+    - The deferred benchmark cannot create or lease a kernel, replay a tool, or leave fixture-owned resources.
+  risk_type: PERFORMANCE
+  risk: Trusted actions pay the cost of sandbox initialization or selection overhead without any isolation benefit.
+  condition:
+    - Identical trusted call, backend and image for each eager/deferred pair.
+    - Confirm SYSTEM is ready and starts each pair without a kernel.
+  metrics:
+    - Decision, execution and end-to-end milliseconds per sample and median.
+    - Actual environment borrows, kernel acquisitions, output equality and exact tool call count.
+  thresholds:
+    - Zero acquisitions for deferred execution in every sample.
+    - Eager median end-to-end time minus deferred median end-to-end time exceeds deferred median decision time.
+  recovery_expectations:
+    - Release each kernel and remove only fixture-owned containers at shutdown.
+  cleanup:
+    - Close each run and the fixture pool and verify no prefixed container remains.
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 300
+  acceptance:
+    - id: AC-01
+      description: The real Docker timing comparison proves lower per-scope end-to-end latency with no deferred acquisitions.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]

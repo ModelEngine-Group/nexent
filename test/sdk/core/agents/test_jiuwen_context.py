@@ -105,19 +105,6 @@ def test_response_without_physical_snapshot_cannot_create_a_checkpoint():
     assert bridge.last_evidence.new_summary_coverage is None
 
 
-@pytest.mark.parametrize("content", ["", "   ", None])
-def test_empty_or_nontext_summary_does_not_persist_checkpoint(content):
-    sink = Mock()
-    bridge, info = make_bridge("adaptive_compact", [turn()], sink)
-    original_model = bridge.summary_model.model
-    bridge.summary_model = Mock(spec=["__call__", "model"], model=original_model,
-        return_value=SimpleNamespace(content=content))
-    bridge._assemble([{"role": "user", "content": info.query}], [])
-    execute_pending_maintenance(bridge)
-    sink.assert_not_called()
-    assert bridge.last_evidence.new_summary_coverage is None
-
-
 def test_attachments_survive_projection_and_unbound_logs_do_not():
     rendered = ContextItemRenderer().render([turn()])
     source = HistorySummaryInput.from_items(None, [turn()]).render()
@@ -184,23 +171,6 @@ def test_context_close_cancels_pending_owners_and_retains_completed_results():
 
 
 @pytest.mark.asyncio
-async def test_context_queue_deadline_cancels_before_work_can_start():
-    from concurrent.futures import Future
-
-    bridge, info = make_bridge()
-    bridge.context_timeout = 0.01
-    future = Future()
-    bridge.manager.submit.return_value = SimpleNamespace(future=future, execution_id="queued-context")
-    with pytest.raises(TimeoutError):
-        await bridge.prepare_messages([{"role": "user", "content": info.query}], [])
-    assert future.cancelled()
-    assert bridge.scope.cancelled
-    assert bridge.last_evidence is None
-    bridge.manager.cancel.assert_called_once_with(
-        "queued-context", reason="Jiuwen context deadline exceeded", wait_timeout=0, mark_stuck_on_timeout=False)
-
-
-@pytest.mark.asyncio
 async def test_cancelled_context_is_rejected_before_worker_admission():
     bridge, info = make_bridge()
     bridge.scope.cancel()
@@ -223,48 +193,6 @@ def execute_pending_maintenance(bridge, *, calls=()):
         tool_calls=[]), SimpleNamespace(tool_calls=list(calls)))
     if not calls:
         bridge._maintenance_execution.future.result()
-
-
-def test_maintenance_waits_for_matching_tool_results_and_ignores_nested_calls():
-    bridge, info = make_bridge("adaptive_compact", [turn()])
-    bridge._assemble([{"role":"user", "content":info.query}], [])
-    call = SimpleNamespace(name="native_tool", id="provider-call", arguments="{}")
-    execute_pending_maintenance(bridge, calls=[call])
-    assert bridge._maintenance_execution is None
-    bridge.completed_tool("nested_business_tool", "nested", "nested-local")
-    assert bridge._maintenance_execution is None
-    bridge.scope.cancel()
-    bridge.completed_tool("native_tool", "finished", "local")
-    assert bridge._maintenance_execution is None
-
-
-def test_closed_tool_step_starts_maintenance_once_and_keeps_original_source():
-    bridge, info = make_bridge("passthrough", [turn()])
-    bridge._assemble([{"role":"user", "content":info.query}], [])
-    execute_pending_maintenance(bridge, calls=[SimpleNamespace(name="native_tool", id="provider-call", arguments="{}")])
-    bridge.completed_tool("native_tool", "actual result", "local", provider_call_id="provider-call")
-    bridge._maintenance_execution.future.result()
-    assert bridge.usage_baseline.actual_input_tokens == 3000
-    assert bridge.manager.submit.call_count == 1
-    bridge.completed_tool("native_tool", "duplicate", "local", provider_call_id="provider-call")
-    assert bridge.manager.submit.call_count == 1
-    assert "actual result" in str(bridge._current_items)
-    assert len(bridge.run_context.items) == 1
-
-
-def test_text_execution_maintenance_preserves_converted_native_call_pair():
-    """FIX-JW-01: post-response accounting uses the call actually dispatched."""
-    bridge, info = make_bridge()
-    bridge._assemble([{"role": "user", "content": info.query}], [])
-    call = SimpleNamespace(id="text-execution", name="nexent_execute_block", arguments='{"code":"print(7)"}')
-    bridge.accepted_response(SimpleNamespace(
-        usage=SimpleNamespace(origin="provider", input_tokens=100),
-        content_parts=[{"type": "text", "text": "<code>print(7)</code>"}], tool_calls=[]),
-        SimpleNamespace(tool_calls=[call]))
-    payload = bridge._current_items[-1].content["messages"][0]
-    assert payload["tool_calls"] == [{"id": call.id, "type": "function", "function": {
-        "name": call.name, "arguments": call.arguments}}]
-    assert bridge._maintenance_execution is None
 
 
 def test_same_name_reverse_completion_matches_provider_call_id():

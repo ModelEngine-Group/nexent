@@ -150,10 +150,26 @@ class RawHttpResponse:
                 "parameter": parameter if isinstance(parameter, str) else None}
 
 
+@dataclass(frozen=True)
+class HttpFailureDiagnostics:
+    """Allowlisted transport facts, without endpoint, payload or exception text."""
+
+    phase: str
+    exception_type: str
+    cause_type: str
+    elapsed_seconds: float
+    errno: int | None = None
+    ssl_reason: str | None = None
+    verify_code: int | None = None
+    timeout_seconds: float | None = None
+
+
 class ModelTransportError(Exception):
     """Safe common error with private response bytes available to adapters."""
 
-    def __init__(self, category: str, *, response: RawHttpResponse | None = None):
+    def __init__(self, category: str, *, response: RawHttpResponse | None = None,
+                 diagnostics: HttpFailureDiagnostics | None = None):
         self.category = category
         self.response = response
+        self.diagnostics = diagnostics
         super().__init__(category)

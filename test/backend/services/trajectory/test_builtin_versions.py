@@ -74,7 +74,7 @@ def test_file_nodes_and_cached_details_use_builtin_display_version(mocker):
     from contextlib import nullcontext
 
     from ops.services.trajectory.primitives import ReferenceStore
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
     from test_nodes import request, span
 
     catalog = Mock()
@@ -87,7 +87,7 @@ def test_file_nodes_and_cached_details_use_builtin_display_version(mocker):
     root["attributes"].append({"key": "agent.version_no", "value": {"intValue": "0"}})
     child = span("child", "root", **{"agent.id": "8"})
     child["attributes"].append({"key": "agent.version_no", "value": {"intValue": "0"}})
-    reader = mocker.patch("ops.services.trajectory.service.JSONReader")
+    reader = mocker.patch("ops.services.trajectory.inspection.JSONReader")
     reader.return_value.requests.return_value = request(root, child)
     actor, row, budget = Mock(), {"tenant_id": "t", "conversation_id": "1"}, Mock()
     first = service.load(actor, row, "run", budget)

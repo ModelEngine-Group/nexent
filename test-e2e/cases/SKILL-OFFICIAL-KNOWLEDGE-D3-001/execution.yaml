@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-KNOWLEDGE-D3-001
+timeout_seconds: 300
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_
+acceptance_bindings:
+  AC-DIFY-WIRE: [test_dify_uses_bound_knowledge_scope]
+  AC-DATAMATE-WIRE: [test_datamate_uses_bound_knowledge_scope]
+  AC-IDATA-WIRE: [test_idata_uses_bound_knowledge_scope]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The Skill ownership case uses disposable PostgreSQL and Redis, and owns the schema, loopback model and provider endpoints, signed AgentOS runner and temporary Skill directory.

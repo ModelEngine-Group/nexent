@@ -2,12 +2,13 @@
 
 """Existing-conversation views and writes use the same root layers as execution."""
 
+from infrastructure.rdb import agent_snapshot_records
 from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
 
-from contracts.conversation import ConversationModelPreferencePatch
+from contracts.conversation.messages import ConversationModelPreferencePatch
 from contracts.errors.exceptions import ConversationNotFoundError, ModelOutletValidationError
 from management.services.conversation import model_preferences as service
 from test.backend.services.test_conversation_model_preferences_service import profile, persistence
@@ -23,7 +24,7 @@ def routing(monkeypatch, persistence, profile):
         "enable_thinking": True, "reasoning_budget_tokens": 64, "temperature": 0.2}}}})
     version = Mock(return_value=9)
     monkeypatch.setattr(conversation_service, "get_conversation_service", conversation)
-    monkeypatch.setattr(repository, "search_agent_info_by_agent_id", lookup)
+    monkeypatch.setattr(agent_snapshot_records, "search_agent_info_by_agent_id", lookup)
     monkeypatch.setattr(repository, "query_current_version_no", version)
     store, outlet = persistence
     outlet.return_value = service.merge_model_preferences(profile, {"enable_thinking": False})
@@ -100,10 +101,3 @@ def test_missing_conversation_is_rejected_before_model_or_agent_lookup(routing, 
         service.read_model_preference_view(1, 42, "other-owner", "other-tenant")
     outlet.assert_not_called()
     lookup.assert_not_called()
-
-
-def test_draft_fallback_matches_runtime_only_when_no_version_is_published(routing):
-    _, lookup, version = routing
-    version.return_value = None
-    assert not service.read_model_preference_view(1, 42, "owner", "tenant")["issues"]
-    assert lookup.call_args.kwargs["version_no"] == 0

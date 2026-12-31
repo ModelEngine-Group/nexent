@@ -13,7 +13,7 @@ from contracts.errors.exceptions import (
     RuntimeCapacityExceededError, RuntimeCoordinationUnavailableError,
 )
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
-from management.services.agent import admission
+from management.services.agent.creator import admission
 
 
 @pytest.fixture

@@ -6,15 +6,25 @@ import {
   useAui,
   useAuiState,
 } from "@assistant-ui/react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  within,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps, ReactNode } from "react";
 import { AgentDebugComparePanel } from "@/app/agents/[agentId]/components/debug/compare-panel";
 import { DebugConversation } from "@/app/agents/[agentId]/components/debug/debug-conversation";
 import type { Thread } from "@/app/newchat/assistant-ui/thread";
 import type { Agent } from "@/types/agentConfig";
+import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 
 const fixture = vi.hoisted(() => ({
+  agentCore: "smolagents",
+  supportsPlanning: true,
+  direct: false,
   draft: {
     name: "Draft agent",
     greeting_message: "Debug greeting",
@@ -40,6 +50,12 @@ vi.mock("@/stores/agentStore", () => ({
 }));
 vi.mock("@/hooks/model/useModelList", () => ({
   useModelList: () => ({ availableLlmModels: fixture.models }),
+}));
+vi.mock("@/components/providers/deploymentProvider", () => ({
+  useDeployment: () => ({
+    agentCore: fixture.agentCore,
+    supportsPlanning: fixture.supportsPlanning,
+  }),
 }));
 vi.mock("@/hooks/useConfig", () => ({ useConfig: () => ({}) }));
 vi.mock("@/app/newchat/adapter/attachment-adapter", () => ({
@@ -87,13 +103,35 @@ vi.mock("@/app/newchat/assistant-ui/composer", () => ({
           value={text}
           onChange={(event) => aui.composer().setText(event.target.value)}
         />
+        <button
+          onClick={() =>
+            fixture.direct
+              ? aui.thread().append({
+                  role: "user",
+                  content: [{ type: "text", text }],
+                  metadata: { custom: { clarificationResponse: {} } },
+                  runConfig: { custom: { enablePlan: false } },
+                })
+              : aui.composer().send()
+          }
+        >
+          Send debug probe
+        </button>
         {children}
       </div>
     );
   },
 }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  fixture.agentCore = "smolagents";
+  fixture.supportsPlanning = true;
+  fixture.direct = false;
+  vi.mocked(remoteChatModelAdapter.run).mockImplementation(async function* () {
+    yield { content: [{ type: "text", text: "Probe reply" }] };
+  });
+});
 
 it("uses the shared debug welcome/layout in both columns with one model-free composer", () => {
   render(<AgentDebugComparePanel agentId={42} />);
@@ -197,3 +235,47 @@ it("handles the missing draft boundary without mounting a composer", () => {
     screen.getByText("systemPrompt.nonEditing.subtitle")
   ).toBeInTheDocument();
 });
+
+it.each([
+  ["smolagents", true, false, true],
+  ["jiuwen", true, false, true],
+  ["smolagents", false, false, false],
+  ["jiuwen", false, false, false],
+  ["smolagents", true, true, false],
+  ["jiuwen", true, true, false],
+] as const)(
+  "sends both %s debug columns with capability=%s direct=%s as planning=%s",
+  async (core, supported, direct, expected) => {
+    fixture.agentCore = core;
+    fixture.supportsPlanning = supported;
+    fixture.direct = direct;
+    render(<AgentDebugComparePanel agentId={42} chatMode="execution" />);
+    expect(remoteChatModelAdapter.run).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Shared draft"), {
+      target: { value: "Simple question" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send debug probe" }));
+    await waitFor(() =>
+      expect(remoteChatModelAdapter.run).toHaveBeenCalledTimes(direct ? 1 : 2)
+    );
+    const customs = vi
+      .mocked(remoteChatModelAdapter.run)
+      .mock.calls.map(([options]) => options.runConfig?.custom);
+    expect(customs.map((c) => c?.modelId).sort()).toEqual(
+      direct ? ["1"] : ["1", "2"]
+    );
+    for (const custom of customs)
+      expect(custom).toEqual(
+        expect.objectContaining({
+          agentId: 42,
+          runtimeMode: "agent-debug",
+          enablePlan: expected,
+        })
+      );
+    if (!direct) {
+      expect(customs[0]?.planStore).toBeDefined();
+      expect(customs[1]?.planStore).toBeDefined();
+      expect(customs[0]?.planStore).not.toBe(customs[1]?.planStore);
+    }
+  }
+);

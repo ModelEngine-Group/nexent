@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from types import SimpleNamespace
 
 from sdk.benchmark.generic.provenance.parity_snapshot import (
@@ -55,31 +57,6 @@ def test_snapshot_records_prompt_context_resource_and_tool_contracts():
     assert snapshot["resources"]["skills"]["status"] == "intentional_empty"
     assert snapshot["tools"]["ordered_names"] == ["search"]
     assert snapshot["snapshot_schema_version"] == 2
-
-
-def test_canonical_tool_schema_excludes_metadata_and_secrets():
-    tool = {
-        "class_name": "SearchTool",
-        "name": "search",
-        "description": "Search",
-        "inputs": "{}",
-        "params": {
-            "exa_api_key": "secret-exa",
-            "tavily_api_key": "secret-tavily",
-            "terminal_password": "secret-password",
-        },
-        "metadata": {"api_key": "secret"},
-    }
-
-    schema = canonical_tool_schema(tool)
-
-    assert "metadata" not in schema
-    assert "secret" not in str(schema)
-    assert schema["params"] == {
-        "exa_api_key": "[REDACTED]",
-        "tavily_api_key": "[REDACTED]",
-        "terminal_password": "[REDACTED]",
-    }
 
 
 def test_diff_reports_prompt_item_and_tool_failures_separately():

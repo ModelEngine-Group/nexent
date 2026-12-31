@@ -8,6 +8,7 @@ import type { Nl2aUnifiedResourcesPayload } from "@/app/newchat/adapter/remote-c
 
 const mocks = vi.hoisted(() => ({
   append: vi.fn(),
+  skillConfig: vi.fn(),
   update: vi.fn(async (id: number) => {
     mocks.boundIds.add(id);
     return { success: true };
@@ -82,6 +83,7 @@ vi.mock("@/stores/agentStore", () => ({
 }));
 vi.mock("@/services/agentConfigService", () => ({
   updateToolConfig: mocks.update,
+  fetchSkillInstanceConfig: mocks.skillConfig,
   searchAgentInfo: async () => ({
     success: true,
     data: {
@@ -336,6 +338,53 @@ const skillPayload = (): Nl2aUnifiedResourcesPayload => ({
   ],
 });
 
+it("replays only the submitted alternative even when the draft later changes", () => {
+  const card = skillPayload();
+  card.resources.unshift(payload.resources[0]);
+  for (const row of card.requirements) {
+    row.covered_resources.unshift({ candidate_ref: "tool:1", name: "Search" });
+  }
+  mocks.editedAgent = {
+    tools: [{ ...mocks.tool, description: "Search websites" }],
+    skills: [],
+  };
+  mocks.savedAgent = { tools: [], skills: [] };
+  render(
+    <InstalledResourceBindingCard
+      payload={card}
+      unifiedPayload={card}
+      submittedRefs={["skill:7"]}
+    />
+  );
+  for (const box of screen.getAllByRole("checkbox", { name: "Search" })) {
+    expect(box).not.toBeChecked();
+    expect(box).toBeDisabled();
+  }
+  for (const box of screen.getAllByRole("checkbox", { name: "Canvas" })) {
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+  }
+  expect(screen.queryByRole("button", { name: /Bind selected/ })).toBeNull();
+  expect(mocks.register).not.toHaveBeenCalled();
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("keeps an explicitly empty submission empty even for a confirmed candidate", () => {
+  const card = skillPayload();
+  card.requirements[0].covered_resources[0].user_confirmed = true;
+  render(
+    <InstalledResourceBindingCard
+      payload={card}
+      unifiedPayload={card}
+      submittedRefs={[]}
+    />
+  );
+  for (const box of screen.getAllByRole("checkbox")) {
+    expect(box).not.toBeChecked();
+    expect(box).toBeDisabled();
+  }
+});
+
 it("matches saved Skills by ID rather than by a duplicate name", () => {
   mocks.savedAgent = { tools: [], skills: [{ ...savedSkill, skill_id: 8 }] };
   const card = skillPayload();
@@ -451,4 +500,31 @@ it("keeps saved Skills with missing required values bound but not ready", async 
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
   );
+});
+
+it("reads saved email operations before accepting an ID-only Agent snapshot", async () => {
+  const card = skillPayload();
+  card.resources[0].candidate.email_operations = ["send_email"];
+  card.resources[0].has_config = true;
+  card.resources[0].readiness = "not_ready";
+  const saved = { ...savedSkill, config_schemas: undefined };
+  mocks.savedAgent = { tools: [], skills: [saved] };
+  const mail = (send: boolean) => ({
+    config_schemas: [
+      { name: "email_receive_enabled", type: "boolean", value: true },
+      { name: "email_send_enabled", type: "boolean", value: send },
+    ],
+  });
+  mocks.skillConfig.mockResolvedValueOnce(mail(false));
+  const view = render(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+  await waitFor(() => expect(mocks.skillConfig).toHaveBeenCalledWith(7, 42));
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  expect(screen.getAllByRole("checkbox", { name: "Canvas" })[0]).toBeEnabled();
+  for (const button of screen.getAllByRole("button", { name: /Configure Canvas/ })) {
+    expect(button).toBeEnabled();
+  }
+  mocks.savedAgent = { tools: [], skills: [saved] };
+  mocks.skillConfig.mockResolvedValueOnce(mail(true));
+  view.rerender(<InstalledResourceBindingCard payload={card} unifiedPayload={card} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
 });

@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-TOKEN-ATTRIBUTION-20261215
+  requirement_id: OPS-TOKEN-ATTRIBUTION-20261215
+  change_type: requirement
+  title: Track model Token usage by verified origin
+  description: Publish daily per-owner Token usage from the latest physical attempt facts, count retries and deduplicate
+    replays, and allow only authorized single-tenant aggregate reads. Count terminal attempts without reported totals
+    toward coverage.
+  affected_features:
+    existing:
+    - OPS-MODEL-MONITORING
+    added:
+    - OPS-TOKEN-ATTRIBUTION
+    modified: []
+    retired: []
+  affected_cases:
+    existing:
+    - OPS-MODEL-MONITORING-D3-001
+    added:
+    - OPS-TOKEN-ATTRIBUTION-D2-001
+    - OPS-TOKEN-ATTRIBUTION-D3-001
+    - OPS-TOKEN-ATTRIBUTION-D4-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors: [test/backend/ops/test_token_usage_monitoring.py]
+    behaviors:
+    - Verify origin assignment, terminal reporting coverage, unknown and zero usage, and legacy model daily read
+      isolation.
+    reason: Current model unit proof does not cover new initiator fields and owner/source aggregation. A separate
+      D1 would duplicate unit policy.
+  notes: Named reads require an Ops dashboard session. OPS is limited to its tenant and SU selects one tenant.
+    Group scope applies to the directory and individual details. Historical backfill remains out of scope.

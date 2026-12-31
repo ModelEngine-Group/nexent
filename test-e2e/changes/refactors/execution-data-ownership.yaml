@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: EXECUTION-DATA-OWNERSHIP-20261214
+  change_type: refactor
+  title: Separate execution inputs and Creator data ownership
+  description: Use tenant-scoped reads of existing tables, owner-specific leases and signed draft commands.
+  affected_features:
+    existing: [AOS-TRANSPORT, AOS-MODEL, DPR-KNOWLEDGE, WB-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AOS-TRANSPORT-D3-001, AOS-MODEL-D3-001, DPR-KB-HTTP-D3-001, WB-CONTROLS-D3-001]
+    added: []
+    modified: [AOS-TRANSPORT-D3-001, DPR-KB-HTTP-D3-001, WB-CONTROLS-D3-001]
+    retired: []
+  feature_contract_changed: false
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Guard Runtime imports and enforce tenant scope for model access.
+    - Test signed Creator operations, revocation, trusted receipts and owner-aware stopping.
+    test_selectors:
+    - test/backend/infrastructure/test_execution_inputs.py
+    - test/backend/runtime/test_nl2agent_draft_tools.py
+    - test/backend/runtime/test_public_agent_stop.py
+    reason: Shared-table queries and HTTP tests need complementary import and authorization checks.
+  notes: AgentOS v1 adds draft-command and confirm-prompt callbacks.

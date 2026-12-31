@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 "use client";
+import { ToolParamControl } from "./ToolParamControl";
+import { useConfig } from "@/hooks/useConfig";
 import { AidpRetrievalParamsForm } from "./AidpRetrievalParamsForm";
 import { isAidpTool } from "@/lib/aidpRetrievalConfig";
 import { Input, InputNumber, Select, Switch, Tooltip } from "antd";
@@ -92,27 +94,6 @@ function renderParamInput(
     );
   }
 
-  if (param.name === "search_mode") {
-    return (
-      <Select
-        className="w-full"
-        value={typeof value === "string" ? value : undefined}
-        onChange={onChange}
-        options={[
-          { label: t("agent.knowledge.searchMode.hybrid"), value: "hybrid" },
-          {
-            label: t("agent.knowledge.searchMode.accurate"),
-            value: "accurate",
-          },
-          {
-            label: t("agent.knowledge.searchMode.semantic"),
-            value: "semantic",
-          },
-        ]}
-      />
-    );
-  }
-
   return (
     <Input
       value={typeof value === "string" ? value : ""}
@@ -138,6 +119,8 @@ export function KnowledgeRetrievalParamsForm({
   onChange: (name: string, value: unknown) => void;
 }) {
   const { t, i18n } = useTranslation("common");
+  const { data: config } = useConfig();
+  const native = !toolName || toolName === "knowledge_base_search";
   if (isAidpTool(toolName) && onPatch)
     return (
       <AidpRetrievalParamsForm
@@ -149,6 +132,8 @@ export function KnowledgeRetrievalParamsForm({
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       {params.map((param) => {
+        if (native && param.name === "rerank_model_name" && !values.rerank)
+          return null;
         const description = getLocalizedParamDescription(param, i18n.language);
         return (
           <label key={param.name} className="space-y-1.5">
@@ -164,8 +149,20 @@ export function KnowledgeRetrievalParamsForm({
                 </Tooltip>
               )}
             </span>
-            {renderParamInput(t, param, values[param.name], (value) =>
-              onChange(param.name, value)
+            {native &&
+            ["search_mode", "rerank_model_name"].includes(param.name) ? (
+              <ToolParamControl
+                toolName="knowledge_base_search"
+                param={param}
+                description={description}
+                value={values[param.name]}
+                onChange={(value) => onChange(param.name, value)}
+                rerank={config?.models?.rerank}
+              />
+            ) : (
+              renderParamInput(t, param, values[param.name], (value) =>
+                onChange(param.name, value)
+              )
             )}
           </label>
         );

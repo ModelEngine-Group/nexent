@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
+
+import { ResourceGrantAction } from "./ResourceGrantAction";
+import { isSuperAdmin } from "@/lib/roles";
 
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,14 +28,17 @@ import {
   Eye,
 } from "lucide-react";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useAgentList } from "@/hooks/agent/useAgentList";
 import { useGroupList } from "@/hooks/group/useGroupList";
-import { deleteAgent, searchAgentInfo } from "@/services/agentConfigService";
+import { deleteAgent, searchAgentInfo, updateAgentInfo } from "@/services/agentConfigService";
 import { useResourceAgentVersions } from "@/hooks/agent/useResourceAgentVersions";
 import { Agent } from "@/types/agentConfig";
 import ExpandEditModal from "@/components/common/ExpandEditModal";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import { getUnavailableReasonLabels } from "@/lib/agentLabelMapper";
 import ManageOfficialAgentsModal from "@/components/agent/ManageOfficialAgentsModal";
@@ -58,6 +63,7 @@ type AgentListRow = Pick<
   | "is_available"
   | "unavailable_reasons"
   | "group_ids"
+  | "permission"
 > & {
   model_ids?: number[];
   model_names?: string[];
@@ -77,7 +83,7 @@ export default function AgentList({
   const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { user } = useAuthorizationContext();
-  const canManageOfficialAgents = hasRole(user, "SU");
+  const canManageOfficialAgents = isSuperAdmin(user);
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
 
@@ -119,6 +125,9 @@ export default function AgentList({
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
   const [officialModalOpen, setOfficialModalOpen] = useState(false);
+  // Client-side pagination of the filtered rows.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.agents");
 
   // Fetch groups for group name mapping and selection
   const { data: groupData } = useGroupList(tenantId);
@@ -158,9 +167,13 @@ export default function AgentList({
   // Get group names for agent
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
+    // An agent may still carry IDs of groups deleted after the grant was
+    // written. Falling back to a raw "Group 28" label would surface an
+    // internal identifier as if it were a real group name, so unresolved IDs
+    // are dropped instead.
     return groupIds
-      .map((id) => groupNameMap.get(id) || `Group ${id}`)
-      .filter(Boolean);
+      .map((id) => groupNameMap.get(id))
+      .filter((name): name is string => Boolean(name));
   };
 
   const handleDelete = async (agent: AgentListRow) => {
@@ -205,7 +218,6 @@ export default function AgentList({
           display_name: detail.display_name,
           description: detail.description,
           prompt: detail.prompt,
-          group_ids: detail.group_ids || [],
         });
       } else {
         message.error(res.message || t("common.unknownError"));
@@ -468,7 +480,7 @@ export default function AgentList({
     {
       title: t("common.actions"),
       key: "action",
-      width: "14%",
+      width: 210,
       render: (_: any, record: AgentListRow) => (
         <div className="flex items-center space-x-2">
           <Tooltip title={t("agent.action.view")}>
@@ -479,6 +491,19 @@ export default function AgentList({
               size="small"
             />
           </Tooltip>
+          {!readOnly && record.permission === "EDIT" && (
+            <ResourceGrantAction
+              tenantId={tenantId}
+              resourceType="agent"
+              resourceId={String(record.id)}
+              name={record.display_name || record.name}
+              onSave={async (grant) => {
+                const result = await updateAgentInfo({ agent_id: Number(record.id), grant });
+                if (!result.success) throw result.error;
+              }}
+              onSaved={refetch}
+            />
+          )}
           {!readOnly && (
             <Tooltip title={t("common.delete")}>
               <Button
@@ -567,7 +592,21 @@ export default function AgentList({
           rowKey="id"
           loading={isLoading}
           size="small"
-          pagination={{ pageSize: 10 }}
+          pagination={{
+            current: page,
+            pageSize,
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            onChange: (nextPage, nextPageSize) => {
+              // A new page size restarts from page 1.
+              if (nextPageSize !== pageSize) {
+                setPageSize(nextPageSize);
+                setPage(1);
+              } else {
+                setPage(nextPage);
+              }
+            },
+          }}
           locale={{ emptyText: t("space.noAgents") }}
           scroll={{ y: "calc(100vh - 480px)" }}
           className="[&_.ant-table]:h-full"
@@ -663,33 +702,15 @@ export default function AgentList({
               )}
             </Form.Item>
 
-            <Form.Item name="group_ids" label={t("agent.userGroup")}>
-              <Select
-                mode="multiple"
-                placeholder={t("agent.userGroup")}
-                options={groups.map((group) => ({
-                  label: group.group_name,
-                  value: group.group_id,
-                }))}
-                open={false}
-                onDropdownVisibleChange={() => false}
-                onClick={(e) => e.preventDefault()}
-                onFocus={(e) => e.target.blur()}
-                tagRender={(props) => {
-                  const { label } = props;
-                  return (
-                    <Tag
-                      style={{
-                        margin: "2px",
-                        border: "1px solid #d9d9d9",
-                      }}
-                    >
-                      {label}
-                    </Tag>
-                  );
-                }}
+            {/* Grants are read per Agent; the list column only shows group names. */}
+            {editingAgent && (
+              <ResourceGrantField
+                key={String(editingAgent.id)}
+                resourceType="agent"
+                resourceId={String(editingAgent.id)}
+                tenantId={tenantId}
               />
-            </Form.Item>
+            )}
           </Form>
         </Spin>
       </Modal>

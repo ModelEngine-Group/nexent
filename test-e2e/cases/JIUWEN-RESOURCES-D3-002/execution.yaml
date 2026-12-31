@@ -4,7 +4,9 @@ implementations:
 - framework: pytest
   file: test_collaboration.py
   selector: test_
-timeout_seconds: 270
+timeout_seconds: 900
+notes: The case starts its own HTTP fixtures and, on Linux, its own Docker sandbox resources.
+  The suite budget covers sequential variants without changing their individual deadlines.
 acceptance_bindings:
   AC-09:
   - test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch
@@ -15,6 +17,7 @@ acceptance_bindings:
   AC-06:
   - test_configured_collaboration
   - test_native_a2a_stream_has_same_child_result_live_and_in_history
+  - test_smolagents_a2a_stream_publishes_preview_and_returns_full_child_result
   - test_native_a2a_polls_known_task_without_resending_message
   - test_native_a2a_ends_child_without_publishing_failed_partial_result
   AC-05:
@@ -24,6 +27,7 @@ acceptance_bindings:
   - test_identical_child_calls_keep_read_only_contract
   AC-03:
   - test_only_root_clarifies_after_child_returns_missing_information
+  - test_root_clarifies_before_explicit_delegation
   AC-02:
   - test_configured_deadlines_allow_delayed_a2a_completion
   AC-01:

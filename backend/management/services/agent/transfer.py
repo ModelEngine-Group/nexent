@@ -20,13 +20,22 @@ from nexent.core.agent_names import validate_agent_name
 from management.services.agent.preparation.tools import create_tool_config_list
 from contracts.constants.constants import LANGUAGE, MODEL_CONFIG_MAPPING
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError
-from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
-from contracts.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
+from contracts.agent.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
+from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.skill import repository as skill_db
-from management.db.agent.repository import create_agent, insert_related_agent, is_system_agent, query_all_agent_info_by_tenant_id, query_sub_agent_relations, query_sub_agents_id_list, resolve_sub_agent_version_no, search_agent_info_by_agent_id
+from management.db.agent.repository import (
+    create_agent,
+    insert_related_agent,
+    is_system_agent,
+    query_all_agent_info_by_tenant_id,
+    query_sub_agent_relations,
+    query_sub_agents_id_list,
+    resolve_sub_agent_version_no,
+)
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
-from management.db.model.repository import get_model_by_model_id, get_model_id_by_display_name
+from infrastructure.rdb.model_records import get_model_by_model_id, get_model_id_by_display_name
 from management.db.mcp.remote import get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import create_or_update_tool_by_tool_info, query_all_tools
 from management.services.agent.naming import (
@@ -35,31 +44,11 @@ from management.services.agent.naming import (
 )
 from management.services.skill.service import SkillService
 from management.services.agent.versions import publish_version_impl
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.skill.naming import build_skill_import_conflicts
-from management.utils.serialization import convert_list_to_string
 
 logger = logging.getLogger(__name__)
-
-
-def _get_user_group_ids(user_id: str, tenant_id: str) -> str:
-    """
-    Get user's group IDs as a comma-separated string.
-
-    Args:
-        user_id: User ID
-        tenant_id: Tenant ID
-
-    Returns:
-        Comma-separated string of group IDs
-    """
-    try:
-        group_ids = query_group_ids_by_user(user_id)
-        return convert_list_to_string(group_ids)
-    except Exception as e:
-        logger.warning(f"Failed to get user groups for user {user_id}: {str(e)}")
-        return ""
 
 
 def _resolve_model_ids_with_fallback(
@@ -390,6 +379,11 @@ async def export_agent_by_agent_id(
     except Exception as e:
         logger.warning(f"Failed to collect skill instances for agent {agent_id}: {e}")
 
+    if any(tool.source == "local" for tool in tool_list):
+        from management.services.skill.shared_tool import redact_exported_tools
+
+        redact_exported_tools(tenant_id, tool_list)
+
     # Check if any tool is KnowledgeBaseSearchTool and set its metadata to empty dict
     for tool in tool_list:
         if tool.class_name == "AidpSearchTool":
@@ -467,12 +461,45 @@ async def export_agent_by_agent_id(
     return agent_info
 
 
+def _require_bundle_tools_visible(agent_info, tenant_id: str, user_id: str) -> None:
+    """Refuse a bundle that enables a tool of an MCP service the importer cannot use.
+
+    Every Agent of the bundle is checked before the first one is created, so a
+    refused import leaves no partly imported tree behind. A tool the tenant
+    does not have is left to the import of the Agent itself, which names it.
+    """
+    exported = [
+        tool
+        for imported in agent_info.agent_info.values()
+        for tool in imported.tools or []
+    ]
+    if not any(tool.source == "mcp" for tool in exported):
+        return
+    from management.services.mcp.access import require_visible_mcp_tools
+
+    catalog = {
+        f"{tool['class_name']}&{tool['source']}": tool
+        for tool in query_all_tools(tenant_id=tenant_id)
+    }
+    require_visible_mcp_tools(
+        (
+            catalog[f"{tool.class_name}&{tool.source}"]
+            for tool in exported
+            if f"{tool.class_name}&{tool.source}" in catalog
+        ),
+        tenant_id,
+        user_id,
+    )
+
+
 async def import_agent_impl(
     agent_info: ExportAndImportDataFormat,
     identity: AuthenticatedIdentity,
     force_import: bool = False,
     skill_name_to_id: Optional[Dict[str, int]] = None,
     resolve_name_conflicts: bool = False,
+    *,
+    grant_items=None,
 ):
     """
     Import agent using DFS.
@@ -488,6 +515,7 @@ async def import_agent_impl(
 
     for imported in agent_info.agent_info.values():
         validate_agent_name(imported.name)
+    _require_bundle_tools_visible(agent_info, tenant_id, user_id)
 
     agent_stack = deque([agent_id])
     agent_id_set = set()
@@ -508,6 +536,7 @@ async def import_agent_impl(
                 user_id=user_id,
                 skip_duplicate_regeneration=force_import,
                 resolve_name_conflicts=resolve_name_conflicts,
+                grant_items=grant_items,
             )
             mapping_agent_id[need_import_agent_id] = new_agent_id
 
@@ -536,9 +565,12 @@ async def import_agent_by_agent_id(
     user_id: str,
     skip_duplicate_regeneration: bool = False,
     resolve_name_conflicts: bool = False,
+    *,
+    grant_items=None,
 ):
     validate_agent_name(import_agent_info.name)
     tool_list = []
+    catalog_tools = []
 
     # query all tools in the current tenant
     tool_info = query_all_tools(tenant_id=tenant_id)
@@ -558,6 +590,7 @@ async def import_agent_by_agent_id(
             db_tool_info,
         )
 
+        catalog_tools.append(db_tool_info)
         tool_list.append(
             ToolInstanceInfoRequest(
                 tool_id=db_tool_info["tool_id"],
@@ -566,6 +599,11 @@ async def import_agent_by_agent_id(
                 params=portable_params,
             )
         )
+    # The import enables every tool of the Agent, so each of them needs a
+    # grant for its MCP service. Nothing has been written at this point.
+    from management.services.mcp.access import require_visible_mcp_tools
+
+    require_visible_mcp_tools(catalog_tools, tenant_id, user_id)
     # check the validity of the agent parameters
     if import_agent_info.max_steps <= 0:
         raise ValueError(
@@ -607,8 +645,8 @@ async def import_agent_by_agent_id(
                     field_key, value, tenant_id, agents_cache=agents_cache
                 )
 
-    # create a new agent - use current user's groups instead of imported group_ids
-    user_group_ids = _get_user_group_ids(user_id, tenant_id)
+    # Create a new agent. The imported bundle carries no grants: only an explicit
+    # ``grant_items`` grants access, otherwise the importer alone can see it.
     new_agent = create_agent(
         agent_info={
             "enable_context_manager": import_agent_info.enable_context_manager,
@@ -642,12 +680,12 @@ async def import_agent_by_agent_id(
             ),
             "prompt": import_agent_info.prompt,
             "enabled": import_agent_info.enabled,
-            "group_ids": user_group_ids,
             "greeting_message": getattr(import_agent_info, "greeting_message", None),
             "example_questions": getattr(import_agent_info, "example_questions", None),
         },
         tenant_id=tenant_id,
         user_id=user_id,
+        grant_items=grant_items,
     )
     new_agent_id = new_agent["agent_id"]
     # create tool_instance
@@ -733,6 +771,7 @@ async def import_agent_with_skills_impl(
     resolve_name_conflicts: bool = False,
     *,
     language: str = LANGUAGE["ZH"],
+    grant_items=None,
 ):
     """Import an agent with skills bundled from a ZIP export.
 
@@ -823,7 +862,7 @@ async def import_agent_with_skills_impl(
         result = skill_service.create_skill_from_zip_bytes(
             zip_bytes=zip_bytes,
             skill_name=target_name,
-            source="导入",
+            source="import",
             user_id=user_id,
             tenant_id=tenant_id,
             skip_duplicate_check=False,
@@ -836,6 +875,7 @@ async def import_agent_with_skills_impl(
         force_import,
         skill_name_to_id=skill_name_to_id,
         resolve_name_conflicts=resolve_name_conflicts,
+        grant_items=grant_items,
     )
 
     for imported_agent in agent_info.agent_info.values():

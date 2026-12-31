@@ -1,0 +1,46 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-MIGRATION-REVIEW-UT-20261223
+  change_type: test-fix
+  title: Cover legacy model review decisions and register its Management service
+  description: >-
+    Keep the exact service inventory check and exercise legacy snapshot conversion,
+    ambiguous model matches and failure handling during automatic review.
+  affected_features:
+    existing: [BE-MODEL-OUTLET-PERSISTENCE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  no_case_change_reason: >-
+    MODEL-OUTLET-PERSISTENCE-D3-001 AC-08 covers real transaction ownership and
+    competing decisions. The remaining gaps are local decisions, error handling
+    and a static directory assertion. No runtime behavior or Case contract changes.
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Keep the registered Management modules equal to the actual service tree.
+    - Reject nonunique or changed models before claiming a review or contacting Runtime.
+    - Distinguish startup connection failures from other Runtime failures and tolerate an unavailable review list.
+    - Preserve the migrated revision and explicit model capabilities when applying catalog defaults.
+    - Reject malformed reasoning toggles and conflicting aliases instead of guessing which value to use.
+    test_selectors:
+    - test/backend/management/test_service_directory_architecture.py::test_migrated_management_services_have_single_canonical_location
+    - test/backend/services/test_model_migration_review.py
+    - test/backend/services/test_model_outlet_migration_service.py
+    reason: >-
+      Existing tests covered ambiguous providers and startup retry but not model
+      ambiguity, non-connection errors or a failed scan. The old snapshot tests
+      did not assert the migrated revision or explicit capability overrides.
+  notes: >-
+    PR 4697 failed the exact inventory assertion because model/migration_review.py
+    was missing. The assertion reproduced on merge 9d6b28de48 against 6d210aa6eb.
+    With the test changes, all 516 Management tests and 80 focused tests passed
+    locally. The focused runs included test_config_app.py and test_stopwords.py.
+    With branch tracking and the PR gate line rules, coverage of the same patch
+    increased from 77/86 to 86/86 executable lines. This is local patch evidence,
+    not a full-suite or D3 execution result.

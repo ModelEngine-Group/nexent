@@ -50,6 +50,27 @@ def test_model_preference_routes_forward_owned_conversation_and_explicit_zero(mo
     assert args[2].parameter_values == {"temperature": 0}
 
 
+@pytest.mark.parametrize("method,path,payload", [
+    ("PATCH", "model_preferences", {"selected_model_id": 42}),
+    ("PATCH", "model_preferences/42", {"parameter_values": {"temperature": 0}}),
+    ("PATCH", "workbench-config", {"config": {"mode": "generic_chat"}, "expected_version": 1}),
+    ("PUT", "knowledge-scope", {"scope": None}),
+])
+def test_first_turn_blocks_configuration_writes(model_preference_client, monkeypatch, method, path, payload):
+    from unittest.mock import Mock
+
+    client, service, module = model_preference_client
+    monkeypatch.setattr(module, "ENABLE_AGENT_WORKBENCH", True)
+    busy = Mock(side_effect=module.FirstTurnPendingError)
+    monkeypatch.setattr(module, "update_conversation_knowledge_scope_service", busy)
+    monkeypatch.setattr(module, "update_conversation_workbench_config_service", busy)
+    service.patch_model_selection = service.patch_model_preferences = busy
+    response = client.request(method, f"/conversation/11/{path}", json=payload)
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "FIRST_TURN_PENDING"}
+    busy.assert_called_once()
+
+
 @pytest.mark.parametrize("kind,status,code", [("missing", 404, "CONVERSATION_NOT_FOUND"),
     ("conflict", 409, "MODEL_PREFERENCE_VERSION_CONFLICT"), ("invalid", 422, "PARAMETER_UNKNOWN")])
 def test_model_preference_failure_status_and_no_second_write(model_preference_client, kind, status, code):

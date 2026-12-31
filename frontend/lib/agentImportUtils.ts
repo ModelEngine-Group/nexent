@@ -83,6 +83,10 @@ export interface ParseAgentFileOptions {
   onGenericError?: (error: unknown) => void;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 /**
  * Parse an agent import file (JSON or ZIP)
  * Returns the parsed ImportAgentData or null if parsing failed
@@ -92,31 +96,94 @@ export async function parseAgentImportFile(
   options: ParseAgentFileOptions = {}
 ): Promise<ImportAgentData | null> {
   const { onFileNotFound, onParseError, onValidationError } = options;
+  const filename = file.name.toLowerCase();
 
-  if (!file.name.endsWith(".json") && !file.name.endsWith(".zip")) {
-    onParseError?.("businessLogic.config.error.invalidFileType");
+  if (!filename.endsWith(".json") && !filename.endsWith(".zip")) {
+    onParseError?.("businessLogic.config.error.agentImportUnsupportedFile");
     return null;
   }
 
   try {
-    let agentData: ImportAgentData;
-
-    if (file.name.endsWith(".zip")) {
-      const zip = await JSZip.loadAsync(file);
+    let zip: JSZip | undefined;
+    let content: string;
+    if (filename.endsWith(".zip")) {
+      try {
+        zip = await JSZip.loadAsync(file);
+      } catch {
+        onParseError?.("businessLogic.config.error.agentImportInvalidZip");
+        return null;
+      }
       const agentJsonFile = zip.file("agent.json");
       if (!agentJsonFile) {
-        onFileNotFound?.("agent.json not found in ZIP");
+        onFileNotFound?.(
+          "businessLogic.config.error.agentImportMissingAgentJson"
+        );
         return null;
       }
-      const content = await agentJsonFile.async("string");
-      try {
-        agentData = JSON.parse(content);
-      } catch {
-        onParseError?.("businessLogic.config.error.invalidFileType");
-        return null;
-      }
+      content = await agentJsonFile.async("string");
+    } else {
+      content = await file.text();
+    }
 
-      const skills: Array<{ skill_name: string; skill_zip_base64: string }> = [];
+    let agentData: ImportAgentData;
+    try {
+      agentData = JSON.parse(content);
+    } catch {
+      onParseError?.("businessLogic.config.error.agentImportInvalidJson");
+      return null;
+    }
+
+    const invalidStructureKey =
+      "businessLogic.config.error.agentImportInvalidStructure";
+    if (!isRecord(agentData) || !isRecord(agentData.agent_info)) {
+      onValidationError?.(invalidStructureKey);
+      return null;
+    }
+
+    const rawAgentId: unknown = agentData.agent_id;
+    const agentId =
+      typeof rawAgentId === "number" || typeof rawAgentId === "string"
+        ? Number(rawAgentId)
+        : NaN;
+    if (
+      !Number.isSafeInteger(agentId) ||
+      agentId <= 0 ||
+      !Object.hasOwn(agentData.agent_info, String(agentId))
+    ) {
+      onValidationError?.(invalidStructureKey);
+      return null;
+    }
+
+    const { mcp_info, skills: embeddedSkills } = agentData;
+    if (
+      (mcp_info != null &&
+        (!Array.isArray(mcp_info) || !mcp_info.every(isRecord))) ||
+      (!zip &&
+        embeddedSkills != null &&
+        (!Array.isArray(embeddedSkills) || !embeddedSkills.every(isRecord)))
+    ) {
+      onValidationError?.(invalidStructureKey);
+      return null;
+    }
+
+    let agentInfo: ImportAgentData["agent_info"];
+    try {
+      agentInfo = Object.fromEntries(
+        Object.entries(agentData.agent_info).map(([id, fields]) => {
+          if (!isRecord(fields)) {
+            throw new Error("Agent entries must be objects");
+          }
+          return [id, normalizeImportedAgentPrompt(fields)];
+        })
+      );
+    } catch {
+      onValidationError?.(invalidStructureKey);
+      return null;
+    }
+
+    if (zip) {
+      const skills: Array<{ skill_name: string; skill_zip_base64: string }> =
+        [];
       const skillsFolder = zip.folder("skills");
       if (skillsFolder) {
         const skillFiles = Object.keys(zip.files).filter(
@@ -137,28 +204,9 @@ export async function parseAgentImportFile(
         }
       }
       agentData.skills = skills;
-    } else {
-      const fileContent = await file.text();
-      try {
-        agentData = JSON.parse(fileContent);
-      } catch {
-        onParseError?.("businessLogic.config.error.invalidFileType");
-        return null;
-      }
     }
 
-    if (!agentData.agent_id || !agentData.agent_info) {
-      onValidationError?.("businessLogic.config.error.invalidFileType");
-      return null;
-    }
-
-    const agentInfo = Object.fromEntries(Object.entries(agentData.agent_info).map(([id, fields]) => {
-      if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
-        throw new Error("Agent entries must be objects");
-      }
-      return [id, normalizeImportedAgentPrompt(fields)];
-    }));
-    return { ...agentData, agent_info: agentInfo };
+    return { ...agentData, agent_id: agentId, agent_info: agentInfo };
   } catch (error) {
     options.onGenericError?.(error);
     return null;
@@ -176,6 +224,7 @@ export function selectFile(
     const fileInput = document.createElement("input");
     fileInput.type = "file";
     fileInput.accept = accept;
+    fileInput.addEventListener("cancel", () => resolve(null), { once: true });
 
     fileInput.onchange = (event) => {
       const file = (event.target as HTMLInputElement).files?.[0];
@@ -203,19 +252,24 @@ export async function openImportWizardWithFile(
 
   if (!file) return;
 
+  const showError = (key: string) => message?.error(t?.(key) || key);
   const data = await parseAgentImportFile(file, {
+    onFileNotFound: (msgKey) => {
+      parseOptions.onFileNotFound?.(msgKey);
+      showError(msgKey);
+    },
     onParseError: (msgKey) => {
       parseOptions.onParseError?.(msgKey);
-      message?.error?.(t?.(msgKey) || msgKey);
+      showError(msgKey);
     },
     onValidationError: (msgKey) => {
       parseOptions.onValidationError?.(msgKey);
-      message?.error?.(t?.(msgKey) || msgKey);
+      showError(msgKey);
     },
     onGenericError: (error) => {
       parseOptions.onGenericError?.(error);
       log?.error?.("Failed to read import file:", error);
-      message?.error?.(t?.("businessLogic.config.error.agentImportFailed") || "Failed to import agent");
+      showError("businessLogic.config.error.agentImportReadFailed");
     },
   });
 

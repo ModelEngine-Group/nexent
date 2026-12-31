@@ -39,8 +39,13 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/hooks/agent/useToolList", () => ({
   useToolList: () => ({
     availableTools: state.catalog,
+    // As in the real hook: a tool the user may not add is left out here but
+    // stays in `availableTools`, so a selected one can be shown and removed.
     selectableTools: state.catalog.filter(
-      (tool) => tool.is_user_selectable !== false
+      (tool) =>
+        tool.is_user_selectable !== false &&
+        !tool.blocked_by_denylist &&
+        !tool.mcp_grant_missing
     ),
   }),
 }));
@@ -284,6 +289,115 @@ describe("selected MCP tools", () => {
       expect(state.updateTools).toHaveBeenCalledExactlyOnceWith([
         other,
         local,
+        unknown,
+      ])
+    );
+  });
+
+  it("keeps a binding of a service without a grant, explains it and confirms its removal", async () => {
+    state.catalog = [{ ...line, mcp_grant_missing: true }, pie];
+    renderManagement();
+    const service = screen.getByTestId("agent-selected-mcp-service-vis");
+    expect(
+      service.querySelector('svg[aria-label="toolPool.mcpGrantMissing"]')
+    ).not.toBeNull();
+    const dialog = within(openService());
+    const selected = dialog.getByRole("checkbox", { name: "line" });
+    expect(selected).toBeChecked();
+    // Saving parameters would enable the tool again, which needs a grant.
+    expect(
+      dialog.getByRole("button", { name: "toolPool.configure line" })
+    ).toBeDisabled();
+    expect(
+      dialog.getByRole("button", { name: "toolPool.configure pie" })
+    ).toBeEnabled();
+    fireEvent.click(selected);
+    await waitFor(() =>
+      expect(
+        screen.getByText("toolPool.mcpGrantMissingRemoveWarning")
+      ).toBeVisible()
+    );
+    expect(state.updateTools).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "common.cancel" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("toolPool.mcpGrantMissingRemoveWarning")
+      ).not.toBeInTheDocument()
+    );
+    expect(selected).toBeChecked();
+    const reopened =
+      screen.queryByRole("dialog", { name: "toolPool.mcpSelectService vis" }) ??
+      openService();
+    fireEvent.click(within(reopened).getByRole("checkbox", { name: "line" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "common.confirm" })
+    );
+    await waitFor(() =>
+      expect(state.updateTools).toHaveBeenCalledExactlyOnceWith([
+        pie,
+        other,
+        local,
+        unknown,
+      ])
+    );
+  });
+
+  it("confirms bulk removal when the service includes a binding without a grant", async () => {
+    state.catalog = [{ ...line, mcp_grant_missing: true }, pie];
+    renderManagement();
+    fireEvent.click(
+      within(openService()).getByRole("button", { name: "common.deselectAll" })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("toolPool.mcpGrantMissingRemoveWarning")
+      ).toBeVisible()
+    );
+    expect(state.updateTools).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+    await waitFor(() =>
+      expect(state.updateTools).toHaveBeenCalledExactlyOnceWith([
+        other,
+        local,
+        unknown,
+      ])
+    );
+  });
+
+  it("does not offer a tool of a service without a grant that is not selected yet", () => {
+    state.catalog = [line, pie, { ...bars, mcp_grant_missing: true }];
+    renderManagement();
+    expect(
+      within(screen.getByTestId("agent-selected-tool-grid")).getByText(
+        "2/2 tools"
+      )
+    ).toBeVisible();
+    const dialog = within(openService());
+    expect(
+      dialog.queryByRole("checkbox", { name: "bars" })
+    ).not.toBeInTheDocument();
+    expect(dialog.queryByText("Details for bars")).not.toBeInTheDocument();
+  });
+
+  it("tags an individual binding without a grant, blocks its configuration and confirms removal", async () => {
+    state.catalog = [{ ...local, mcp_grant_missing: true }];
+    renderManagement();
+    const row = screen.getByTestId("agent-selected-tool-5");
+    expect(within(row).getByText("toolPool.mcpGrantMissing")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "toolPool.configure local" })
+    ).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "toolPool.remove local" })
+    );
+    await screen.findByText("toolPool.mcpGrantMissingRemoveWarning");
+    expect(state.updateTools).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+    await waitFor(() =>
+      expect(state.updateTools).toHaveBeenCalledExactlyOnceWith([
+        line,
+        pie,
+        other,
         unknown,
       ])
     );

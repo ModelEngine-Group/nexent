@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -66,15 +67,19 @@ def command(arguments, *, diagnostics=None, **kwargs):
 
 @contextmanager
 def verification_image(repo: Path):
-    base = command(["docker", "image", "inspect", "nexent/nexent:latest", "--format", "{{.Id}}"])
-    sandbox = command(["docker", "image", "inspect", "nexent/nexent-sandbox:latest", "--format", "{{.Id}}"])
+    runtime = os.environ.get("NEXENT_RUNTIME_IMAGE", "nexent/nexent-runtime:latest")
+    sandbox_ref = os.environ.get("NEXENT_SANDBOX_LEASE_TEST_IMAGE", "nexent/nexent-sandbox:latest")
+    if not re.fullmatch(r"[a-zA-Z0-9./:@_-]+", runtime):
+        raise ValueError("Expected a Runtime image reference")
+    base = command(["docker", "image", "inspect", runtime, "--format", "{{.Id}}"])
+    sandbox = command(["docker", "image", "inspect", sandbox_ref, "--format", "{{.Id}}"])
     image = None
     with tempfile.TemporaryDirectory(prefix="nexent-sai-image-") as scratch:
         if Path(scratch).resolve().parent != Path(tempfile.gettempdir()).resolve():
             raise RuntimeError('Verification image scratch directory escaped its owned root')
         definition = Path(scratch) / "Dockerfile"
         definition.write_text(
-            "FROM nexent/nexent:latest\n"
+            f"FROM {runtime}\n"
             "RUN /opt/backend/.venv/bin/python -c \"from pathlib import Path; import shutil; "
             "p=Path('/opt/backend/.venv/lib/python3.11/site-packages/nexent').resolve(); "
             "assert p.name=='nexent' and p.parent.name=='site-packages'; shutil.rmtree(p)\"\n"
@@ -84,7 +89,7 @@ def verification_image(repo: Path):
         )
         image = command(["docker", "build", "--pull=false", "--quiet", "-f", str(definition), str(repo / "sdk")])
         try:
-            assert command(["docker", "image", "inspect", "nexent/nexent:latest", "--format", "{{.Id}}"] ) == base
+            assert command(["docker", "image", "inspect", runtime, "--format", "{{.Id}}"] ) == base
             yield {"runtime_image": image.splitlines()[-1], "sandbox_image": sandbox}
         finally:
             # Remove only the untagged verification image, never the base image.
@@ -108,7 +113,7 @@ def execute_probe(repo: Path, image: dict, evidence: Path, scope: str, batches: 
         "-v", f"{helper.as_posix()}:/tests/probe.py:ro",
         "-v", f"{evidence.resolve().as_posix()}:/evidence",
         image["runtime_image"], "/tests/probe.py", "--batches", str(batches), "--scope", scope,
-        "--expected-sources", "/evidence/expected-sources.json", "--output", f"/evidence/{raw_result.name}",
+        "--sandbox-image", image["sandbox_image"], "--expected-sources", "/evidence/expected-sources.json", "--output", f"/evidence/{raw_result.name}",
     ], diagnostics=evidence / "docker-run.json")
     result = json.loads(raw_result.read_text(encoding="utf-8"))
     result["images"] = image

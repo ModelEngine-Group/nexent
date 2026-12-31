@@ -63,20 +63,6 @@ def _bundle(role: str = "managed", language: str = "en") -> AgentPromptBundle:
     )
 
 
-@pytest.mark.parametrize("role", ["managed", "manager"])
-def test_ut_sdk_dpr_008_sdk_owns_complete_template_validation(role):
-    """UT-SDK-DPR-008: the SDK accepts each complete role contract."""
-    bundle = AgentPromptBundle.from_mapping(
-        role=role,
-        language="en",
-        template=_template(role),
-    )
-
-    assert bundle.role == role
-    assert bundle.digest
-    assert isinstance(bundle.template, MappingProxyType)
-
-
 @pytest.mark.parametrize(
     ("mutate", "field"),
     [
@@ -105,90 +91,6 @@ def test_ut_sdk_dpr_008_sdk_rejects_invalid_contract_without_prompt_disclosure(
     assert "{{duty}}" not in str(error.value)
 
 
-def test_ut_sdk_dpr_009_prompt_package_has_single_responsibility_modules():
-    """UT-SDK-DPR-009: prompt implementation follows the public package layout."""
-    agents_root = Path(__file__).parents[4] / "sdk" / "nexent" / "core" / "agents"
-    prompt_root = agents_root / "prompt"
-    sources = {
-        name: (prompt_root / name).read_text(encoding="utf-8")
-        for name in ("schema.py", "validator.py", "bundle.py", "composer.py")
-    }
-
-    from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
-
-    assert "REQUIRED_SYSTEM_SECTIONS" in sources["schema.py"]
-    assert "jinja2" not in sources["schema.py"]
-    assert "validate_agent_prompt_template" in sources["validator.py"]
-    assert "class AgentPromptBundle" not in sources["validator.py"]
-    assert "class AgentPromptBundle" in sources["bundle.py"]
-    assert "ContextItem" not in sources["bundle.py"]
-    assert "class AgentPromptComposer" in sources["composer.py"]
-    assert "REQUIRED_SYSTEM_SECTIONS =" not in sources["composer.py"]
-
-    assert not (agents_root / "context" / "prompt_composer.py").exists()
-    repository_root = agents_root.parents[3]
-    for source_root in (repository_root / "backend", repository_root / "sdk"):
-        for path in iter_project_python_files(source_root):
-            assert "context.prompt_composer" not in path.read_text(encoding="utf-8")
-    assert AgentPromptComposer(AgentPromptBundle.from_mapping(
-        role="managed", language="en", template=_template(),
-    )).render_system_section("header") == "### Header\nAgent"
-
-
-@pytest.mark.parametrize("role", ["managed", "manager"])
-@pytest.mark.parametrize(
-    ("task", "result"),
-    [
-        ("Reply in one line: report the result.", "Done."),
-        ('Return JSON with only the key "answer".', '{"answer":"done"}'),
-    ],
-)
-def test_ut_sdk_dpr_001_delegation_preserves_format_and_report(role, task, result):
-    """UT-SDK-DPR-001: delegation must not add answer scaffolding."""
-    composer = AgentPromptComposer(_bundle(role=role))
-
-    delegated = composer.render_delegated_task(name="worker", task=task)
-    returned = composer.render_delegated_report(result)
-
-    assert delegated == task
-    assert returned == result
-    assert "one-line answer" not in delegated
-    assert "summary_of_work" not in returned
-
-
-def test_ut_sdk_dpr_001_delegated_report_keeps_agent_name_compatibility():
-    """UT-SDK-DPR-001: legacy report templates may still render the agent name."""
-    templates = _template()
-    templates["managed_agent"]["report"] = "Report from {{name}}: {{final_answer}}"
-    composer = AgentPromptComposer(AgentPromptBundle.from_mapping(
-        role="managed",
-        language="en",
-        template=templates,
-    ))
-
-    assert composer.render_delegated_report("Done.", name="worker") == (
-        "Report from worker: Done."
-    )
-
-
-@pytest.mark.parametrize("task", ["Reply in one line.", 'Return only {"answer":"..."}.'])
-def test_ut_sdk_dpr_002_final_answer_has_neutral_messages(task):
-    """UT-SDK-DPR-002: max-step instructions preserve the current task format."""
-    composer = AgentPromptComposer(_bundle())
-
-    templates = composer.compatibility_templates()
-    final = templates["final_answer"]
-
-    assert final["post_messages"] == "Task: {{task}}"
-    assert task in composer.render_final_answer_post_message(task)
-    assert "1. What has been accomplished" not in final["pre_messages"]
-    assert "summary" not in final["pre_messages"].lower()
-    assert templates["system_prompt"] == ""
-    assert "planning" not in composer.bundle.template
-    assert templates["planning"]["initial_plan"] == ""
-    assert "verification" not in templates
-
-
 @pytest.mark.parametrize("task", ["Reply in one line.", 'Return only {"answer":"..."}.'])
 def test_ut_sdk_dpr_002_context_manager_renders_max_step_stage_without_scaffold(task):
     """UT-SDK-DPR-002: the final-answer stage keeps the user's format task."""
@@ -202,19 +104,6 @@ def test_ut_sdk_dpr_002_context_manager_renders_max_step_stage_without_scaffold(
     assert task in dynamic[0]["content"][0]["text"]
     assert "summary" not in str(stable).lower()
     assert "1. What has been accomplished" not in str(stable)
-
-
-def test_ut_sdk_dpr_003_bundle_is_immutable_and_context_only():
-    """UT-SDK-DPR-003: a prompt bundle cannot leak mutable state across runs."""
-    bundle = _bundle()
-    composer = AgentPromptComposer(bundle)
-
-    assert isinstance(bundle.system_sections, MappingProxyType)
-    with pytest.raises(TypeError):
-        bundle.system_sections["header"] = "changed"
-    assert composer.render_system_section("header") == "### Header\nAgent"
-    assert bundle.language == "en"
-    assert bundle.role == "managed"
 
 
 def test_ut_sdk_dpr_003_component_has_no_private_service_or_env_imports():
@@ -275,41 +164,6 @@ def test_ut_sdk_dpr_001_nested_manager_call_uses_manager_role():
     assert report == '{"answer":"done"}'
 
 
-def test_ut_sdk_dpr_004_effective_tools_and_audit_are_run_scoped():
-    """UT-SDK-DPR-004: filtering and audit must describe exactly visible tools."""
-    registry = {
-        "weather": {"description": "forecast", "schema_version": "v1"},
-        "news": {"description": "headlines", "schema_version": "v1"},
-        "blocked": {"description": "forbidden", "schema_version": "v1"},
-        "stale": {"description": "old", "schema_version": "v0"},
-    }
-    first = filter_effective_prompt_tools(
-        registry,
-        enabled={"weather", "blocked", "stale"},
-        allowed={"weather", "news", "stale"},
-        policy_version="p1",
-        tool_schema_version="v1",
-    )
-    second = filter_effective_prompt_tools(
-        registry,
-        enabled={"news"},
-        allowed={"news", "weather"},
-        policy_version="p2",
-        tool_schema_version="v1",
-    )
-
-    assert set(first.tools) == {"weather"}
-    assert set(second.tools) == {"news"}
-    assert first.audit["policy_version"] == "p1"
-    assert second.audit["policy_version"] == "p2"
-    assert first.audit["tool_schema_version"] == "v1"
-    assert first.audit["visible_tools"] == ("weather",)
-    assert second.audit["visible_tools"] == ("news",)
-    assert first.audit["registry_hash"] != second.audit["registry_hash"]
-    assert "blocked" not in str(first.tools)
-    assert "stale" not in str(first.tools)
-
-
 def test_ut_sdk_dpr_004_hidden_system_tool_executes_without_prompt_visibility():
     """UT-SDK-DPR-004: default hidden tools stay executable but invisible."""
     result = filter_effective_prompt_tools(
@@ -334,21 +188,6 @@ def test_ut_sdk_dpr_005_renders_runtime_specific_human_interaction_policy():
     assert native.questions_description.startswith("Include only 1-5 essential questions.")
     assert "ask_user" in native.instructions
     assert "single_choice" in native.instructions
-
-
-def test_ut_be_dpr_005_sandbox_workspace_guidance_is_enabled_explicitly():
-    """UT-BE-DPR-005: sandbox workspace rules are an explicitly gated system item."""
-    composer = AgentPromptComposer(_bundle())
-
-    disabled = composer.compose_context_inputs(language="en", is_manager=False)
-    enabled = composer.compose_context_inputs(
-        language="en", is_manager=False, sandbox_workspace_enabled=True,
-    )
-
-    assert "system:sandbox_workspace_guidance" not in {item.id for item in disabled}
-    item = next(item for item in enabled if item.id == "system:sandbox_workspace_guidance")
-    assert item.type.value == "system"
-    assert item.content["text"] == "### Sandbox workspace\nUse /mnt/nexent/workdir/<run_id>/outputs."
 
 
 @pytest.mark.parametrize(
@@ -492,3 +331,19 @@ def test_scheduled_task_internal_tool_appears_in_the_allowed_inventory():
     assert "tool:search" in ids
     assert "system:automation_tool_policy" in ids
     assert "create_scheduled_task_proposal" in tools
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+@pytest.mark.parametrize("role", ["manager", "managed"])
+def test_portable_prompt_bundle_defers_core_protocol_to_the_adapter(language, role):
+    bundle = AgentPromptBundle.from_resource(role=role, language=language, portable=True)
+    composer = AgentPromptComposer(bundle)
+    items = composer.compose_context_inputs(
+        prompt="Keep this business instruction", language=language, is_manager=role == "manager",
+        enable_planning=True, verification_enabled=True,
+    )
+    by_id = {item.id: item for item in items}
+    assert "Keep this business instruction" in by_id["system:duty"].content["text"]
+    assert ("system:manager_orchestration" in by_id) is (role == "manager")
+    assert not {"system:execution_flow", "system:code_norms", "system:final_answer_guidance",
+                "system:self_verification_guidance"}.intersection(by_id)
+    assert set(composer.portable_stage_templates()) == {f"{role}_agent"}

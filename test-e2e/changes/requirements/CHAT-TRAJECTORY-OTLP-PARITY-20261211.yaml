@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-OTLP-PARITY-20261211
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-OTLP-PARITY-20261211
+  title: Mirror confirmed conversation spans to the configured OTLP receiver
+  description: An explicit option sends the same portable, sanitized span fields as the local archive, including rejected tool calls and unsampled attempts.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-CAPTURE-D3-001]
+    added: []
+    modified: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Activate mirroring only for explicitly configured dual capture and preserve default OTLP filtering.
+    - Submit only confirmed archive records, preserve OTLP field values, isolate delivery failures and drain the exporter.
+    reason: Configuration, failure injection and encoding edges use isolated unit tests. The Jiuwen D3 compares actual HTTP delivery to an independently exported archive.
+    test_selectors:
+    - test/sdk/monitor/test_monitoring_local_sink.py::test_trajectory_export_attaches_once_and_keeps_service_spans
+    - test/sdk/monitor/test_monitoring_local_sink.py::test_trajectory_export_requires_both_sinks_and_an_explicit_opt_in
+    - test/backend/utils/test_trajectory_mirror.py
+    - test/backend/utils/test_trajectory_otlp_redaction.py::test_credential_attribute_names_are_removed_before_encoding_portable_records
+    - test/backend/utils/test_trajectory_file_store.py::test_commit_uncertainty_retries_without_duplicate_or_lost_hash
+    - test/backend/utils/test_trajectory_processor_failures.py::test_mirror_only_submits_confirmed_new_spans_and_isolates_delivery_errors
+    - test/backend/utils/test_trajectory_processor_failures.py::test_revoked_archive_authorization_never_enqueues_a_remote_batch
+  notes: >
+    Observability owns both cases. Reuse the private loopback Jiuwen model, temporary archive, cold Ops reader
+    and managed thread lanes. A case-owned OTLP HTTP receiver joins on teardown. No shared preparation,
+    database, platform login or external collector is needed. The existing capture case covers default summary,
+    metrics and full mode; its original PostgreSQL acceptance blockers are separate.

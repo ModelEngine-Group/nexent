@@ -4,16 +4,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import {
-  fetchCommunityMcpCards,
-  fetchCommunityMcpTagStats,
-} from "@/services/mcpToolsService";
-import type {
-  CommunityMcpCard,
-  McpTagStat,
-  McpTransportFilter,
-} from "@/types/mcpTools";
-import { FILTER_ALL } from "@/const/mcpTools";
+import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
+import type { TagResourcePredicate } from "@/types/tagManagement";
+import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
+import { useRepositoryQueryState } from "@/hooks/useRepositoryQueryState";
+import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
+import { fetchCommunityMcpCards } from "@/services/mcpToolsService";
+import type { CommunityMcpCard, McpTransportFilter } from "@/types/mcpTools";
+import { FILTER_ALL, McpTransportType } from "@/const/mcpTools";
 import { MCP_SEARCH_DEBOUNCE_MS, MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 
 export type CommunityTransportFilter = McpTransportFilter;
@@ -21,25 +19,45 @@ export type CommunityTransportFilter = McpTransportFilter;
 interface CommunityFilters {
   search: string;
   transport: McpTransportFilter;
-  tag: string;
+  tagPredicates: TagResourcePredicate[];
 }
 
 const INITIAL_FILTERS: CommunityFilters = {
   search: "",
   transport: FILTER_ALL,
-  tag: FILTER_ALL,
+  tagPredicates: [],
 };
 
 /**
- * Browsing state (search + filters + offset pagination + tag stats) for the
+ * Browsing state (search + filters + offset pagination) for the
  * community MCP list.
  */
-export function useMcpCommunityBrowser(enabled: boolean, pageSize = 30) {
-  const [filters, setFilters] = useState<CommunityFilters>(INITIAL_FILTERS);
+export function useMcpCommunityBrowser(
+  enabled: boolean,
+  pageSize = 30,
+  sortByPublished = false
+) {
+  const presentation = useRepositoryPresentation();
+  const [search, setSearch] = useRepositoryQueryState("search", "");
+  const [deployment] = useRepositoryQueryState(
+    "deployment",
+    "all",
+    REPOSITORY_DEPLOYMENT_FILTERS
+  );
+  const [transport, setTransport] = useRepositoryQueryState<McpTransportFilter>(
+    "transport",
+    FILTER_ALL,
+    [FILTER_ALL, ...Object.values(McpTransportType)]
+  );
+  const [tagPredicates, setTagPredicates] = useRepositoryTagPredicates();
+  const filters = useMemo(
+    () => ({ search, transport, tagPredicates }),
+    [search, transport, tagPredicates]
+  );
   const [debouncedSearch, setDebouncedSearch] = useState(
     INITIAL_FILTERS.search
   );
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRepositoryQueryState("page", 1);
 
   useEffect(() => {
     const timer = window.setTimeout(
@@ -50,27 +68,45 @@ export function useMcpCommunityBrowser(enabled: boolean, pageSize = 30) {
   }, [filters.search]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reset pagination when debounced filters change.
-    setPage(1);
-  }, [debouncedSearch, filters.transport, filters.tag]);
+    if (!presentation) setPage(1);
+  }, [
+    debouncedSearch,
+    filters.transport,
+    tagPredicates,
+    sortByPublished,
+    presentation,
+    setPage,
+  ]);
 
+  const queryScope = [
+    ...MCP_TOOLS_QUERY_KEYS.communityList,
+    debouncedSearch,
+    filters.transport,
+    JSON.stringify(tagPredicates),
+    pageSize,
+    sortByPublished,
+    deployment,
+  ];
   const query = useQuery({
-    queryKey: [
-      ...MCP_TOOLS_QUERY_KEYS.communityList,
-      debouncedSearch,
-      filters.transport,
-      filters.tag,
-      page,
-      pageSize,
-    ],
+    queryKey: [...queryScope, page],
+    placeholderData: presentation
+      ? (previousData, previousQuery) =>
+          queryScope.every(
+            (value, index) => previousQuery?.queryKey[index] === value
+          )
+            ? previousData
+            : undefined
+      : undefined,
     enabled,
     queryFn: async () => {
       const result = await fetchCommunityMcpCards({
         search: debouncedSearch || undefined,
         transportType:
           filters.transport === FILTER_ALL ? undefined : filters.transport,
-        tag: filters.tag === FILTER_ALL ? undefined : filters.tag,
+        ...(tagPredicates.length ? { tag_predicates: tagPredicates } : {}),
         page,
+        ...(sortByPublished ? { sort_by_published_time: true } : {}),
+        ...(deployment !== "all" ? { deploymentType: deployment } : {}),
         limit: pageSize,
       });
       return result.data;
@@ -79,54 +115,41 @@ export function useMcpCommunityBrowser(enabled: boolean, pageSize = 30) {
     refetchOnWindowFocus: false,
   });
 
-  const tagStatsQuery = useQuery({
-    queryKey: [...MCP_TOOLS_QUERY_KEYS.communityTags],
-    enabled,
-    queryFn: async () => {
-      const result = await fetchCommunityMcpTagStats();
-      return result.data;
-    },
-    staleTime: 60_000,
-  });
-
   const services: CommunityMcpCard[] = useMemo(
     () => query.data?.items ?? [],
     [query.data?.items]
   );
   const total = query.data?.total ?? 0;
-  const tagStats: McpTagStat[] = useMemo(
-    () => tagStatsQuery.data ?? [],
-    [tagStatsQuery.data]
-  );
-
   useEffect(() => {
-    if (query.data === undefined) return;
+    if (query.data === undefined || query.isPlaceholderData) return;
     const lastPage = Math.max(1, Math.ceil(total / pageSize));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Reconcile pagination with a completed server response.
     if (page > lastPage) setPage(lastPage);
-  }, [page, pageSize, query.data, total]);
+  }, [page, pageSize, query.data, query.isPlaceholderData, total, setPage]);
 
   const hasPrevPage = page > 1;
   const hasNextPage = page * pageSize < total;
   const nextPage = useCallback(() => {
     if (page * pageSize < total) setPage((current) => current + 1);
-  }, [page, pageSize, total]);
+  }, [page, pageSize, total, setPage]);
   const prevPage = useCallback(() => {
     setPage((current) => Math.max(1, current - 1));
-  }, []);
+  }, [setPage]);
 
-  const updateFilter = <K extends keyof CommunityFilters>(
-    key: K,
-    value: CommunityFilters[K]
-  ) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
-  };
+  const updateFilter = useCallback(
+    <K extends keyof CommunityFilters>(key: K, value: CommunityFilters[K]) => {
+      if (key === "search") setSearch(String(value));
+      else if (key === "transport") setTransport(value as McpTransportFilter);
+      else setTagPredicates(value as TagResourcePredicate[]);
+      if (presentation) setPage(1);
+    },
+    [presentation, setSearch, setTransport, setTagPredicates, setPage]
+  );
 
+  const loading = query.isLoading || (!presentation && query.isFetching);
   return useMemo(
     () => ({
       services,
-      tagStats,
-      loading: query.isLoading || query.isFetching,
+      loading,
       error: query.error,
       filters,
       updateFilter,
@@ -142,9 +165,7 @@ export function useMcpCommunityBrowser(enabled: boolean, pageSize = 30) {
     }),
     [
       services,
-      tagStats,
-      query.isLoading,
-      query.isFetching,
+      loading,
       query.error,
       filters,
       page,
@@ -155,6 +176,8 @@ export function useMcpCommunityBrowser(enabled: boolean, pageSize = 30) {
       nextPage,
       prevPage,
       query.refetch,
+      setPage,
+      updateFilter,
     ]
   );
 }

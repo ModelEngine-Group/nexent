@@ -30,17 +30,16 @@ def _run_const_import(environment: dict[str, str]):
     )
 
 
-def test_evaluation_set_file_size_defaults_match_deployment_example():
+def test_evaluation_set_file_size_defaults_match_managed_catalog():
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+
     environment = os.environ.copy()
     environment.pop(VARIABLE, None)
     result = _run_const_import(environment)
 
     assert result.returncode == 0
     assert result.stdout.strip() == "20 20971520"
-    example = (PROJECT_ROOT / "deploy" / "env" / ".env.example").read_text(
-        encoding="utf-8"
-    )
-    assert f"{VARIABLE}=20" in example
+    assert DEFAULT_CATALOG.defaults[VARIABLE] == 20
 
 
 def test_evaluation_set_file_size_accepts_positive_override():

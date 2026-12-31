@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
+from infrastructure.rdb.conversation_admission_state import PreparedTurnConflict, SavedUserTurn
 
 from management.services.automation import conversation as adapter_module
 from management.services.automation.conversation import AutomationConversationAdapter
@@ -43,96 +43,6 @@ def test_source_retry_rejects_unknown_order_or_non_automation_message(mocker, wr
     with pytest.raises(PreparedTurnConflict):
         AutomationConversationAdapter().load_run_prompt(100, 31, "persisted instruction", "user", "tenant")
     save.assert_not_called()
-
-
-def test_run_prompt_appends_new_message_to_existing_conversation(monkeypatch):
-    captured = {"units": []}
-    monkeypatch.setattr(
-        adapter_module,
-        "get_conversation_history_service",
-        lambda conversation_id, user_id: [{"message": [
-            {
-                "role": "user",
-                "message_index": 0,
-                "message": [{"type": "string", "content": "原始请求"}],
-            },
-            {
-                "role": "assistant",
-                "message_index": 1,
-                "message": [{"type": "automation_proposal", "content": "hidden"}],
-            },
-            {
-                "role": "assistant",
-                "message_index": 3,
-                "message": [{"type": "final_answer", "content": "上次结果"}],
-            },
-        ]}],
-    )
-
-    def fake_save_message(request, user_id, tenant_id, **kwargs):
-        captured["message_source"] = kwargs.get("message_source")
-        captured["request"] = request
-        captured["owner"] = (user_id, tenant_id)
-        return 31
-
-    monkeypatch.setattr(adapter_module, "save_message", fake_save_message)
-    monkeypatch.setattr(
-        adapter_module,
-        "save_message_unit",
-        lambda **kwargs: captured["units"].append(kwargs),
-    )
-
-    adapter = AutomationConversationAdapter()
-    turn = adapter.append_run_prompt(
-        321,
-        "整理一份项目周报",
-        "user",
-        "tenant",
-    )
-
-    assert turn["user_message_id"] == 31
-    assert turn["assistant_message_index"] == 5
-    assert [(item.role, item.content) for item in turn["history"]] == [
-        ("user", "原始请求"),
-        ("assistant", "上次结果"),
-    ]
-    assert captured["request"].conversation_id == 321
-    assert captured["request"].message_idx == 4
-    assert captured["request"].role == "user"
-    assert captured["message_source"] == "AUTOMATION"
-    assert captured["request"].message[0].content == "整理一份项目周报"
-    assert captured["owner"] == ("user", "tenant")
-    assert captured["units"][0]["unit_type"] == "automation_prompt"
-
-
-def test_history_uses_latest_message_for_each_regenerated_index():
-    history = AutomationConversationAdapter._history_items([
-        {
-            "role": "user",
-            "message_index": 0,
-            "message": "原始问题",
-        },
-        {
-            "role": "user",
-            "message_index": 0,
-            "message": "原始问题",
-        },
-        {
-            "role": "assistant",
-            "message_index": 1,
-            "message": [{"type": "final_answer", "content": "旧回答"}],
-        },
-        {
-            "role": "assistant",
-            "message_index": 1,
-            "message": [{"type": "final_answer", "content": "最新回答"}],
-        },
-    ])
-
-    assert [(item.role, item.content) for item in history] == [
-        ("user", "原始问题"),
-        ("assistant", "最新回答"),
-    ]
 
 
 def test_consecutive_runs_allocate_independent_turn_indexes(monkeypatch):

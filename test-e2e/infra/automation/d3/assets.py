@@ -200,7 +200,11 @@ async def temporary_knowledge_base(
             await cleanup_registered_knowledge_files(identity, internal_name)
             async with client("config", token=identity.access_token) as api:
                 cleanup = await api.delete(f"/indices/{internal_name}")
-            assert_status(cleanup, (200, 404))
+                if cleanup.status_code == 202:
+                    from shared.asset_cleanup import confirm_index_deletion
+                    await confirm_index_deletion(api, f"/indices/{internal_name}", cleanup)
+                else:
+                    assert_status(cleanup, (200, 404))
             if registered: mark_asset_state('owned_knowledge',internal_name,'DELETED')
         except Exception:
             if registered: mark_asset_state('owned_knowledge',internal_name,'ORPHANED',detail='temporary KB cleanup failed')

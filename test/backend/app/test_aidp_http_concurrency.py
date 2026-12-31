@@ -18,8 +18,8 @@ from nexent.core.concurrency import (
     set_default_thread_manager,
 )
 
-from management.api.agent import agent as agent_app
-from management.api.tool import tool_config as tool_app
+from management.api.agent import configuration as agent_app
+from management.api.tool import configuration as tool_app
 
 
 tool_service = importlib.import_module(tool_app.validate_tool_impl.__module__)
@@ -74,7 +74,7 @@ async def test_unrelated_http_request_returns_while_aidp_work_waits(boundary, fa
     else:
         collaborator = mocker.patch.object(tool_service, "_validate_local_tool", side_effect=slow_service)
         method, path, body = "POST", "/tool/validate", {
-            "name": "knowledge_base_search", "source": "local", "inputs": {"query": "hello"}, "params": {},
+            "name": "aidp_search", "source": "local", "inputs": {"query": "hello"}, "params": {},
         }
 
     pending = None

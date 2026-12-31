@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from infrastructure import agent_model_config
+from tools.snapshot import model_bindings as agent_model_catalog
+from tools.snapshot import model_bindings as agent_model_config
 from management.services.agent.preparation import compiler, run as run_preparation
-from management.services.model import run_bindings as model_bindings
 from test.backend.database.model_outlet_helpers import REGISTRY, profile  # noqa: F401
 
 
@@ -29,25 +29,55 @@ def test_exact_record_uses_frozen_profile_not_legacy_fields(monkeypatch):
 @pytest.mark.asyncio
 async def test_model_list_skips_failed_rows_and_restores_default_aliases(monkeypatch):
     record = {'model_id': 12, 'profile_schema_version': 1, 'tenant_id': 'tenant'}
-    monkeypatch.setattr(model_bindings, 'get_model_records', Mock(return_value=[{'model_id': 99}, record]))
+    monkeypatch.setattr(agent_model_catalog, 'get_model_records', Mock(return_value=[{'model_id': 99}, record]))
     snapshot = object()
-    monkeypatch.setattr(model_bindings, 'restore_model_snapshot', Mock(return_value=snapshot))
-    monkeypatch.setattr(model_bindings, 'create_model_config_from_record', Mock(return_value='selected'))
-    monkeypatch.setattr(model_bindings.tenant_config_manager, 'get_model_config', Mock(return_value=record))
-    monkeypatch.setattr(model_bindings, 'get_config_snapshot', Mock(return_value={'LLM_INCLUDE_LOGPROBS': False}))
+    monkeypatch.setattr(agent_model_catalog, 'restore_model_snapshot', Mock(return_value=snapshot))
+    monkeypatch.setattr(agent_model_catalog, 'create_model_config_from_record', Mock(return_value='selected'))
+    monkeypatch.setattr(agent_model_catalog, 'get_bound_model', Mock(return_value=record))
+    monkeypatch.setattr(agent_model_catalog, 'get_config_snapshot', Mock(return_value={'LLM_INCLUDE_LOGPROBS': False}))
     monkeypatch.setattr(
-        model_bindings,
+        agent_model_catalog,
         '_resolved_model_config',
         Mock(side_effect=lambda row, snap, cite_name=None, extra_body=None: cite_name),
     )
-    result = await model_bindings.create_model_config_list('tenant')
+    result = agent_model_catalog.load_agent_model_catalog('tenant')
     assert result == ['selected', 'main_model', 'sub_model']
-    model_bindings.create_model_config_from_record.assert_called_once_with(record)
+    agent_model_catalog.create_model_config_from_record.assert_called_once_with(record)
+
+
+def test_catalog_captures_aliases_from_the_same_version_seen_by_the_run(monkeypatch):
+    record = {"model_id": 12, "profile_schema_version": 1, "display_name": "selected", "update_time": "catalog-revision"}
+    default = {**record, "update_time": "newer-revision"}
+    monkeypatch.setattr(agent_model_catalog, "get_model_records", Mock(return_value=[record]))
+    fetch_default = Mock(return_value=default)
+    monkeypatch.setattr(agent_model_catalog, "get_bound_model", fetch_default)
+    monkeypatch.setattr(agent_model_catalog, "get_config_snapshot", Mock(return_value={}))
+    monkeypatch.setattr(agent_model_catalog, "create_model_config_from_record", Mock(return_value=SimpleNamespace(cite_name="selected")))
+    restore = Mock(return_value=object())
+    monkeypatch.setattr(agent_model_catalog, "restore_model_snapshot", restore)
+    monkeypatch.setattr(agent_model_catalog, "_resolved_model_config",
+                        lambda row, snapshot, *, cite_name, extra_body: SimpleNamespace(cite_name=cite_name))
+    versions = {}
+
+    models = agent_model_catalog.load_agent_model_catalog("tenant", versions=versions)
+
+    assert [item.cite_name for item in models] == ["selected", "main_model", "sub_model"]
+    assert versions == dict.fromkeys(["selected", "main_model", "sub_model"], (12, "catalog-revision"))
+    restore.assert_called_once_with(record, "tenant")
+    fetch_default.assert_called_once_with("tenant", "llm")
+
+
+def test_catalog_rejects_missing_tenant_before_reading_any_rows(monkeypatch):
+    read = Mock(side_effect=AssertionError("an empty tenant must not read the model catalog"))
+    monkeypatch.setattr(agent_model_catalog, "get_model_records", read)
+    with pytest.raises(ValueError, match="A tenant is required"):
+        agent_model_catalog.load_agent_model_catalog("")
+    read.assert_not_called()
 
 
 def test_root_preferences_use_original_outlet_then_agent_values_without_mutating_children(monkeypatch):
     merge = Mock(return_value=SimpleNamespace(parameter_values={'temperature': 0}))
-    parameters = ModuleType('management.services.agent.model_parameters')
+    parameters = ModuleType('management.services.agent.preparation.model_parameters')
     parameters.merge_runtime_model_parameters = merge
     monkeypatch.setitem(sys.modules, parameters.__name__, parameters)
     preferences = ModuleType('management.services.conversation.model_preferences')
@@ -81,7 +111,10 @@ async def test_run_captures_database_snapshot_and_validates_output_before_config
     selected = SimpleNamespace(cite_name='selected', resolved_profile=profile)
     monkeypatch.setattr(run_preparation, '_ensure_agent_reasoning_snapshot', Mock())
     monkeypatch.setattr(run_preparation, 'join_minio_file_description_to_query', AsyncMock(return_value='processed'))
-    monkeypatch.setattr(run_preparation, 'create_model_config_list', AsyncMock(return_value=[selected]))
+    catalog = Mock(return_value=[selected])
+    monkeypatch.setattr(run_preparation, 'load_agent_model_catalog', catalog)
+    dispatch = AsyncMock(wraps=run_preparation.run_blocking)
+    monkeypatch.setattr(run_preparation, 'run_blocking', dispatch)
     monkeypatch.setattr(run_preparation, 'search_agent_info_by_agent_id', Mock(return_value={'model_ids': [12]}))
     prepare = AsyncMock(side_effect=Prepared())
     monkeypatch.setattr(run_preparation, 'create_agent_config', prepare)
@@ -90,6 +123,8 @@ async def test_run_captures_database_snapshot_and_validates_output_before_config
         await run_preparation.create_agent_run_info(agent_id=1, minio_files=[], query='input', history=[],
             user_id='user', tenant_id='tenant-one', language='en', is_debug=True,
             model_parameter_preferences={'12': {'temperature': 0.4}})
+    dispatch.assert_awaited_once_with('agent-model-catalog', catalog, 'tenant-one', versions={})
+    catalog.assert_called_once_with('tenant-one', versions={})
     kwargs = prepare.call_args.kwargs
     assert 'runtime_output_tokens' not in kwargs
     assert kwargs['runtime_model_records'][12]['model_name'] == 'Exact/Model'
@@ -131,13 +166,13 @@ def test_saved_profile_preferences_work_without_original_catalog_lookup(monkeypa
 @pytest.mark.asyncio
 async def test_failed_default_does_not_supply_legacy_aliases(monkeypatch):
     selected = {"model_id": 12, "profile_schema_version": 1}
-    monkeypatch.setattr(model_bindings, "get_model_records", Mock(return_value=[selected]))
-    monkeypatch.setattr(model_bindings, "create_model_config_from_record", Mock(return_value="selected"))
-    monkeypatch.setattr(model_bindings.tenant_config_manager, "get_model_config", Mock(return_value={"model_id": 99, "profile_schema_version": None}))
-    monkeypatch.setattr(model_bindings, "get_config_snapshot", Mock(return_value={"LLM_INCLUDE_LOGPROBS": False}))
+    monkeypatch.setattr(agent_model_catalog, "get_model_records", Mock(return_value=[selected]))
+    monkeypatch.setattr(agent_model_catalog, "create_model_config_from_record", Mock(return_value="selected"))
+    monkeypatch.setattr(agent_model_catalog, "get_bound_model", Mock(return_value={"model_id": 99, "profile_schema_version": None}))
+    monkeypatch.setattr(agent_model_catalog, "get_config_snapshot", Mock(return_value={"LLM_INCLUDE_LOGPROBS": False}))
     restore = Mock(side_effect=AssertionError("failed default must not be restored"))
-    monkeypatch.setattr(model_bindings, "restore_model_snapshot", restore)
-    assert await model_bindings.create_model_config_list("tenant") == ["selected"]
+    monkeypatch.setattr(agent_model_catalog, "restore_model_snapshot", restore)
+    assert agent_model_catalog.load_agent_model_catalog("tenant") == ["selected"]
     restore.assert_not_called()
 
 

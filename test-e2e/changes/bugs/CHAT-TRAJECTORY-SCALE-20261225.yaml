@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-SCALE-20261225
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-SCALE-20261225
+  title: 修复大规模轨迹分页和正文续读中断、列表超时及全局样本延迟
+  description: 保留授权、校验、快照和单次请求预算，分步处理大型节点树并按范围读取长正文。
+  observed_behavior: 万级节点执行在首屏前超过元数据预算，长正文反复解码或无法继续阅读。列表并发查询超时，租户补齐后全局首 Token 样本晚一轮更新。
+  expected_behavior: 轨迹节点可连续分页并保留祖先、子树统计和正文。列表仍精确计数，已补齐样本可在同轮更新全局统计，并发写入仍可触发下一轮。
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_boundary
+    description: 原分段测试只降低文件读取步长，未覆盖节点索引超过内存阈值后的分页及定位。既有单测未覆盖并发列表代价、轮内补齐和超长正文定位。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 验证列表事务设置、补齐后的同轮发布、额外并发写入与无变化跳过。
+    - 大图分步准备后可按序读取、定位和复用正文坐标，异常、配额和授权仍有效。
+    - 长正文跳读、转义和多字节边界准确，前端可在有限缓存中前后阅读。
+    test_selectors:
+    - test/backend/ops/test_trajectory_progressive.py
+    - test/backend/ops/test_trajectory_node_index.py
+    - test/backend/services/trajectory/test_statistics_refresh.py
+    - test/backend/services/trajectory/test_summary_projection.py
+    - test/backend/services/trajectory/test_pg_numeric_serialization.py
+    - test/sdk/monitor/test_trajectory_reader.py
+    - frontend/tests/component/trajectoryBodyLoading.test.tsx
+    - frontend/tests/component/trajectoryConversation.test.tsx
+    - frontend/tests/component/trajectoryProgressiveTable.test.tsx
+    reason: 单测覆盖内部资源和并发边界，D2 通过真实临时归档和路由核对公开分页结果。大规模性能另以隔离环境验证。
+  notes: >-
+    本地设计见 nexent-trajectory-scale-fix/spec/design.md，未挂载兄弟文档库。
+    可观测性域复用 TRJ-RULE-003、004、014。D2 独占 HTTP 客户端、临时文件与受管线程并在结束时释放，
+    不需要外部准备。D2 不证明真实数据库吞吐或浏览器性能。

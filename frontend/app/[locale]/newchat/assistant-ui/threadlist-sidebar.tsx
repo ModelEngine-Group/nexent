@@ -56,6 +56,7 @@ interface ThreadListSidebarProps extends SidebarProps {
   serverConversationIds?: ReadonlyMap<string, string>;
   onPrepareNewConversation?: () => void;
   onNewConversation?: () => void | Promise<void>;
+  onStartAgentConversation?: (agentId: number) => void;
   onHistoryAgentSelected?: (
     agentId: number,
     meta?: HistoryAgentSelectionMeta
@@ -79,6 +80,7 @@ export function ThreadListSidebar({
   serverConversationIds,
   onPrepareNewConversation,
   onNewConversation,
+  onStartAgentConversation,
   onAgentSelected,
   onHistoryAgentSelected,
   onRenameSuccess,
@@ -496,6 +498,7 @@ export function ThreadListSidebar({
                     serverConversationIds={serverConversationIds}
                     onRenameSuccess={onRenameSuccess}
                     onNewConversation={onNewConversation}
+                    onStartAgentConversation={onStartAgentConversation}
                     searchQuery={
                       newChatDesign ? conversationSearch : legacySearchQuery
                     }

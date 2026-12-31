@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: RUNTIME-CAPACITY-D3-001
+timeout_seconds: 160
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_persistent_capacity
+  profiles: [mock]
+acceptance_bindings:
+  AC-01: [test_persistent_capacity_single_agent]
+  AC-02: [test_persistent_capacity_platform]
+  AC-03: [test_persistent_capacity_platform]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The case creates an isolated HTTP app, process-local ledger, in-memory Redis service, bounded executor and controlled model. Teardown drains all owned runs and closes clients.

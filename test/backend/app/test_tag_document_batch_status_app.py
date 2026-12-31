@@ -3,8 +3,8 @@
 import asyncio
 
 import pytest
-from management.api.tag import tag_management as tag_app
-from contracts.tag import TagDocumentBatchStatusRequest
+from management.api.tag import management as tag_app
+from contracts.system.tag import TagDocumentBatchStatusRequest
 
 AUTHORIZATION = "Bearer auth-token"
 

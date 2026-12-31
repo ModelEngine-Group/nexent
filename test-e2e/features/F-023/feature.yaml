@@ -12,5 +12,6 @@ feature:
     description: available/use/expiry/usage 状态机
   required_test_stages:
   - D2
+  - D4
   source:
     notes: Migrated from V5 01_代码功能清单 without changing the functional description.

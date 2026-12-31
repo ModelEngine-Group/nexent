@@ -1,0 +1,2 @@
+termination: |-
+  Start with <final_answer> and end with </final_answer>. Put each tag on its own line, and put the complete Skill result or clarification between them. Do not put any text or Markdown fences outside the envelope. The Skill examples show the content inside it. Return the result directly without calling any tools.

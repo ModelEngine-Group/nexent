@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyValues } from "./latencyMonitoring";
 import type {
   MonitoringCoverage,
   MonitoringDateScope,
@@ -66,13 +67,22 @@ export interface AgentListRequest {
   descending: boolean;
 }
 
+export interface AgentMonitoringStatus {
+  agent_id: number;
+  enabled: boolean;
+  is_available: boolean | null;
+}
+
 export interface AgentMonitoringRow {
+  latency_percentiles?: LatencyValues | null;
   tenant_id: string;
   agent_id: number;
   name?: string | null;
   display_name?: string | null;
   model_ids?: number[] | null;
   is_current: boolean;
+  /** Current published version. Null means the current Agent has no published version. */
+  current_version_no?: number | null;
   /** True when the Agent was soft-deleted; historical metrics keep its name. */
   agent_deleted?: boolean;
   metrics:

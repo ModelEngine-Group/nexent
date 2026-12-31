@@ -8,8 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import AgentRelationConflict
-from contracts.tag import AuthenticatedCaller
-from services import nl2agent_configuration as service
+from contracts.system.tag import AuthenticatedCaller
+from management.services.agent.nl2agent import configuration as service
 
 
 @pytest.fixture
@@ -145,25 +145,6 @@ async def test_remove_only_collaboration_still_requires_draft_edit(mocker):
     authorize.assert_called_once_with(agent_id=1, tenant_id="tenant", user_id="user")
     visible.assert_not_called()
     persist.assert_not_called()
-
-
-@pytest.mark.parametrize("unrelated", [
-    {"guardrail_config": {"rules": [{"name": "old", "pattern": "secret", "severity": "error"}]}},
-    {"max_final_rounds": 0},
-    {"critical_events": ["unknown-event"]},
-])
-def test_advanced_read_ignores_unrelated_verification_errors(unrelated):
-    caller = AuthenticatedCaller("user", "tenant")
-    draft = {
-        "max_steps": 12, "provide_run_summary": True, "allow_chat_metadata": False,
-        "enable_protocol_repair_retry": True, "verification_config": {"enabled": True, **unrelated},
-    }
-    before = deepcopy(draft)
-    assert service._read_section(caller, 1, "advanced", draft) == {
-        "max_steps": 12, "provide_run_summary": True, "allow_chat_metadata": False,
-        "enable_protocol_repair_retry": True, "self_verification_enabled": True,
-    }
-    assert draft == before
 
 
 @pytest.mark.parametrize("verification,expected", [

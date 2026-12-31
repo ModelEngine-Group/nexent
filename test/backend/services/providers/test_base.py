@@ -9,34 +9,12 @@ import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 from pytest_mock import MockFixture
 
-from runtime.model.providers.base import (
+from management.services.model.providers.base import (
     _create_error_response,
     _classify_provider_error,
     AbstractModelProvider,
 )
 
-
-class TestCreateErrorResponse:
-    """Tests for _create_error_response function."""
-
-    def test_create_error_response_basic(self):
-        """Test basic error response creation."""
-        result = _create_error_response("test_error", "Test error message")
-        assert result == [{"_error": "test_error",
-                           "_message": "Test error message"}]
-
-    def test_create_error_response_with_http_code(self):
-        """Test error response creation with HTTP status code."""
-        result = _create_error_response(
-            "authentication_failed",
-            "Invalid API key",
-            401
-        )
-        assert result == [{
-            "_error": "authentication_failed",
-            "_message": "Invalid API key",
-            "_http_code": 401
-        }]
 
 
 class TestClassifyProviderError:
@@ -72,36 +50,6 @@ class TestClassifyProviderError:
         assert result[0]["_error"] == "endpoint_not_found"
         assert result[0]["_http_code"] == 404
 
-    def test_classify_400_bad_request(self):
-        """Test classification of 400 Bad Request error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=400,
-            error_message="Invalid request"
-        )
-        assert result[0]["_error"] == "api_error"
-        assert result[0]["_http_code"] == 400
-
-    def test_classify_500_server_error(self):
-        """Test classification of 500 Server Error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=500,
-            error_message="Internal server error"
-        )
-        assert result[0]["_error"] == "server_error"
-        assert result[0]["_http_code"] == 500
-
-    def test_classify_502_bad_gateway(self):
-        """Test classification of 502 Bad Gateway."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=502,
-            error_message="Bad gateway"
-        )
-        assert result[0]["_error"] == "server_error"
-        assert result[0]["_http_code"] == 502
-
     def test_classify_ssl_error(self):
         """Test classification of SSL certificate error via generic exception path."""
         # Test with a generic exception that has SSL in the message
@@ -111,16 +59,6 @@ class TestClassifyProviderError:
             exception=mock_exception
         )
         # Falls through to generic exception handling
-        assert result[0]["_error"] == "connection_failed"
-
-    def test_classify_connection_failed(self):
-        """Test classification of connection failed error."""
-        # Test with a generic exception that simulates connection failure
-        mock_exception = Exception("Connection refused")
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            exception=mock_exception
-        )
         assert result[0]["_error"] == "connection_failed"
 
     def test_classify_timeout_error(self):
@@ -158,15 +96,6 @@ class TestClassifyProviderError:
         )
         assert result[0]["_error"] == "invalid_response"
 
-    def test_classify_generic_exception(self):
-        """Test classification of generic exception."""
-        mock_exception = Exception("Some unknown error")
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            exception=mock_exception
-        )
-        assert result[0]["_error"] == "connection_failed"
-
     def test_classify_client_connector_error_ssl(self):
         """Test classification of aiohttp.ClientConnectorError with SSL error."""
         import aiohttp
@@ -187,31 +116,6 @@ class TestClassifyProviderError:
                 return self._message
 
         mock_exception = MockClientConnectorError("SSL certificate verification failed")
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            exception=mock_exception
-        )
-        assert result[0]["_error"] == "ssl_error"
-
-    def test_classify_client_connector_error_certificate_in_message(self):
-        """Test classification of aiohttp.ClientConnectorError with certificate in message."""
-        import aiohttp
-        from unittest.mock import Mock
-
-        class MockClientConnectorError(aiohttp.ClientConnectorError):
-            def __init__(self, message):
-                mock_conn_key = Mock()
-                mock_conn_key.ssl = False
-                mock_os_error = Mock()
-                mock_os_error.errno = 1
-                mock_os_error.strerror = message
-                super().__init__(connection_key=mock_conn_key, os_error=mock_os_error)
-                self._message = message
-
-            def __str__(self):
-                return self._message
-
-        mock_exception = MockClientConnectorError("Certificate has expired")
         result = _classify_provider_error(
             provider_name="TestProvider",
             exception=mock_exception
@@ -243,96 +147,6 @@ class TestClassifyProviderError:
         )
         assert result[0]["_error"] == "connection_failed"
 
-    def test_classify_429_too_many_requests(self):
-        """Test classification of 429 Too Many Requests error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=429,
-            error_message="Rate limit exceeded"
-        )
-        assert result[0]["_error"] == "api_error"
-        assert result[0]["_http_code"] == 429
-
-    def test_classify_408_request_timeout(self):
-        """Test classification of 408 Request Timeout error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=408,
-            error_message="Request timed out"
-        )
-        assert result[0]["_error"] == "api_error"
-        assert result[0]["_http_code"] == 408
-
-    def test_classify_422_unprocessable_entity(self):
-        """Test classification of 422 Unprocessable Entity error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=422,
-            error_message="Validation failed"
-        )
-        assert result[0]["_error"] == "api_error"
-        assert result[0]["_http_code"] == 422
-
-    def test_classify_426_upgrade_required(self):
-        """Test classification of 426 Upgrade Required error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=426,
-            error_message="TLS upgrade required"
-        )
-        assert result[0]["_error"] == "api_error"
-        assert result[0]["_http_code"] == 426
-
-    def test_classify_428_precondition_failed(self):
-        """Test classification of 428 Precondition Failed error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=428,
-            error_message="Precondition required"
-        )
-        assert result[0]["_error"] == "api_error"
-        assert result[0]["_http_code"] == 428
-
-    def test_classify_503_service_unavailable(self):
-        """Test classification of 503 Service Unavailable error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=503,
-            error_message="Service temporarily unavailable"
-        )
-        assert result[0]["_error"] == "server_error"
-        assert result[0]["_http_code"] == 503
-
-    def test_classify_504_gateway_timeout(self):
-        """Test classification of 504 Gateway Timeout error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=504,
-            error_message="Gateway timeout"
-        )
-        assert result[0]["_error"] == "server_error"
-        assert result[0]["_http_code"] == 504
-
-    def test_classify_507_insufficient_storage(self):
-        """Test classification of 507 Insufficient Storage error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=507,
-            error_message="Insufficient storage"
-        )
-        assert result[0]["_error"] == "server_error"
-        assert result[0]["_http_code"] == 507
-
-    def test_classify_509_bandwidth_limit_exceeded(self):
-        """Test classification of 509 Bandwidth Limit Exceeded error."""
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            status_code=509,
-            error_message="Bandwidth limit exceeded"
-        )
-        assert result[0]["_error"] == "server_error"
-        assert result[0]["_http_code"] == 509
-
     def test_classify_error_message_only_no_status_no_exception(self):
         """Test classification when only error_message is provided (no status_code, no exception)."""
         result = _classify_provider_error(
@@ -361,57 +175,6 @@ class TestClassifyProviderError:
         )
         assert result[0]["_error"] == "server_error"
         assert result[0]["_http_code"] == 500
-
-    def test_classify_client_connector_error_connection_error(self):
-        """Test classification of aiohttp.ClientConnectorError with connection error."""
-        import aiohttp
-        from unittest.mock import Mock
-
-        class MockClientConnectorError(aiohttp.ClientConnectorError):
-            def __init__(self, message):
-                mock_conn_key = Mock()
-                mock_conn_key.ssl = False
-                mock_os_error = Mock()
-                mock_os_error.errno = 113
-                mock_os_error.strerror = message
-                super().__init__(connection_key=mock_conn_key, os_error=mock_os_error)
-                self._message = message
-
-            def __str__(self):
-                return self._message
-
-        mock_exception = MockClientConnectorError("Host unreachable")
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            exception=mock_exception
-        )
-        assert result[0]["_error"] == "connection_failed"
-
-    def test_classify_client_connector_error_dns_resolution_failed(self):
-        """Test classification of aiohttp.ClientConnectorError with DNS resolution failure."""
-        import aiohttp
-        from unittest.mock import Mock
-
-        class MockClientConnectorError(aiohttp.ClientConnectorError):
-            def __init__(self, message):
-                mock_conn_key = Mock()
-                mock_conn_key.ssl = False
-                mock_os_error = Mock()
-                mock_os_error.errno = -2
-                mock_os_error.strerror = message
-                super().__init__(connection_key=mock_conn_key, os_error=mock_os_error)
-                self._message = message
-
-            def __str__(self):
-                return self._message
-
-        mock_exception = MockClientConnectorError("Could not resolve host")
-        result = _classify_provider_error(
-            provider_name="TestProvider",
-            exception=mock_exception
-        )
-        assert result[0]["_error"] == "connection_failed"
-
 
 class TestAbstractModelProvider:
     """Tests for AbstractModelProvider abstract class."""

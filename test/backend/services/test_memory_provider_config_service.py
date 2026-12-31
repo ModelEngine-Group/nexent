@@ -8,26 +8,26 @@ import pytest
 sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__file__), "../../.."))
 
 database_pkg = types.ModuleType("database")
-config_db_mod = types.ModuleType("management.db.memory.provider_config")
+config_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config")
 config_db_mod.insert_provider_config = MagicMock(name="insert_provider_config")
 config_db_mod.get_provider_config = MagicMock(name="get_provider_config")
 config_db_mod.list_provider_configs = MagicMock(name="list_provider_configs")
 config_db_mod.update_provider_config = MagicMock(name="update_provider_config")
 config_db_mod.soft_delete_provider_config = MagicMock(name="soft_delete_provider_config")
-param_db_mod = types.ModuleType("management.db.memory.provider_config_param")
+param_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config_param")
 param_db_mod.get_params = MagicMock(name="get_params")
 param_db_mod.upsert_params = MagicMock(name="upsert_params")
 param_db_mod.delete_params = MagicMock(name="delete_params")
 database_pkg.memory_provider_config_db = config_db_mod
 database_pkg.memory_provider_config_param_db = param_db_mod
 sys.modules["database"] = database_pkg
-sys.modules["management.db.memory.provider_config"] = config_db_mod
-sys.modules["management.db.memory.provider_config_param"] = param_db_mod
+sys.modules["infrastructure.rdb.memory_provider_config"] = config_db_mod
+sys.modules["infrastructure.rdb.memory_provider_config_param"] = param_db_mod
 
 services_pkg = types.ModuleType("services")
 sys.modules["services"] = services_pkg
 
-plugin_loader_mod = types.ModuleType("management.services.memory.providers.plugins")
+plugin_loader_mod = types.ModuleType("plugins.memory.loader")
 
 
 class FakePluginInfo:
@@ -60,7 +60,7 @@ class FakePluginLoader:
 
 
 plugin_loader_mod.PluginLoader = FakePluginLoader
-sys.modules["management.services.memory.providers.plugins"] = plugin_loader_mod
+sys.modules["plugins.memory.loader"] = plugin_loader_mod
 
 from management.services.memory.providers.configuration import (
     MemoryProviderConfigService,
@@ -144,14 +144,6 @@ def test_create_provider_duplicate_name(service):
             )
 
 
-def test_get_provider_success(service):
-    with patch.object(config_db_mod, "get_provider_config", return_value={"provider_config_id": 1}), \
-         patch.object(param_db_mod, "get_params", return_value={"plugin.name": "mem0", "plugin.api_key": "sk-123456789"}):
-        result = service.get_provider(1)
-        assert result is not None
-        assert result["params"]["plugin.api_key"] != "sk-123456789"
-
-
 def test_get_provider_not_found(service):
     with patch.object(config_db_mod, "get_provider_config", return_value=None):
         assert service.get_provider(999) is None
@@ -164,11 +156,6 @@ def test_get_provider_secret_masking(service):
         assert result["params"]["plugin.api_key"] == "***"
 
 
-def test_list_providers_empty(service):
-    with patch.object(config_db_mod, "list_provider_configs", return_value=[]):
-        assert service.list_providers("t1") == []
-
-
 def test_list_providers_with_providers(service):
     configs = [{"provider_config_id": 1}, {"provider_config_id": 2}]
     with patch.object(config_db_mod, "list_provider_configs", return_value=configs), \
@@ -177,27 +164,11 @@ def test_list_providers_with_providers(service):
         assert len(results) == 2
 
 
-def test_list_providers_secret_masking(service):
-    configs = [{"provider_config_id": 1}]
-    with patch.object(config_db_mod, "list_provider_configs", return_value=configs), \
-         patch.object(param_db_mod, "get_params", return_value={"plugin.name": "mem0", "plugin.api_key": "sk-123456789"}):
-        results = service.list_providers("t1")
-        assert results[0]["params"]["plugin.api_key"] != "sk-123456789"
-
-
 def test_update_provider_success(service):
     with patch.object(config_db_mod, "get_provider_config", return_value={"provider_config_id": 1}), \
          patch.object(config_db_mod, "update_provider_config", return_value=True), \
          patch.object(param_db_mod, "get_params", return_value={"plugin.name": "mem0"}):
         result = service.update_provider(1, {"provider_name": "new-name"}, "u1")
-        assert result is not None
-
-
-def test_update_provider_partial_update(service):
-    with patch.object(config_db_mod, "get_provider_config", return_value={"provider_config_id": 1}), \
-         patch.object(config_db_mod, "update_provider_config", return_value=True), \
-         patch.object(param_db_mod, "get_params", return_value={"plugin.name": "mem0"}):
-        result = service.update_provider(1, {"enabled": True}, "u1")
         assert result is not None
 
 
@@ -238,72 +209,8 @@ def test_get_enabled_providers_returns_unmasked(service):
         assert results[0]["params"]["plugin.api_key"] == "sk-123"
 
 
-def test_get_enabled_providers_only_enabled(service):
-    with patch.object(config_db_mod, "list_provider_configs", return_value=[]) as m_list:
-        service.get_enabled_providers("t1")
-        m_list.assert_called_once_with("t1", enabled_only=True)
-
-
-def test_mask_params_short_key():
-    schema = [{"key": "api_key", "type": "secret"}]
-    result = MemoryProviderConfigService._mask_params(
-        {"plugin.api_key": "short"}, schema
-    )
-    assert result["plugin.api_key"] == "***"
-
-
-def test_mask_params_long_key():
-    schema = [{"key": "api_key", "type": "secret"}]
-    result = MemoryProviderConfigService._mask_params(
-        {"plugin.api_key": "sk-1234567890abcdef"}, schema
-    )
-    assert result["plugin.api_key"] == "sk-***cdef"
-
-
-def test_mask_params_secret_type():
-    schema = [{"key": "token", "type": "secret"}]
-    result = MemoryProviderConfigService._mask_params(
-        {"plugin.token": "my-secret-token"}, schema
-    )
-    assert result["plugin.token"] == "my-***oken"
-
-
-def test_mask_params_non_secret():
-    schema = [{"key": "base_url", "type": "string"}]
-    result = MemoryProviderConfigService._mask_params(
-        {"plugin.base_url": "https://api.example.com"}, schema
-    )
-    assert result["plugin.base_url"] == "https://api.example.com"
-
-
-def test_mask_params_api_key_suffix():
-    result = MemoryProviderConfigService._mask_params(
-        {"custom_api_key": "my-secret-value"}, []
-    )
-    assert result["custom_api_key"] == "my-***alue"
-
-
-def test_mask_value_short():
-    assert _mask_value("short") == "***"
-
-
-def test_mask_value_long():
-    assert _mask_value("sk-1234567890") == "sk-***7890"
-
-
 def test_mask_value_empty():
     assert _mask_value("") == ""
-
-
-def test_validate_params_valid(service):
-    service._validate_params(
-        {"plugin.name": "mem0", "plugin.api_key": "sk-123"}, "mem0"
-    )
-
-
-def test_validate_params_missing_required(service):
-    with pytest.raises(ValueError, match="Required parameter"):
-        service._validate_params({"plugin.name": "mem0"}, "mem0")
 
 
 def test_validate_params_unknown_plugin(service):

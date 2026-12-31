@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: KB-GRANT-GROUPS-20261226
+  change_type: bugfix
+  bug_id: KB-GRANT-GROUPS-20261226
+  title: 统一知识库创建和详情页的可选用户组范围
+  description: 知识库详情页使用与创建页相同的租户用户组树，保留既有的授权管理权限校验。
+  observed_behavior: 具备用户组查看权限的开发者在创建时可选同租户其他组，进入详情页后只能看到本人所属组和已授权组。
+  expected_behavior: 有权管理授权的用户在详情页可新增本租户内未加入的用户组，原有授权保持不变，未勾选的组不获得权限。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 原测试要求隐藏未加入的组，未核对创建和详情页对同一租户用户组的可选性。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [GRANT-UI-D4-001], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/knowledgeDetail.test.tsx
+    - frontend/tests/component/resourceGrant.test.tsx
+    behaviors:
+    - 创建及详情页均可选择未加入的租户用户组，创建者和编辑者新增授权后只保存勾选的组及对应权限。
+    - 保留只读限制、已有授权和失去访问权限前的确认流程。
+    reason: 使用真实授权表格验证候选组和自动保存请求，后端及接口契约不变。
+  notes: 对应 GRANT-SDK-RULE-014，复用 GRANT-UI-D4-001 的知识库授权流程，非成员组的选择和保存由组件测试覆盖。

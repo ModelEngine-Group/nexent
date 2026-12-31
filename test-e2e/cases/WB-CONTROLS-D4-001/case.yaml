@@ -30,8 +30,7 @@ case:
     action: Open Workbench, inspect planning/execution menu typography and use each direct resource trigger.
     expected: No plus trigger; internal Agent, knowledge and Skill use right drawers with search and tag filtering on one
       row. Lists fill the available height and scroll independently, while pagination remains fixed immediately above confirmation
-      across Mine/Repository, empty filtering and short viewport changes. Toolbar labels share font size and weight. Attachment,
-      voice and send hints appear below; their control boxes are 32px with 16px icons, aligned centers and equal spacing.
+      across Mine/Repository, empty filtering and short viewport changes. Toolbar labels share font size and weight. Attachment and send controls use aligned 32px boxes and 16px icons. The voice entry is hidden without a configured STT model.
       Send is icon-only with transparent background and no border. It is disabled for an empty input and enabled when the input contains text.
       The new-conversation action reads 新对话 with white background and black text; sidebar collapse is a separate
       button outside the search field. Agent resources have named selectable options; Mine has no edit action.

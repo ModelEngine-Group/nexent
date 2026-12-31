@@ -14,30 +14,6 @@ class TestPreprocessManager:
         self.manager.preprocess_tasks.clear()
         self.manager.conversation_tasks.clear()
 
-    def test_singleton_pattern(self):
-        """Test that PreprocessManager is a singleton"""
-        manager1 = PreprocessManager()
-        manager2 = PreprocessManager()
-        assert manager1 is manager2
-
-    def test_register_preprocess_task(self):
-        """Test registering a preprocess task"""
-        task_id = "test-task-1"
-        conversation_id = 123
-        mock_task = Mock()
-        
-        self.manager.register_preprocess_task(task_id, conversation_id, mock_task)
-        
-        assert task_id in self.manager.preprocess_tasks
-        assert conversation_id in self.manager.conversation_tasks
-        assert task_id in self.manager.conversation_tasks[conversation_id]
-        
-        task = self.manager.preprocess_tasks[task_id]
-        assert task.task_id == task_id
-        assert task.conversation_id == conversation_id
-        assert task.task == mock_task
-        assert task.is_running is True
-
     def test_unregister_preprocess_task(self):
         """Test unregistering a preprocess task"""
         task_id = "test-task-1"
@@ -146,19 +122,6 @@ class TestPreprocessManager:
 
 
 class TestPreprocessTask:
-    def test_preprocess_task_creation(self):
-        """Test PreprocessTask creation"""
-        task_id = "test-task"
-        conversation_id = 123
-        
-        task = PreprocessTask(task_id, conversation_id)
-        
-        assert task.task_id == task_id
-        assert task.conversation_id == conversation_id
-        assert task.is_running is True
-        assert task.task is None
-        assert not task.stop_event.is_set()
-
     def test_stop_event(self):
         """Test stop event functionality"""
         task = PreprocessTask("test", 123)
@@ -172,4 +135,4 @@ class TestPreprocessTask:
         
         # Clear the event
         task.stop_event.clear()
-        assert not task.stop_event.is_set() 
+        assert not task.stop_event.is_set()

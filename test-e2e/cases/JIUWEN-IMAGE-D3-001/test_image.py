@@ -15,7 +15,7 @@ pytestmark = [pytest.mark.case_id("JIUWEN-IMAGE-D3-001"), pytest.mark.stage("D3"
 
 def test_deployed_image_and_followup():
     here = Path(__file__).resolve().parent
-    container = os.environ.get("NEXENT_REAL_SMOKE_CONTAINER", "nexent-config")
+    container = os.environ.get("NEXENT_REAL_SMOKE_CONTAINER", "nexent-management")
     values = [
         os.environ.get(key)
         for key in (

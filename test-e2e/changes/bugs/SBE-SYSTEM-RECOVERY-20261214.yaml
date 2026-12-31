@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: SBE-SYSTEM-RECOVERY-20261214
+  change_type: bugfix
+  bug_id: SBE-SYSTEM-RECOVERY-20261214
+  title: Preserve live Docker SYSTEM work across incompatible recovery requests
+  description: Cover fresh pools borrowing environments and directly allocating Python kernels under SBE-R03.
+  observed_behavior: Workspace conflicts allowed forced removal. The requested image and limits could mask different Docker settings.
+  expected_behavior: Reject conflicting or unverifiable recovery without publishing or removing the owner. Recover a compatible owner.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: Same-pool reuse did not exercise recovery by a new pool against a running Docker container.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SBE-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [SBE-ACQUIRE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Check Docker image identity, resource limits and mount conflicts before both kinds of lease.
+      - Preserve active owners on inspection failure and restrict stale cleanup to stopped containers.
+    reason: Unit tests isolate Docker inspection errors. The real Docker case checks running work across pool replacement.
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_system_network.py
+      - test/sdk/core/agents/test_sandbox.py
+      - test/sdk/core/agents/test_sandbox_workspace.py
+      - test/sdk/core/agents/test_sandbox_tls.py

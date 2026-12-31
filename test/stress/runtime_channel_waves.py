@@ -12,8 +12,8 @@ import sys
 
 sys.path.insert(0, "/opt/backend")
 
-from infrastructure.agent_stream_channels import StreamingChannel  # noqa: E402
-import infrastructure.agent_stream_channels as streaming_module  # noqa: E402
+from web.server.stream_channels import StreamingChannel  # noqa: E402
+import web.server.stream_channels as streaming_module  # noqa: E402
 
 
 def rss_bytes() -> int:

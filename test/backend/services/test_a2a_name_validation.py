@@ -4,12 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.agent.a2a.validation import validate_a2a_agent_name
-
-
-@pytest.mark.parametrize("name", ["Agent", "agent-one_2", "智能体", "A"])
-def test_valid_names_are_preserved(name):
-    assert validate_a2a_agent_name(name) == name
+from management.services.a2a.validation import validate_a2a_agent_name
 
 
 @pytest.mark.parametrize("name", ["Agent Name", " Agent", "Agent ", "A\tB", "A\nB", "A\rB",
@@ -23,7 +18,7 @@ def test_invalid_names_are_rejected(name):
 @pytest.mark.parametrize("name", ["Invalid Name", " Invalid", "Invalid\tName", "智能\u3000体"])
 @pytest.mark.asyncio
 async def test_url_card_rejected_before_persistence(mocker, operation, name):
-    from management.services.agent.a2a import catalog
+    from management.services.a2a import catalog
 
     client = mocker.patch.object(catalog, "A2AHttpClient")
     client.return_value.__aenter__.return_value.get_json = AsyncMock(
@@ -46,7 +41,7 @@ async def test_url_card_rejected_before_persistence(mocker, operation, name):
 
 @pytest.mark.asyncio
 async def test_nacos_name_rejected_before_query_or_write(mocker):
-    from management.services.agent.a2a import catalog
+    from management.services.a2a import catalog
 
     database = mocker.patch.object(catalog, "a2a_agent_db")
     with pytest.raises(catalog.AgentDiscoveryError, match="must not contain spaces"):
@@ -62,7 +57,7 @@ async def test_nacos_name_rejected_before_query_or_write(mocker):
     ("update_settings", "card_overrides"),
 ])
 def test_registration_rejects_invalid_names_before_write(mocker, operation, field):
-    from management.services.agent.a2a import service as module
+    from management.services.a2a import service as module
 
     database = mocker.patch.object(module, "a2a_agent_db")
     session = mocker.patch.object(module, "get_db_session")

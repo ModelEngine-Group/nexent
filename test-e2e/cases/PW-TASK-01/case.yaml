@@ -28,7 +28,7 @@ case:
     action: 点击【Create in Chat】，确认跳/newchat?entry=automation。
     expected: Run/History/Edit/Pause/Resume/Delete可达且状态正确。
   - order: 3
-    action: 输入固定自然语言任务需求。
+    action: 为当前智能体选中测试配置指定的聊天模型，输入固定自然语言任务需求。
     expected: 会话请求携带 automation 入口，进入定时任务提案流程。
   - order: 4
     action: 检查草稿与确认提问，先发送无关问题再发送「好」，确认无任务绑定后点击卡片创建。
@@ -91,7 +91,7 @@ case:
   journey:
   - 打开/agent-tasks。
   - 点击【Create in Chat】，确认跳/newchat?entry=automation。
-  - 输入固定自然语言任务需求。
+  - 为当前智能体选中测试配置指定的聊天模型，输入固定自然语言任务需求。
   - 核对草稿与提问，聊过别的话题后验证「好」不会创建，再点击卡片。
   - 回/agent-tasks搜索run_id任务。
   - 点击【Run】立即执行。

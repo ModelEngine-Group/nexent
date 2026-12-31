@@ -37,6 +37,9 @@ export default function I18nProviderWrapper({
     initialLocale || pathname.split("/").filter(Boolean)[0] || "zh";
 
   useEffect(() => {
+    // The React links are mounted before the static entry's placeholder is removed.
+    document.head.querySelector("link[data-web-boot-icon]")?.remove();
+    if (!loaded) return;
     const icon = getBrowserTabLogo();
     const image = new Image();
     image.onload = () => setTabIcon(icon);
@@ -44,7 +47,7 @@ export default function I18nProviderWrapper({
     return () => {
       image.onload = null;
     };
-  }, []);
+  }, [loaded]);
 
   useEffect(() => {
     let isCurrentEffect = true;

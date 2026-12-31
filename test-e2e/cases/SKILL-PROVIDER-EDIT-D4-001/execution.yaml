@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: SKILL-PROVIDER-EDIT-D4-001
+timeout_seconds: 210
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: SKILL-PROVIDER-EDIT-D4-001
+acceptance_bindings:
+  AC-SAVED-KNOWLEDGE: [SKILL-PROVIDER-EDIT-D4-001]
+  AC-MAIL-PRUNE: [SKILL-PROVIDER-EDIT-D4-001]
+  AC-SHARED-FIELDS: [SKILL-PROVIDER-EDIT-D4-001]
+  AC-LOCAL-CONTROLS: [SKILL-PROVIDER-EDIT-D4-001]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The Playwright context owns its editor and provider routes and closes the page in cleanup. No shared accounts or external knowledge providers.

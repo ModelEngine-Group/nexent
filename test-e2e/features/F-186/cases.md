@@ -2,8 +2,6 @@
 
 此页由结构化用例生成，不手工编辑。
 
-- D1 [UT-BE-AUTO-4781AB28D8956C3F](../../cases/UT-BE-AUTO-4781AB28D8956C3F/case.yaml) · active
-- D1 [UT-BE-AUTO-F2215F8782D68127](../../cases/UT-BE-AUTO-F2215F8782D68127/case.yaml) · active
 - D1 [UT-SDK-AUTO-2940DB2CBD96729B](../../cases/UT-SDK-AUTO-2940DB2CBD96729B/case.yaml) · active
 - D1 [UT-SDK-AUTO-41F3A8EDD6E4F910](../../cases/UT-SDK-AUTO-41F3A8EDD6E4F910/case.yaml) · active
 - D1 [UT-SDK-AUTO-6951D0D43C14D4A4](../../cases/UT-SDK-AUTO-6951D0D43C14D4A4/case.yaml) · active

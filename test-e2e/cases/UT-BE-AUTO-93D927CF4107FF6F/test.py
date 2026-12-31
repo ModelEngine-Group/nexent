@@ -52,7 +52,7 @@ def _assert_no_secrets(caplog):
 @pytest.mark.case_id(CASE_ID)
 @pytest.mark.stage('D1')
 def test_model_resolution_three_level_fallback(monkeypatch, caplog):
-    caplog.set_level(logging.INFO, logger='management.services.agent.management')
+    caplog.set_level(logging.INFO, logger='management.services.agent.catalog')
 
     calls = _patch_resolvers(monkeypatch)
     assert agent_management._resolve_model_ids_with_fallback(None, None, 'Model', TENANT_ID) is None

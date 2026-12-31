@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """V5 API-074 independently collected scenario."""
 
 import pytest
@@ -6,5 +7,5 @@ from shared.cases import case_params
 
 @pytest.mark.parametrize("case", case_params("D3", ["API-074"]))
 @pytest.mark.asyncio
-async def test_api_074(case, tenant_a_user):
-    await scenario.execute_market_skill_mcp_a2a_scenario(case, tenant_a_user)
+async def test_api_074(case, tenant_a_dev):
+    await scenario.execute_market_skill_mcp_a2a_scenario(case, tenant_a_dev)

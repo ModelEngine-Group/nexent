@@ -3,8 +3,8 @@
 from unittest.mock import Mock
 
 import pytest
-from runtime.sandbox_coordination import SandboxRunBusy, SandboxRunCoordinator
-from runtime.sandbox_journal import SandboxRunJournal
+from runtime.sandbox.coordination import SandboxRunBusy, SandboxRunCoordinator
+from runtime.sandbox.journal import SandboxRunJournal
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 

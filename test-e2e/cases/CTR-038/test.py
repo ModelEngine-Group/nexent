@@ -13,7 +13,7 @@ async def test_authenticated_refresh_timeout(tenant_a_admin):
     async with mock_asset() as mock:
         auth = await mock.auth_fixture('idkey', 'appkey')
         async with discovered_agent(tenant_a_admin, mock, 'CTR-038', profile='idkey', auth=auth,
-                                    timeout=30) as (api, agent_id, nonce):
+                                    timeout=45) as (api, agent_id, nonce):
             path = f'/a2a/client/agents/{agent_id}'
             assert_status(await api.put(path + '/security-credentials', json={
                 'security_credentials': auth['security_credentials'], 'selected_security_requirement_index': 0,
@@ -25,7 +25,7 @@ async def test_authenticated_refresh_timeout(tenant_a_admin):
             wire = [row for row in await mock.observations(nonce)
                     if row['method'] == 'GET' and row['scenario'] == 'retry-timeout']
             assert len(wire) == 3 and all(row['authenticated'] for row in wire)
-            assert 9 <= elapsed < 24
+            assert 30 <= elapsed < 42
             detail = await api.get(path)
             assert_status(detail, 200)
             saved = detail.json()['data']

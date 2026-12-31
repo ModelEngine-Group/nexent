@@ -6,12 +6,22 @@ implementations:
   file: test.py
   selector: test_ops_page_upgrade_preserves_grants_and_is_repeatable
 acceptance_bindings:
-  AC-01: [test_ops_page_upgrade_preserves_grants_and_is_repeatable]
-  AC-02: [test_ops_page_upgrade_preserves_grants_and_is_repeatable]
-  AC-03: [test_ops_page_upgrade_preserves_grants_and_is_repeatable]
+  AC-01:
+  - test_ops_page_upgrade_preserves_grants_and_is_repeatable
+  AC-02:
+  - test_ops_page_upgrade_preserves_grants_and_is_repeatable
+  AC-03:
+  - test_ops_page_upgrade_preserves_grants_and_is_repeatable
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
-notes: Self-contained real PostgreSQL upgrade proof using NEXENT_AUTH_TEST_DSN. The existing disposable_database factory creates and finally drops an owned UUID database; the script disposes its SQLAlchemy pool even on failure and verifies database removal. No shared assets, user accounts or service processes are modified. Ownership inherits the AUTH-MULTI-ROLE system domain.
+notes: Migration preparation and upgrade verification use the production entrypoint with init.sql and the complete
+  migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
+  or container and releases connections and resources in finally. Data seeds and database fault injection are
+  separate from migration execution; no selected file or merged source section is executed by this Case. Self-contained
+  real PostgreSQL upgrade proof using NEXENT_AUTH_TEST_DSN. The existing disposable_database factory creates
+  and finally drops an owned UUID database; the script disposes its SQLAlchemy pool even on failure and verifies
+  database removal. No shared assets, user accounts or service processes are modified. Ownership inherits the
+  AUTH-MULTI-ROLE system domain.

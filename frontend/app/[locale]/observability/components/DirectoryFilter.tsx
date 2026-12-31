@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Select, Spin, Button } from "antd";
+import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { trajectoryService } from "@/services/trajectoryService";
 import type {
@@ -11,17 +12,25 @@ import type {
   TrajectoryFilters,
 } from "@/types/trajectory";
 
+type DirectoryFilterProps = { filters: TrajectoryFilters } & (
+  | {
+      facet: Exclude<TrajectoryFacet, "models">;
+      value?: string;
+      onChange: (option?: DirectoryOption) => void;
+    }
+  | {
+      facet: "models";
+      value?: string[];
+      onChange: (models: string[]) => void;
+    }
+);
+
 export function DirectoryFilter({
   facet,
   filters,
   value,
   onChange,
-}: {
-  facet: TrajectoryFacet;
-  filters: TrajectoryFilters;
-  value?: string;
-  onChange: (option?: DirectoryOption) => void;
-}) {
+}: DirectoryFilterProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -52,12 +61,14 @@ export function DirectoryFilter({
     return [
       ...new Map(
         items.map((option) => [
-          JSON.stringify([option.tenant_id, option.id]),
+          facet === "models"
+            ? option.id
+            : JSON.stringify([option.tenant_id, option.id]),
           option,
         ])
       ).values(),
     ];
-  }, [keyword, recent, query.data]);
+  }, [facet, keyword, recent, query.data]);
   const selected = options.find((option) => option.id === value);
   const displayName = (option: DirectoryOption) =>
     facet === "models"
@@ -65,10 +76,20 @@ export function DirectoryFilter({
       : option.name && option.name !== option.id
         ? option.name
         : t("trajectory.unnamedOption");
-  const loading = query.isFetching || search.trim() !== keyword;
+  const searching = search.trim() !== keyword;
+  const loading = query.isFetching || searching;
+  const fullWidthAction = ["users", "agents", "conversations"].includes(facet);
+  const hasMore = query.hasNextPage && !searching && !query.isError;
   return (
     <Select
       className="trajectory-directory"
+      mode={facet === "models" ? "multiple" : undefined}
+      maxTagCount={facet === "models" ? 1 : undefined}
+      maxTagTextLength={facet === "models" ? 24 : undefined}
+      style={facet === "models" ? { width: "min(300px, 75vw)" } : undefined}
+      getPopupContainer={
+        facet === "models" ? (trigger) => trigger.parentElement! : undefined
+      }
       aria-label={t(`trajectory.${facet}`)}
       placeholder={t(`trajectory.all.${facet}`)}
       allowClear
@@ -78,20 +99,29 @@ export function DirectoryFilter({
         searchValue: search,
       }}
       value={
-        value
-          ? {
-              value: selected
-                ? JSON.stringify([selected.tenant_id, selected.id])
-                : value,
-              label: selected
-                ? displayName(selected)
-                : t("trajectory.unnamedOption"),
-            }
-          : undefined
+        facet === "models"
+          ? (value ?? []).map((id) => ({ value: id, label: id }))
+          : value
+            ? {
+                value: selected
+                  ? JSON.stringify([selected.tenant_id, selected.id])
+                  : value,
+                label: selected
+                  ? displayName(selected)
+                  : t("trajectory.unnamedOption"),
+              }
+            : undefined
       }
       labelInValue
       onOpenChange={setOpen}
       onChange={(entry) => {
+        setSearch("");
+        setKeyword("");
+        if (facet === "models") {
+          onChange(Array.isArray(entry) ? entry.map((item) => item.value) : []);
+          return;
+        }
+        if (Array.isArray(entry)) return;
         const option = options.find(
           (item) => JSON.stringify([item.tenant_id, item.id]) === entry?.value
         );
@@ -105,12 +135,13 @@ export function DirectoryFilter({
               ),
             ].slice(0, 5)
           );
-        setSearch("");
-        setKeyword("");
         onChange(option);
       }}
       options={options.map((option) => ({
-        value: JSON.stringify([option.tenant_id, option.id]),
+        value:
+          facet === "models"
+            ? option.id
+            : JSON.stringify([option.tenant_id, option.id]),
         label: (
           <div className="py-1">
             <div>{displayName(option)}</div>
@@ -138,13 +169,28 @@ export function DirectoryFilter({
       popupRender={(menu) => (
         <>
           {menu}
-          {query.hasNextPage && (
-            <Button
-              loading={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
+          {hasMore && (
+            <div
+              className={
+                fullWidthAction
+                  ? "border-t border-[var(--color-border-separator)] py-1"
+                  : undefined
+              }
+              onMouseDown={(event) => event.preventDefault()}
             >
-              {t("trajectory.loadMore")}
-            </Button>
+              <Button
+                type={fullWidthAction ? "link" : "default"}
+                block={fullWidthAction}
+                icon={fullWidthAction && <ChevronDown size={16} aria-hidden />}
+                iconPlacement="end"
+                loading={query.isFetchingNextPage}
+                onClick={() =>
+                  void query.fetchNextPage({ cancelRefetch: false })
+                }
+              >
+                {t("trajectory.loadMore")}
+              </Button>
+            </div>
           )}
           {query.isError && options.length > 0 && (
             <Button onClick={() => void query.refetch()}>
@@ -157,7 +203,7 @@ export function DirectoryFilter({
         const target = event.currentTarget;
         if (
           target.scrollTop + target.clientHeight >= target.scrollHeight - 24 &&
-          query.hasNextPage &&
+          hasMore &&
           !query.isFetching
         )
           void query.fetchNextPage();

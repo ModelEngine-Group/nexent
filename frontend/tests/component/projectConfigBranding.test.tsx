@@ -29,17 +29,6 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/components/quota/PlatformQuotaPanel", () => ({
   PlatformQuotaPanel: () => null,
 }));
-vi.mock("@/services/api", () => ({
-  API_ENDPOINTS: { config: { projectConfig: "/api/config/project-config" } },
-  ApiError: class extends Error {
-    constructor(
-      public status: number,
-      message: string
-    ) {
-      super(message);
-    }
-  },
-}));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn() } }));
 
 beforeEach(() => {
@@ -67,6 +56,53 @@ beforeEach(() => {
       revokeObjectURL: vi.fn(),
     })
   );
+});
+
+it.each(["zh", "en"])(
+  "defaults external links to hidden in %s and saves enabling and disabling for both locales",
+  async (locale) => {
+    translations.locale = locale;
+    const messages = locale === "en" ? en : zh;
+    render(<ProjectConfigTab />);
+    const hide = screen.getByRole("radio", {
+      name: messages["project.config.about.us.close"],
+    });
+    const show = screen.getByRole("radio", {
+      name: messages["project.config.about.us.open"],
+    });
+    expect(hide).toBeChecked();
+    expect(show).not.toBeChecked();
+    for (const [index, value] of ["close", "open", "close"].entries()) {
+      fireEvent.click(value === "open" ? show : hide);
+      expect(value === "open" ? show : hide).toBeChecked();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: locale === "zh" ? /保\s*存/ : messages["common.save"],
+        })
+      );
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(index + 1));
+      const [url, request] = vi.mocked(fetch).mock.calls[index];
+      expect(url).toBe("/api/config/project-config");
+      expect(request?.method).toBe("POST");
+      const body = request!.body as FormData;
+      for (const field of ["configZh", "configEn"]) {
+        expect(JSON.parse(body.get(field) as string)).toMatchObject({
+          aboutConfig: value,
+        });
+      }
+      await waitFor(() =>
+        expect(message.success).toHaveBeenCalledTimes(index + 1)
+      );
+    }
+  }
+);
+
+it("preserves an explicitly enabled external-link setting", () => {
+  useGlobalConfigStore.getState().setConfig({ aboutConfig: "open" });
+  render(<ProjectConfigTab />);
+  expect(
+    screen.getByRole("radio", { name: zh["project.config.about.us.open"] })
+  ).toBeChecked();
 });
 
 it.each([
@@ -157,7 +193,11 @@ it("saves optional localized homepage titles and explicit empty system names", a
   );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
+  const [url, request] = vi.mocked(fetch).mock.calls[0];
+  expect(url).toBe("/api/config/project-config");
+  expect(request?.method).toBe("POST");
+  expect(new Headers(request?.headers).has("If-Match")).toBe(false);
+  const body = request!.body as FormData;
   expect(JSON.parse(body.get("configZh") as string)).toMatchObject({
     productName: "",
     homeTitle: "独立首页",
@@ -174,7 +214,7 @@ it("explicitly resets an existing homepage logo without uploading the system log
   fireEvent.click(screen.getByRole("button", { name: "使用应用 Logo" }));
   expect(screen.getByRole("img", { name: "导航栏 Logo" })).toHaveAttribute(
     "src",
-    "/modelengine-logo.png"
+    "/api/web_branding/assets/modelengine-logo.png"
   );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -211,16 +251,24 @@ it("uploads a separate image and keeps errors recoverable", async () => {
       "blob:home-preview"
     )
   );
-  vi.mocked(fetch).mockResolvedValueOnce({
-    ok: false,
-    status: 400,
-    json: async () => ({ message: "invalid image" }),
-  } as Response);
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({ message: "invalid image" }, { status: 400 })
+  );
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
-  await waitFor(() => expect(message.error).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(message.error).toHaveBeenCalledWith(zh["errorCode.990202"])
+  );
   const body = vi.mocked(fetch).mock.calls[0][1]!.body as FormData;
   expect(body.get("homeLogo")).toBe(file);
   expect(screen.getByRole("button", { name: /保\s*存/ })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+  await waitFor(() =>
+    expect(message.success).toHaveBeenCalledWith(
+      zh["project.config.update.success"]
+    )
+  );
+  const retry = vi.mocked(fetch).mock.calls[1][1]!.body as FormData;
+  expect(retry.get("homeLogo")).toBe(file);
 });
 
 it("rejects unsupported and oversized images without sending them", async () => {

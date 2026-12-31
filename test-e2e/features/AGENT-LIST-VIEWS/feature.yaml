@@ -66,8 +66,9 @@ feature:
     description: The Agent list does not show creator/import category tabs while its data source
       cannot reliably distinguish Agents by import provenance.
   - rule_id: AGENT-LIST-RULE-013
-    description: An empty Agent list keeps file import available alongside creation.
-      The Agent Repository also exposes the same import wizard to users with access to Agent configuration.
+    description: Agent configuration is the entry point for importing Agent files, including when its list is empty.
+      A valid Nexent JSON or ZIP export opens the import wizard. Invalid files show a localized error and the user
+      can select another file. Selecting or rejecting a file and cancelling the wizard perform no writes.
   - rule_id: AGENT-LIST-RULE-014
     description: Cards show up to three distinct assigned tag labels and indicate additional tags.
       Returning to the Agent list after saving tag assignments refreshes the list data.

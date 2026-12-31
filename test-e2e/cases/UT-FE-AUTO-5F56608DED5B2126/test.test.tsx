@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, within, waitFor, act, fireEvent, cleanup } from '@testing-library/react';
@@ -65,22 +67,10 @@ vi.mock('@/services/tagManagementService', () => ({
   },
 }));
 
-vi.mock('@/components/tag/TagFilterControls', () => ({
-  default: (props: any) => (
-    <button type='button' data-testid='tag-filter-controls' onClick={() => props.onChange([{ definition_id: 1, value_ids: [1] }])}>
-      filter-stub
-    </button>
-  ),
-}));
-
-vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
+vi.mock('@/components/tag/ResourceTagPicker', () => ({
   default: (props: any) => (props.open ? (
     <div data-testid='assign-modal' data-resource-type={props.resourceType} data-resource-id={props.resourceId} data-can-edit={String(props.canEdit)} />
   ) : null),
-}));
-
-vi.mock('@/components/tag/TagDefinitionManagementModal', () => ({
-  default: (props: any) => (props.open ? <div data-testid='tag-management-modal' /> : null),
 }));
 
 vi.mock('@/app/[locale]/knowledges/components/document/DocumentStatus', () => ({
@@ -169,10 +159,10 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     vi.useRealTimers();
   });
 
-  it('UT-FE-AUTO-5F56608DED5B2126  用例1：knowledge_content 库存在时渲染标签筛选与标签管理入口，列表按 create_time 降序', async () => {
+  it('UT-FE-AUTO-5F56608DED5B2126  用例1：knowledge_content 库存在时仅保留标签筛选入口，列表按 create_time 降序', async () => {
     renderList();
     expect(await screen.findByText('document.tagFilter.placeholder')).toBeTruthy();
-    expect(screen.getByText('knowledgeBase.button.tagManagement')).toBeTruthy();
+    expect(screen.queryByText('knowledgeBase.button.tagManagement')).toBeNull();
     await waitFor(() => expect(mocks.getDocumentBatchStatus).toHaveBeenCalled());
     const rows = Array.from(document.querySelectorAll('tbody tr'));
     const names = rows.map((row) => {
@@ -199,12 +189,23 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     expect(mocks.getDocumentBatchStatus).toHaveBeenCalledTimes(1);
   });
 
-  it(' 用例4：documentIds 截断至 200', async () => {
+  it(' 用例4：投影状态最多请求 200 篇，筛选按 200 篇分批检查全部文档', async () => {
     const many = Array.from({ length: 250 }, (_, i) => ({ id: `doc-${i}`, name: `Doc${i}.pdf`, type: 'pdf', size: 1, create_time: new Date(2026, 0, 1, 0, 0, i).toISOString(), status: 'done', file_id: `f-${i}` }));
     renderList({ documents: many });
     await waitFor(() => expect(mocks.getDocumentBatchStatus).toHaveBeenCalled());
     const call = mocks.getDocumentBatchStatus.mock.calls[0];
     expect(call[0].documentIds.length).toBe(200);
+    mocks.getDocumentBatchStatus.mockImplementation(({ documentIds }, predicates) =>
+      Promise.resolve(predicates.length && documentIds.includes('doc-249') ? [{ document_id: 'doc-249', assignment_count: 1 }] : [])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'document.tagFilter.placeholder' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'AI' }));
+    await waitFor(() => expect(mocks.getDocumentBatchStatus).toHaveBeenLastCalledWith(
+      { provider: 'local', knowledgeBaseId: 'kb-1', documentIds: many.slice(200).map(({ id }) => id) },
+      [{ definition_id: 1, value_ids: [1] }]
+    ));
+    await waitFor(() => expect(screen.queryByText('Doc248.pdf')).not.toBeInTheDocument());
+    expect(screen.getByText('Doc249.pdf')).toBeInTheDocument();
   });
 
   it(' 用例5：卸载后旧请求不覆盖状态且无未捕获异常', async () => {
@@ -217,7 +218,7 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     expect(mocks.logError).not.toHaveBeenCalled();
   });
 
-  it(' 用例6：点击分配标签打开 ResourceTagAssignmentModal 且契约正确', async () => {
+  it(' 用例6：点击分配标签打开 ResourceTagPicker 且契约正确', async () => {
     renderList();
     const assignBtns = screen.getAllByText('document.action.assignTags');
     fireEvent.click(assignBtns[0]);
@@ -234,16 +235,21 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
       }
       return Promise.resolve([]);
     });
-    renderList();
-    fireEvent.click(screen.getByLabelText('filter').closest('button') as HTMLElement);
-    const filterBtn = await screen.findByTestId('tag-filter-controls');
-    fireEvent.click(filterBtn);
-    await waitFor(() => expect(mocks.getDocumentBatchStatus).toHaveBeenCalled());
-    expect(await screen.findByText('document.tagFilter.clear')).toBeTruthy();
+    const tagged = { ...documents[1], tags: [{ definition_id: 1, definition_key: 'topic', definition_name: '主题', selection_mode: 'multi_select', value_id: 1, display_value: 'AI', value_status: 'active' }] };
+    renderList({ documents: [documents[0], tagged] });
+    fireEvent.click(screen.getByRole('button', { name: 'document.tagFilter.placeholder' }));
+    const ai = await screen.findByRole('checkbox', { name: 'AI' });
+    expect(screen.getByText('knowledge_content')).toBeInTheDocument();
+    const legal = screen.getByRole('checkbox', { name: 'Legal' });
+    expect(within(ai.closest('label')!).queryByText('1')).toBeNull();
+    expect(within(legal.closest('label')!).queryByText('0')).toBeNull();
+    fireEvent.click(ai);
     await waitFor(() => {
       expect(screen.queryByText('Beta.pdf')).toBeNull();
       expect(screen.getByText('Alpha.pdf')).toBeTruthy();
     });
+    fireEvent.click(screen.getByRole('button', { name: 'tagManagement.groupedFilter.clearAll' }));
+    expect(await screen.findByText('Beta.pdf')).toBeInTheDocument();
   });
 
   it(' 用例8：datamate 模式隐藏标签入口、操作列与大小列', () => {

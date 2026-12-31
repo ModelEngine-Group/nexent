@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services import nl2agent_prompt_service as prompts
-from management.services.agent import nl2agent as service
-from services.nl2agent_state_service import ResourceStateError
-from management.services.agent import nl2agent_tools as tools
+from management.services.agent.nl2agent import prompt_service as prompts
+from management.services.agent.nl2agent import drafts as service
+from infrastructure.redis.nl2agent_state import ResourceStateError
+from management.services.agent.nl2agent import tools as tools
 
 
 @pytest.fixture

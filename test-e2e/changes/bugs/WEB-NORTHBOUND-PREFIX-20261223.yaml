@@ -1,0 +1,48 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-NORTHBOUND-PREFIX-20261223
+  bug_id: WEB-NORTHBOUND-PREFIX-20261223
+  change_type: bugfix
+  title: Normalize northbound API aliases at Web and Gateway entries
+  description: Normalize /api/nb to /nb in Nginx and before Gateway exposure matching while retaining raw paths, queries and Agent Card discovery metadata.
+  observed_behavior: Nginx and Gateway forward or match /api/nb unchanged. Gateway rejects monitoring and other canonical-only operations with 404.
+  expected_behavior: Both Web and direct Gateway prefixes forward to /nb with the same API-key policy and request-bound identity. Agent Card GET keeps its public base and Web marker; unknown, excluded, malformed and wrong-method operations remain denied.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The shell routing regression expected the legacy alias unchanged. The formal Web D3 checks agents, which already has both aliases, so it cannot detect canonical-only route failures.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173, GW-AUTH]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [GW-AUTH-D3-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Render canonical northbound forwarding and preserve Agent Card marking.
+    - Preserve existing Web configuration defaults, timeout and unrelated routes.
+    - Both Gateway prefixes share canonical signed requests, API-key validation, capability exclusions and method checks without relaxing raw-path validation.
+    - Raw-path exclusions using either northbound prefix disable both aliases, including canonical-only routes and parameter templates; unrelated operations remain available and valid aliases do not emit unknown-entry warnings.
+    - Direct and Web Agent Card public bases remain valid after canonical forwarding.
+    reason: Strengthen Web render and Agent Card tests, add focused Gateway UT, and extend the existing actual-network D3 instead of adding a duplicate Case.
+    test_selectors:
+    - test/backend/deploy/test_web_config.py
+    - test/backend/gateway/test_northbound_prefix.py
+    - test/backend/gateway/test_agent_card_entry.py
+    - test/backend/gateway/test_exposure.py
+    - test/backend/gateway/test_password_change_gate.py
+  notes: >-
+    Design: nexent-doc/docs/Developing/deploy-web-northbound-prefix/design.md.
+    F-173-RULE-08 and GW-AUTH-RULE-04 own entry compatibility and exposure enforcement.
+    GW-AUTH-D3-002 is strengthened to prove actual Gateway-to-Ops forwarding through both prefixes.
+    Responsibility remains user_permissions per report-ownership.yaml. No new D1 is needed:
+    UT owns isolated routing/identity rules, shell checks prove Nginx forwarding, and existing D3
+    owns real protocol integration. Its empty preparation family is self-contained: temporary
+    loopback listeners and clients are owned and closed, server threads are stopped and joined.
+    WEB-STATIC-ENTRY-D3-001 and DEPLOY-WEB-STATIC-D5-001 remain unchanged and outside this selection.

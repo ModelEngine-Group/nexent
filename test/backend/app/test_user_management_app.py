@@ -36,7 +36,7 @@ patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes
-from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, UserRegistrationException, UnauthorizedError, AppException, TenantResourceLimitError, ValidationError
+from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, InviteCodeExhaustedException, InviteCodeExpiredException, UserRegistrationException, UnauthorizedError, AppException, TenantResourceLimitError, ValidationError
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AccountConflictError
 
@@ -241,7 +241,7 @@ class TestUserSignup:
             assert data["detail"] == "INVITE_CODE_NOT_CONFIGURED"
 
     def test_signup_incorrect_invite_code_exception(self):
-        """Test registration fails due to incorrect invite code"""
+        """Test an invalid invite code returns 400 with the error-code contract"""
         with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
             mock_signup.side_effect = IncorrectInviteCodeException("Invalid invite code")
 
@@ -254,9 +254,48 @@ class TestUserSignup:
                 }
             )
 
-            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.status_code == HTTPStatus.BAD_REQUEST
             data = response.json()
-            assert data["detail"] == "INVITE_CODE_INVALID"
+            assert data["code"] == ErrorCode.TENANT_INVITE_CODE_INVALID.value
+            assert data["message"]
+
+    def test_signup_invite_code_exhausted_returns_400(self):
+        """Regression: an exhausted invite code must not surface as 500/invalid"""
+        with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
+            mock_signup.side_effect = InviteCodeExhaustedException()
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "admin@example.com",
+                    "password": "password123",
+                    "invite_code": "EXHAUSTED"
+                }
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            data = response.json()
+            assert data["code"] == ErrorCode.TENANT_INVITE_CODE_EXHAUSTED.value
+            assert data["message"]
+
+    def test_signup_invite_code_expired_returns_400(self):
+        """Regression: an expired invite code must not surface as 500/invalid"""
+        with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
+            mock_signup.side_effect = InviteCodeExpiredException()
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "admin@example.com",
+                    "password": "password123",
+                    "invite_code": "EXPIRED"
+                }
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            data = response.json()
+            assert data["code"] == ErrorCode.TENANT_INVITE_CODE_EXPIRED.value
+            assert data["message"]
 
     def test_signup_validation_error_returns_400(self):
         """Test registration rejected by ASSET_OWNER feature flag returns 400."""
@@ -274,6 +313,23 @@ class TestUserSignup:
 
             assert response.status_code == HTTPStatus.BAD_REQUEST
             assert "ASSET_OWNER feature is not enabled" in response.json()["detail"]
+
+    def test_signup_invitation_disabled_returns_403(self):
+        """Test registration rejected by the invitation feature flag returns 403."""
+        with patch("management.api.identity.user_management.signup_user_with_invitation") as mock_signup:
+            mock_signup.side_effect = ValidationError("INVITATION_REGISTRATION_DISABLED")
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "user@example.com",
+                    "password": "password123",
+                    "invite_code": "SHARE1",
+                },
+            )
+
+            assert response.status_code == HTTPStatus.FORBIDDEN
+            assert response.json()["detail"] == "INVITATION_REGISTRATION_DISABLED"
 
     def test_signup_tenant_limit_returns_standard_429_payload(self):
         """Test registration returns the structured tenant quota response."""
@@ -517,7 +573,7 @@ class TestRefreshToken:
 
     @pytest.mark.parametrize(("conflict", "status"), [(False, 401), (True, 409)])
     def test_refresh_maps_domain_rejections_and_forwards_request_id(self, conflict, status):
-        from management.services.permission.identity.local_session import RefreshConflict
+        from management.services.identity.local_session import RefreshConflict
 
         detail = "Session refresh was already processed" if conflict else "Invalid or expired access token"
         error = RefreshConflict(detail) if conflict else UnauthorizedError(detail)
@@ -561,7 +617,7 @@ class TestLogout:
         assert client.post("/user/logout").status_code == 200
 
     def test_invalid_jwt_cannot_revoke_arbitrary_cas_sid(self):
-        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
+        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.services.identity.local_session.revoke_cas_session_by_session_id") as revoke:
             assert client.post("/user/logout", headers={"Authorization":"Bearer forged"}).status_code == 200
             revoke.assert_not_called()
 
@@ -570,8 +626,8 @@ class TestLogout:
         with (
             patch(f"{base}.get_current_user_id", return_value=("user", "tenant")),
             patch(f"{base}.extract_session_id_from_authorization", return_value="local:session"),
-            patch(f"{base}.revoke_local_session") as revoke_local,
-            patch(f"{base}.revoke_cas_session_by_session_id") as revoke_cas,
+            patch("management.services.identity.local_session.revoke_local_session") as revoke_local,
+            patch("management.services.identity.local_session.revoke_cas_session_by_session_id") as revoke_cas,
             patch(f"{base}.build_logout_url") as cas_url,
         ):
             response = client.post("/user/logout", headers={"Authorization": "Bearer valid"})
@@ -583,7 +639,7 @@ class TestLogout:
         cas_url.assert_not_called()
 
     def test_valid_cas_logout_revokes_session_and_returns_url(self):
-        with patch("management.api.identity.user_management.get_current_user_id",return_value=("u","t")), patch("management.api.identity.user_management.extract_session_id_from_authorization",return_value="sid"), patch("management.api.identity.user_management.build_logout_url",return_value="https://cas.example.com/logout"), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
+        with patch("management.api.identity.user_management.get_current_user_id",return_value=("u","t")), patch("management.api.identity.user_management.extract_session_id_from_authorization",return_value="sid"), patch("management.api.identity.user_management.build_logout_url",return_value="https://cas.example.com/logout"), patch("management.services.identity.local_session.revoke_cas_session_by_session_id") as revoke:
             response=client.post("/user/logout",headers={"Authorization":"Bearer valid"})
             assert response.status_code==200
             assert response.json()["data"]["cas_logout_url"]=="https://cas.example.com/logout"

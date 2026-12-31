@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: RUNTIME-SNAPSHOT-20261215
+  change_type: bugfix
+  bug_id: RUNTIME-SNAPSHOT-20261215
+  title: Reuse static published Agent definitions and batch catalog reads
+  description: Reduce CPU contention and repeated database work while keeping request authority and execution capacity intact.
+  observed_behavior: Concurrent snapshot preparation delayed the event loop for seconds and repeated profile conversions and per-node database lookups.
+  expected_behavior: Reuse only immutable published definitions and prepare each tree from a scoped catalog with live export checks.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: The capacity scenario starts with prepared inputs and does not measure pre-admission compilation, cache isolation or SQL calls.
+  feature_contract_changed: false
+  affected_features:
+    existing: [RUNTIME-REPLICAS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [RUNTIME-CAPACITY-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Reuse only immutable published prompt compilation with tenant, language and version isolation.
+    - Batch tenant settings and model records, preserving ownership, defaults, capacity, validation and override isolation.
+    test_selectors:
+    - test/backend/runtime/test_snapshot_preparation.py
+    - test/backend/runtime/test_public_evaluation_trial.py
+    - test/backend/agents/test_resolved_model_config.py
+    - test/backend/agents/test_agent_outlet_run_snapshot.py
+    reason: Unit regressions count database and codec operations and verify cache keys. The existing D3 case guards execution capacity, stop and replay.
+  notes: >-
+    RUNTIME-REPLICAS-RULE-04 remains unchanged. Full deployment throughput is a separate performance check.

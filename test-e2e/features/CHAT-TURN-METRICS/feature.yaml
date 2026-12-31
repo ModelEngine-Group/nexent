@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "module": {
+    "id": "CHAT-MESSAGE",
+    "name": "Conversation interaction"
+  },
+  "feature": {
+    "feature_id": "CHAT-TURN-METRICS",
+    "name": "Conversation turn metrics",
+    "status": "active",
+    "description": "End-to-end service timing, actual model usage and context metrics for persisted assistant turns.",
+    "business_rules": [
+      {
+        "rule_id": "CHAT-TURN-METRICS-RULE-001",
+        "description": "Project the same authorized, deduplicated completed-turn metrics in live and historical chat."
+      }
+    ],
+    "required_test_stages": [
+      "D2",
+      "D3",
+      "D4"
+    ],
+    "source": {
+      "requirement_ids": [
+        "CHAT-TURN-METRICS-20261207"
+      ]
+    }
+  }
+}

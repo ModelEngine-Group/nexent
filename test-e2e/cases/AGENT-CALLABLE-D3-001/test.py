@@ -159,7 +159,7 @@ async def test_current_source_real_docker_a2a_and_legacy_callable():
                        "user_id": identity.user_id, "model_name": selected["display_name"],
                        "access_key": access_key, "peers": peers, "gateway": gateway, "task": f"CHECK_{nonce}"}
             process = subprocess.run([
-                "docker", "exec", "-i", "-e", f"PYTHONPATH={staged}/sdk:{staged}/backend:{staged}",
+                "docker", "exec", "-i", "-e", f"PYTHONPATH={staged}/case:{staged}/sdk:{staged}/backend:{staged}",
                 runtime, "python", f"{staged}/case/runtime_probe.py",
             ], input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8", timeout=1200)
             output = [line[len("LIVE_RESULT:"):] for line in process.stdout.splitlines() if line.startswith("LIVE_RESULT:")]

@@ -31,13 +31,13 @@ def config_service(monkeypatch):
     manager = MagicMock()
     boundaries = {
         "contracts.constants.environment": {"MODEL_ENGINE_ENABLED": False},
-        "management.db.model.repository": {
+        "infrastructure.rdb.model_records": {
             "get_model_id_by_display_name": MagicMock(), "get_model_records": MagicMock(return_value=[]),
         },
         "management.services.configuration.tenant.settings": {
             "tenant_config_manager": manager, "get_env_key": lambda key: key.upper(), "safe_value": str,
         },
-        "management.services.model.names": {"get_model_name_from_config": lambda record: record.get("model_name", "")},
+        "contracts.model.names": {"get_model_name_from_config": lambda record: record.get("model_name", "")},
     }
     for name, values in boundaries.items():
         boundary = types.ModuleType(name)

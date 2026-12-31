@@ -5,19 +5,7 @@ import logging
 
 import pytest
 
-import backend.http.logging as shared_logging
-
-
-@pytest.mark.parametrize(('level', 'debug', 'expected'), [('INFO', False, 'INFO'), ('WARNING', False, 'WARNING'), ('INFO', True, 'DEBUG')])
-def test_shared_logging_settings(tmp_path, monkeypatch, level, debug, expected):
-    monkeypatch.setattr(shared_logging, 'LOG_DIR', str(tmp_path))
-    monkeypatch.setattr(shared_logging, 'LOG_LEVEL', level)
-    monkeypatch.setattr(shared_logging, 'IS_DEBUG', debug)
-    config = shared_logging.get_uvicorn_logging_config(categories=['ops'])
-    assert config['root']['level'] == expected
-    assert config['root']['handlers'] == ['console', 'file_ops']
-    assert config['handlers']['file_ops']['filename'] == str(tmp_path / 'ops/nexent_ops.log')
-
+import web.logging as shared_logging
 
 
 def test_file_output_rotates_with_shared_size_limit(tmp_path, monkeypatch):

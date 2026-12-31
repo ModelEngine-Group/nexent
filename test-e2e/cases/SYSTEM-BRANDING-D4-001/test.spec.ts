@@ -112,9 +112,10 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
   };
   const rail = () => page.locator("[data-sidebar-expanded]");
   const brand = () => rail().locator("a").first();
+  const systemLogoUrl = "/api/web_branding/assets/modelengine-logo.png";
   const expectSystemTab = async () => {
     await expect(page).toHaveTitle("Branding system");
-    await expect(icon()).toHaveAttribute("href", /\/modelengine-logo\.png$/);
+    await expect(icon()).toHaveAttribute("href", systemLogoUrl);
   };
   const restore = async () => {
     if (originalRestored) return;
@@ -300,7 +301,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         await expect(brand()).toHaveText("");
         await expect(brand().getByRole("img")).toHaveAttribute(
           "src",
-          /\/modelengine-logo\.png$/,
+          systemLogoUrl,
         );
         return "empty homepage title remains blank and its logo falls back; browser uses system branding";
       },
@@ -344,7 +345,8 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         await expect(brand()).toHaveText("独立首页标题");
         const logo = brand().getByRole("img");
         savedHomeLogo = (await logo.getAttribute("src"))!;
-        expect(savedHomeLogo).toMatch(/home-logo\.png\?v=[a-f0-9]+$/);
+        expect(savedHomeLogo).toMatch(/\/home-logo\.png\?v=[a-f0-9]{12}$/);
+        expect(await (await request.get(new URL(savedHomeLogo, page.url()).href)).body()).toEqual(homePng);
         titledBrandWidth = await brand().evaluate((element) => {
           const style = getComputedStyle(element);
           return (
@@ -378,6 +380,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         await expect(brand()).toHaveText("");
         const logo = brand().getByRole("img");
         await expect(logo).toHaveAttribute("src", savedHomeLogo);
+        expect(await (await request.get(new URL(savedHomeLogo, page.url()).href)).body()).toEqual(homePng);
         await expect(logo).toHaveCSS("object-fit", "contain");
         const width = (await logo.boundingBox())!.width;
         expect(width).toBe(160);
@@ -417,7 +420,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         await expect(brand()).toHaveText("");
         await expect(brand().getByRole("img")).toHaveAttribute(
           "src",
-          /\/modelengine-logo\.png$/,
+          systemLogoUrl,
         );
         await restore();
         return "cleared homepage logo falls back without adding a title; original branding is restored";
@@ -441,7 +444,7 @@ journey("SYSTEM-BRANDING-D4-001", async (context) => {
         return "blank delayed-load title and real login/sidebar title history verified in steps 1/2";
       },
       async () => {
-        return "transparent SSR/loading/error icon states and successful system-logo recovery verified in step 1";
+        return "transparent HTML/loading/error icons and successful system-logo recovery verified in step 1";
       },
     ],
   });

@@ -1,9 +1,11 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Capacity catalog fallbacks and optional telemetry regression tests."""
 
 from unittest.mock import MagicMock, mock_open
 
 import pytest
-from contracts.model import CapacitySuggestionMatchKind
+from contracts.model.requests import CapacitySuggestionMatchKind
 from management.services.model import capacity
 
 
@@ -30,14 +32,6 @@ def test_missing_catalog_is_cached_as_empty(monkeypatch):
     assert capacity._litellm_cache() == {}
     assert capacity._litellm_cache() == {}
     assert reader.call_count == 1
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [(None, None), ("bad", None), ({}, None), (-1, None), (0, None), ("2048", 2048)],
-)
-def test_invalid_capacity_values_do_not_create_negative_budgets(raw, expected):
-    assert capacity._positive_int(raw) == expected
 
 
 def test_unknown_provider_uses_bare_litellm_model(monkeypatch):

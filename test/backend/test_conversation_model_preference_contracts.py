@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.model import ConversationModelPreferencePatch, ConversationModelSelectionPatch
+from contracts.model.requests import ConversationModelPreferencePatch, ConversationModelSelectionPatch
 
 
 @pytest.mark.parametrize("schema,payload", [

@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-SUMMARY-BYTE-BUDGET-20261204
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-SUMMARY-BYTE-BUDGET-20261204
+  title: Allow larger archives in trajectory summary projection
+  description: Configure the Ops execution-summary projection byte budget through TRAJECTORY_SUMMARY_MAX_BYTES with a default of 1 GiB.
+  observed_behavior: A published archive of about 93 MiB exceeded the summary budget across verification and parsing, leaving its existing PostgreSQL row unarchived.
+  expected_behavior: The default 1 GiB byte budget permits summaries for that archive size. A positive integer environment override in bytes is applied on process startup, and work above the active limit is rejected before publishing incomplete values.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing projection tests exercise retained preview limits and successful metrics, but their archives do not cross the previous cumulative byte budget.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Project an archive matching the reported size and preserve its successful execution status and token summary.
+    - Publish when cumulative byte charges fit within the active limit and reject the first whole-file size above it without writing a summary.
+    - Use 1 GiB when the environment variable is absent, honor a positive integer override, and reject invalid values.
+    reason: The isolated projection test exercises the actual archive-read accounting and summary write decision with controlled file loading and persistence. The D2 case covers adjacent archived-node reads and PostgreSQL list behavior.
+    test_selectors:
+    - test/backend/services/trajectory/test_summary_projection.py::test_projection_applies_summary_byte_budget
+    - test/backend/utils/test_trajectory_environment.py::test_trajectory_summary_budget_default_and_override
+    - test/backend/utils/test_trajectory_environment.py::test_trajectory_summary_budget_rejects_invalid_values
+  notes: >-
+    See Nexent document repository docs/Developing/chat-local-file-trajectory/design.md section 3.5 and TRJ-RULE-002.
+    Observability owns the query case. Its self-contained HTTP and archive fixtures cover adjacent list and detail behavior with controlled PostgreSQL and no shared preparation.
+    The query fixture implements the catalog's Agent deletion lookup for its active Agent records so list and facet assertions can run.
+    The change does not alter HTTP, archive, or persistence contracts. The existing LOAD-D5-001 deployment-scale performance case remains blocked on its separate environment and automation prerequisites.

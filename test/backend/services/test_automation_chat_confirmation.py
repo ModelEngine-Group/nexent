@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import automation_proposal_store
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -11,9 +12,10 @@ from contracts.errors.exceptions import (
     AutomationCapabilityNotReadyError,
     AutomationConversationAlreadyBoundError,
     AutomationNotFoundError,
+    AutomationScheduleInvalidError,
 )
 from management.services.automation import confirmation
-from management.services.automation.proposal import AutomationToolRuntimeContext
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 
 
 def _proposal(proposal_id=7, status="PENDING", *, expired=False, task_id=None):
@@ -36,7 +38,7 @@ def owned_confirmation(mocker):
 
     mocker.patch.object(confirmation, "run_blocking", side_effect=run_inline)
     mocker.patch.object(confirmation, "previous_automation_invitation", return_value=7)
-    lookup = mocker.patch.object(confirmation.repository, "list_confirmation_proposals", return_value=[])
+    lookup = mocker.patch.object(automation_proposal_store, "list_confirmation_proposals", return_value=[])
     confirm = mocker.patch.object(confirmation.agent_automation_facade, "confirm_proposal", return_value={"task_id": 71})
     return context, lookup, confirm
 
@@ -58,13 +60,6 @@ async def test_affirmative_reply_is_bound_to_the_immediate_invitation(owned_conf
     decision = await confirmation.route_chat_confirmation(text, 42, "tenant", "user", 8, None)
     assert decision == confirmation.ChatConfirmation("confirm", 7)
     confirmation.previous_automation_invitation.assert_called_once_with(42, "tenant", "user", 8)
-    classify.assert_not_awaited()
-
-
-async def test_changed_topic_cannot_consume_an_affirmative(owned_confirmation, mocker):
-    confirmation.previous_automation_invitation.return_value = None
-    classify = mocker.patch.object(confirmation, "_classify_reply")
-    assert await confirmation.route_chat_confirmation("好", 42, "tenant", "user", 8, None) is None
     classify.assert_not_awaited()
 
 
@@ -113,17 +108,6 @@ async def test_receipt_is_returned_for_the_owned_proposal(owned_confirmation, ro
     assert (proposal_id, request.instruction, tenant_id, user_id) == (7, None, "tenant", "user")
 
 
-@pytest.mark.parametrize("reply", ["好", "可以", "按刚才这个方案安排吧"])
-async def test_prevalidated_reply_creates_the_draft_anchored_to_the_previous_question(owned_confirmation, reply):
-    context, lookup, confirm = owned_confirmation
-    lookup.return_value = [_proposal()]
-    result = await confirmation.confirm_from_chat(replace(
-        context, user_message=reply, confirmation_action="confirm", confirmation_proposal_id=7,
-    ))
-    assert result["confirmation"] == {"proposal_id": 7, "task_id": 71}
-    assert confirm.await_args.args[0] == 7
-
-
 @pytest.mark.parametrize(("proposals", "message"), [
     ([], "没有可确认"),
     ([_proposal(expired=True)], "已过期"),
@@ -144,6 +128,10 @@ async def test_missing_expired_and_ambiguous_drafts_cannot_create_a_task(owned_c
 @pytest.mark.parametrize(("error", "message"), [
     (AutomationCapabilityNotReadyError("internal detail"), "缺少"),
     (AutomationNotFoundError("internal detail"), "失效"),
+    (AutomationNotFoundError("internal", {"reason": "PROPOSAL_EXPIRED"}), "草稿已过期"),
+    (AutomationScheduleInvalidError("internal", {"reason": "EXECUTION_TIME_PASSED"}), "执行时间已过"),
+    (AutomationScheduleInvalidError("internal", {"reason": "INVALID_CRON_EXPRESSION"}), "重复规则"),
+    (AutomationScheduleInvalidError("internal", {"reason": "INTERVAL_TOO_SHORT", "min_interval_seconds": 120}), "120"),
     (AutomationConversationAlreadyBoundError("internal detail"), "已有"),
 ])
 async def test_confirmation_failure_cannot_emit_creation_receipt(owned_confirmation, error, message):
@@ -155,6 +143,20 @@ async def test_confirmation_failure_cannot_emit_creation_receipt(owned_confirmat
 
     assert result["status"] == "needs_clarification"
     assert message in result["user_message"]
+    assert "internal" not in result["user_message"]
+    assert "confirmation" not in result
+
+
+@pytest.mark.parametrize(("reply", "expected"), [("好", "修改执行时间"), ("yes", "Edit")])
+async def test_late_affirmative_keeps_the_draft_editable(owned_confirmation, reply, expected):
+    context, lookup, confirm = owned_confirmation
+    lookup.return_value = [_proposal()]
+    confirm.side_effect = AutomationScheduleInvalidError("internal", {"reason": "EXECUTION_TIME_PASSED"})
+    result = await confirmation.confirm_from_chat(
+        replace(context, user_message=reply, confirmation_action="confirm", confirmation_proposal_id=7)
+    )
+    assert result["status"] == "needs_clarification"
+    assert expected in result["user_message"]
     assert "confirmation" not in result
 
 
@@ -248,7 +250,7 @@ async def test_unexpected_automation_error_returns_retryable_feedback(owned_conf
     (None, None, {"model_id": 16}, 16),
 ])
 def test_confirmation_model_selection_respects_tenant_and_model_type(mocker, requested, selected, default, expected):
-    from management.services.automation import intent
+    from management.services.automation.intent import service as intent
     from management.services.configuration.tenant.settings import tenant_config_manager
 
     lookup = mocker.patch.object(intent, "get_model_by_model_id", return_value=selected)

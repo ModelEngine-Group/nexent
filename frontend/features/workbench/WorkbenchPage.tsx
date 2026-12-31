@@ -20,6 +20,10 @@ import type {
   Nl2SkillStreamEvent,
 } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import type { ChatMode } from "@/app/newchat/assistant-ui/composer";
+import {
+  FirstConversationRecovery,
+  useFirstConversationSubmission,
+} from "@/hooks/chat/useFirstConversationSubmission";
 import { useWorkbenchComposerDraft } from "./hooks/useWorkbenchComposerDraft";
 import { ThreadListSidebar } from "@/app/newchat/assistant-ui/threadlist-sidebar";
 import { getWorkbenchPinStorageKey } from "@/app/newchat/assistant-ui/thread-pins";
@@ -31,6 +35,7 @@ import {
   setHistoricalChatModeListener,
   setServerConversationIdState,
 } from "@/app/newchat/adapter/conversation-thread-list-adapter";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import { applyComposerRunConfig } from "@/app/newchat/adapter/composer-run-config";
 import { useConversationResume } from "./hooks/useConversationResume";
 import { useConversationScopedState } from "@/hooks/chat/useConversationScopedState";
@@ -252,7 +257,12 @@ const HomeContent: FC = () => {
   >(new Map());
 
   const handleServerConversationId = useCallback(
-    (threadId: string, serverId: string, initialQuestion?: string) => {
+    (
+      threadId: string,
+      serverId: string,
+      initialQuestion?: string,
+      titleManaged = false
+    ) => {
       const map = serverConversationIdsRef.current;
       const previous = map.get(threadId);
       const numericId = String(Number(serverId));
@@ -266,7 +276,7 @@ const HomeContent: FC = () => {
         }
       }
 
-      if (initialQuestion && previous !== numericId) {
+      if (initialQuestion && previous !== numericId && !titleManaged) {
         const revision = titleGuard.current.capture(threadId);
         void generateConversationTitle(numericId, initialQuestion)
           .then((title) => {
@@ -374,15 +384,41 @@ const HomeContent: FC = () => {
   const numericConversationId = Number(activeConversationId);
   const isPersistedConversation =
     Number.isInteger(numericConversationId) && numericConversationId > 0;
+  const showSavedTitle = useCallback((id: string, title: string) => {
+    setGeneratedTitles((titles) =>
+      titles.has(id) ? titles : new Map(titles).set(id, title)
+    );
+  }, []);
+  const {
+    handle: firstSubmissionHandle,
+    discardReceipt,
+    configurationPending,
+    ...firstSubmission
+  } = useFirstConversationSubmission({
+    activeThreadId,
+    activeConversationId,
+    conversationDetails,
+    identity: user ? JSON.stringify([user.tenantId, user.id]) : undefined,
+    entrypoint: "workbench",
+    ready,
+    canRestore: !isPersistedConversation,
+    onTitle: showSavedTitle,
+  });
   const composerDraft = useWorkbenchComposerDraft({
     runtime,
     identity: user ? JSON.stringify([user.tenantId, user.id]) : undefined,
     threadId: activeThreadId,
     conversationId: isPersistedConversation ? activeConversationId : undefined,
-    enabled: ready && workbenchState.config.mode === "generic_chat" && !workbenchState.resolving,
+    enabled:
+      ready &&
+      !firstSubmission.waiting &&
+      !firstSubmission.checking &&
+      workbenchState.config.mode === "generic_chat" &&
+      !workbenchState.resolving,
     isRunning: isThreadRunning,
     mode: chatMode,
     setMode: setChatMode,
+    refreshDetail: conversationDetails.refresh,
   });
   const localSnapshot =
     activeThreadId && !isPersistedConversation
@@ -561,7 +597,7 @@ const HomeContent: FC = () => {
 
   useEffect(() => {
     const numericConversationId = Number(activeConversationId);
-    if (!activeThreadId) return;
+    if (!activeThreadId || configurationPending) return;
 
     // First persistence updates the current live session; only a real thread
     // switch should reload its saved configuration and enter restore loading.
@@ -671,7 +707,10 @@ const HomeContent: FC = () => {
         let restoredPreview =
           readKnowledgeCache(activeThreadId)?.preview ?? null;
         try {
-          restoredPreview ??= await restoreKnowledgeDisplay(restoredScope, false);
+          restoredPreview ??= await restoreKnowledgeDisplay(
+            restoredScope,
+            false
+          );
         } catch (error) {
           log.warn("Knowledge display lookup failed", error);
         }
@@ -699,6 +738,7 @@ const HomeContent: FC = () => {
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
     dispatchWorkbench,
     resetNl2AgentFlow,
     onRestoreAgent,
@@ -711,15 +751,8 @@ const HomeContent: FC = () => {
   ]);
 
   useEffect(() => {
+    if (configurationPending || firstSubmission.retainLocalMetadata) return;
     const numericConversationId = Number(activeConversationId);
-    if (
-      activeThreadId &&
-      historyRestoreOwnerRef.current.startedLocal &&
-      serverConversationIdsRef.current.get(activeThreadId) ===
-        activeConversationId
-    ) {
-      return;
-    }
     if (
       !Number.isInteger(numericConversationId) ||
       numericConversationId <= 0
@@ -732,6 +765,7 @@ const HomeContent: FC = () => {
       .load(String(numericConversationId))
       .then((conversation) => {
         if (cancelled) return;
+        setRuntimeMetadataDirty(false);
         setRuntimeMetadata(conversation.runtime_metadata ?? {});
         setRuntimeMetadataVersion(conversation.runtime_metadata_version ?? 0);
       })
@@ -747,6 +781,9 @@ const HomeContent: FC = () => {
   }, [
     activeConversationId,
     activeThreadId,
+    configurationPending,
+    firstSubmission.retainLocalMetadata,
+    setRuntimeMetadataDirty,
     setRuntimeMetadata,
     setRuntimeMetadataVersion,
     conversationDetails,
@@ -1073,7 +1110,11 @@ const HomeContent: FC = () => {
       },
       onKnowledgeScopeResolved: handleKnowledgeScopeResolved,
       onGenerationStopped: handleGenerationStopped,
-      enablePlan: chatMode === "planning",
+      enablePlan: false,
+      planStore: getRuntimePlanStore(
+        runtime,
+        activeThreadId ?? runtime.threads.getState().mainThreadId
+      ),
       ...(workbenchState.config.mode === "agent_create"
         ? {
             runtimeMode: "nl2agent" as const,
@@ -1134,20 +1175,25 @@ const HomeContent: FC = () => {
       ...(!["agent_create", "skill_create"].includes(workbenchState.config.mode)
         ? {
             workbenchConfig: effectiveWorkbenchConfig,
+            firstSubmission: firstSubmissionHandle,
             workbenchConfigVersion: workbenchState.configVersion,
             onMessageAccepted: composerDraft.acknowledge,
+            onMessageSubmitted: composerDraft.markSubmitted,
+            onMessageRejected: composerDraft.reject,
           }
         : {}),
       ...(activeThreadId
         ? {
             onServerConversationId: (
               serverId: string,
-              initialQuestion?: string
+              initialQuestion?: string,
+              titleManaged?: boolean
             ) =>
               handleServerConversationId(
                 activeThreadId,
                 serverId,
-                initialQuestion
+                initialQuestion,
+                titleManaged
               ),
           }
         : {}),
@@ -1161,6 +1207,9 @@ const HomeContent: FC = () => {
     activeThreadId,
     chatMode,
     composerDraft.acknowledge,
+    firstSubmissionHandle,
+    composerDraft.markSubmitted,
+    composerDraft.reject,
     handleNl2AgentState,
     handleNl2SkillEvent,
     resetNl2AgentFlow,
@@ -1197,16 +1246,23 @@ const HomeContent: FC = () => {
     const conversationId = activeConversationId
       ? String(activeConversationId)
       : undefined;
-    restoreHistoricalPlan(conversationId);
+    restoreHistoricalPlan(
+      conversationId,
+      getRuntimePlanStore(
+        runtime,
+        activeThreadId ?? runtime.threads.getState().mainThreadId
+      ),
+      activeThreadId ?? runtime.threads.getState().mainThreadId
+    );
 
     restoreHistoricalChatMode(conversationId);
-  }, [activeConversationId, activeThreadId]);
+  }, [runtime, activeConversationId, activeThreadId]);
 
   useConversationResume({
     runtime,
     activeConversationId,
     activeThreadId,
-    ready,
+    ready: ready && (isThreadRunning || !configurationPending),
     isThreadRunning,
     selectedAgent: null,
     chatMode,
@@ -1214,6 +1270,7 @@ const HomeContent: FC = () => {
     handleGenerationStopped,
     loadDetail: conversationDetails.load,
     invalidateDetail: conversationDetails.invalidate,
+    reconciledSubmission: composerDraft.reconciledSubmission,
   });
 
   // Publish the server conversation id registry to the thread-list adapter so
@@ -1254,10 +1311,11 @@ const HomeContent: FC = () => {
   ]);
 
   const handlePrepareNewConversation = useCallback(() => {
+    discardReceipt();
     // Do not restore the agent from the thread that is being left.
     shouldRestoreAgentRef.current = false;
     onBack();
-  }, [onBack]);
+  }, [discardReceipt, onBack]);
 
   const handleNewConversation = useCallback(async () => {
     try {
@@ -1480,10 +1538,19 @@ const HomeContent: FC = () => {
       >
         <div className="flex min-h-0 flex-1 min-w-0 flex-col">
           <div className="min-h-0 flex-1">
+            {(firstSubmission.waiting || firstSubmission.recoveryError) && (
+              <FirstConversationRecovery {...firstSubmission} />
+            )}
             <Chat
+              firstTurnPending={configurationPending}
               showConversationTitle={false}
               generatedTitle={
-                activeThreadId ? generatedTitles.get(activeThreadId) : undefined
+                (activeThreadId
+                  ? generatedTitles.get(activeThreadId)
+                  : undefined) ??
+                (activeConversationId
+                  ? generatedTitles.get(activeConversationId)
+                  : undefined)
               }
               conversationId={
                 activeConversationId && Number(activeConversationId) > 0
@@ -1519,7 +1586,10 @@ const HomeContent: FC = () => {
               onAgentSelected={handleAgentSelectedFromLanding}
               chatMode={chatMode}
               onChatModeChange={handleChatModeChange}
-              inputTools={{ attachments: true, dictationConfigured: isDictationConfigured }}
+              inputTools={{
+                attachments: true,
+                dictationConfigured: isDictationConfigured,
+              }}
               knowledgeScope={isCreating ? null : knowledgeScope}
               knowledgePreview={isCreating ? null : knowledgePreview}
               knowledgeCapabilities={isCreating ? null : knowledgeCapabilities}
@@ -1529,6 +1599,8 @@ const HomeContent: FC = () => {
               runtimeMetadata={runtimeMetadata}
               onRuntimeMetadataChange={handleRuntimeMetadataChange}
               readOnly={
+                firstSubmission.waiting ||
+                firstSubmission.checking ||
                 isLoadingModels ||
                 isLoadingWorkbenchBootstrap ||
                 !workbenchSendability.canSend ||
@@ -1584,7 +1656,9 @@ const HomeContent: FC = () => {
                       skills: workbenchState.config.skill_mounts.map(
                         ({ skill_id }) => ({
                           id: skill_id,
-                          name: workbenchState.skillNames[skill_id] || `#${skill_id}`,
+                          name:
+                            workbenchState.skillNames[skill_id] ||
+                            `#${skill_id}`,
                         })
                       ),
                       onSelectAgent: () => setAgentPickerOpen(true),

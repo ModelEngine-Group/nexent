@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-INSTALL-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_official_single_tool_install
+acceptance_bindings:
+  AC-01: [test_official_single_tool_install]
+  AC-02: [test_official_single_tool_install]
+  AC-BUNDLED-ARCHIVES: [test_official_single_tool_install]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The Case owns a TestClient context, temporary ZIP and SQLite catalog. It closes its client and database and pytest owns the temporary directory. Skill definition writes use controlled in-process records. The installer writes exact archive contents into the case-owned directory.

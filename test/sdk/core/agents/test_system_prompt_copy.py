@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D1 checks for concise bilingual system-prompt prose."""
 
 import ast
@@ -11,6 +13,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[4]
 PROMPTS = ROOT / "sdk/nexent/core/prompts"
 TOOLS = ROOT / "sdk/nexent/core/tools"
+TOOL_DESCRIPTION_MIGRATION = (
+    ROOT / "deploy/sql/migrations/v2.10.0_merged_migrations.sql"
+)
 
 
 def _prompt(language: str, name: str) -> dict:
@@ -18,7 +23,8 @@ def _prompt(language: str, name: str) -> dict:
 
 
 def _tool_text(filename: str, class_name: str, field: str) -> str:
-    tree = ast.parse((TOOLS / filename).read_text(encoding="utf-8"))
+    owner = ROOT / "backend/tools/mcp/nl2agent" if filename == "plan_tools.py" else TOOLS
+    tree = ast.parse((owner / filename).read_text(encoding="utf-8"))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
     value = next(
         node.value for node in cls.body
@@ -27,6 +33,21 @@ def _tool_text(filename: str, class_name: str, field: str) -> str:
         )
     )
     return ast.literal_eval(value)
+
+
+def _seed_description(tool_name: str, field: str) -> str:
+    sql = TOOL_DESCRIPTION_MIGRATION.read_text(encoding="utf-8")
+    marker = "-- Source migration: v2.10_022_tool_description_i18n.sql\n"
+    sql = sql.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    match = re.search(
+        rf"\(\s*'{re.escape(tool_name)}'\s*,\s*'[A-Za-z0-9_]+'\s*,"
+        r"\s*'((?:[^']|'')*)'\s*,\s*'((?:[^']|'')*)'",
+        sql,
+        re.S,
+    )
+    assert match is not None, f"Missing seed row for {tool_name}"
+    index = {"description": 1, "description_en": 1, "description_zh": 2}[field]
+    return match.group(index).replace("''", "'")
 
 
 @pytest.mark.parametrize("language,old_clause", [
@@ -41,77 +62,70 @@ def test_ut_sdk_fps_030_clarification_keeps_only_no_repeat_rule(language, old_cl
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_031_one_complete_code_block_per_step(language):
-    role = _prompt(language, "agent/agent_manager.yaml")["system_sections"]
-    worker = _prompt(language, "agent/agent_worker.yaml")["system_sections"]
-    meta = _prompt(language, "meta/generate_prompt.yaml")["FEW_SHOTS_SYSTEM_PROMPT"]
+    role = _prompt(language, "cores/smolagents/chat.yaml")["system_sections"]
+    worker = {**role, **_prompt(language, "cores/smolagents/chat.yaml")["worker_sections"]}
     for sections in (role, worker):
         text = sections["execution_flow"] + sections["code_norms"]
         assert "<code>" in text
         assert ("多个代码块将被视为同一个代码块" if language == "zh" else "multiple code blocks are treated as one code block") in text.lower()
         assert ("必须相邻" if language == "zh" else "consecutively with whitespace only") not in text
-    assert ("多个代码块将被视为同一个代码块" if language == "zh" else "multiple code blocks are treated as one code block") in meta.lower()
 
 
-@pytest.mark.parametrize("field", ["description", "description_zh"])
-def test_ut_sdk_fps_032_parallel_example_is_code_not_escaped_prose(field):
-    text = _tool_text("parallel_executor.py", "ParallelExecutorTool", field)
-    assert "<code>\n" in text and "\n</code>" in text
-    assert "\\\"" not in text
-    assert "import" not in text.lower()
-    sample = text.split("<code>\n", 1)[1].split("\n</code>", 1)[0]
-    ast.parse(sample)
-    assert sample.count("knowledge_base_search") == 2
+@pytest.mark.parametrize(("language", "field"), [("en", "description"), ("zh", "description_zh")])
+def test_ut_sdk_fps_032_parallel_example_is_owned_by_the_code_protocol(language, field):
+    text = _seed_description("parallel_executor", field)
+    assert "<code>" not in text and "parallel_executor(" not in text
+    guidance = _prompt(language, "cores/smolagents/chat.yaml")["builtin_tools"]["parallel_executor"]
+    [sample] = re.findall(r"`(parallel_executor\(.*?\))`", guidance)
+    assert ast.parse(sample, mode="eval").body.func.id == "parallel_executor"
+    assert "knowledge_base_search" not in sample
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_ut_sdk_fps_033_fixed_tool_call_examples_are_structured(language):
-    role = _prompt(language, "agent/agent_manager.yaml")["system_sections"]
-    policy = _prompt(language, "agent/human_interaction.yaml")["clarification_policy"]
-    examples = _prompt(language, "meta/generate_prompt.yaml")["FEW_SHOTS_SYSTEM_PROMPT"]
+    role = _prompt(language, "cores/smolagents/chat.yaml")["system_sections"]
+    policy = _prompt(language, "cores/shared/code_clarification.yaml")["call"]
     assert re.search(r"<code>\s*tool_name\(", role["code_norms"])
+    assert not re.search(r"\b(?:agent_name|assistant_name)\s*\(\s*task\s*=", role["code_norms"])
     assert re.search(r"<code>\s*ask_user\(", policy)
-    assert "<code>" in _prompt(language, "agent/context_sections.yaml")["worker_agents"]["guidance"]
-    assert re.search(r"<code>\s*results = parallel_executor\(", examples)
-    assert re.search(r"<code>\s*assistant_name\(", examples)
+    assert "<code>" not in _prompt(language, "agent/context_sections.yaml")["worker_agents"]["guidance"]
+    assert "<code>" in _prompt(language, "cores/smolagents/chat.yaml")["resource_examples"]["subagent"]
 
 
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_ut_sdk_fps_034_generated_system_sections_require_second_person(language):
-    generated = _prompt(language, "meta/generate_prompt.yaml")
-    optimized = _prompt(language, "meta/optimize_prompt.yaml")["OPTIMIZE_SYSTEM_PROMPT"]
-    marker = "第二人称" if language == "zh" else "second person"
-    for key in ("DUTY_SYSTEM_PROMPT", "CONSTRAINT_SYSTEM_PROMPT", "FEW_SHOTS_SYSTEM_PROMPT"):
-        assert marker in generated[key]
-    assert marker in optimized
-    display = generated["AGENT_DESCRIPTION_SYSTEM_PROMPT"]
-    assert ("第一人称" if language == "zh" else "first person") in display
-
-
-@pytest.mark.parametrize("filename,class_name,forbidden", [
-    ("create_file_tool.py", "CreateFileTool", "defaults to utf-8"),
-    ("create_directory_tool.py", "CreateDirectoryTool", "Parent directories"),
-    ("plan_tools.py", "CreatePlanTool", "stable id"),
-    ("parallel_executor.py", "ParallelExecutorTool", "max_workers controls"),
+@pytest.mark.parametrize("filename,class_name,tool_name,forbidden", [
+    ("create_file_tool.py", "CreateFileTool", "create_file", "defaults to utf-8"),
+    ("create_directory_tool.py", "CreateDirectoryTool", "create_directory", "Parent directories"),
+    ("plan_tools.py", "CreatePlanTool", None, "stable id"),
+    ("parallel_executor.py", "ParallelExecutorTool", "parallel_executor", "max_workers controls"),
 ])
-def test_ut_sdk_fps_032_tool_description_omits_input_field_details(filename, class_name, forbidden):
-    assert forbidden.lower() not in _tool_text(filename, class_name, "description").lower()
+def test_ut_sdk_fps_032_tool_description_omits_input_field_details(
+    filename, class_name, tool_name, forbidden
+):
+    text = (
+        _seed_description(tool_name, "description")
+        if tool_name
+        else _tool_text(filename, class_name, "description")
+    )
+    assert forbidden.lower() not in text.lower()
 
 
-@pytest.mark.parametrize("filename,class_name,input_names", [
-    ("create_file_tool.py", "CreateFileTool", {"file_path", "content", "encoding"}),
-    ("read_file_tool.py", "ReadFileTool", {"file_path", "encoding"}),
-    ("delete_file_tool.py", "DeleteFileTool", {"file_path"}),
-    ("create_directory_tool.py", "CreateDirectoryTool", {"directory_path", "permissions"}),
-    ("list_directory_tool.py", "ListDirectoryTool", {"directory_path", "max_depth", "show_hidden", "show_size"}),
-    ("delete_directory_tool.py", "DeleteDirectoryTool", {"directory_path"}),
-    ("move_item_tool.py", "MoveItemTool", {"source_path", "destination_path"}),
-    ("upload_to_s3_tool.py", "UploadToS3Tool", {"file_path", "target_filename"}),
-    ("download_from_s3_tool.py", "DownloadFromS3Tool", {"s3_path", "local_filename"}),
+@pytest.mark.parametrize("filename,class_name,tool_name,input_names", [
+    ("create_file_tool.py", "CreateFileTool", "create_file", {"file_path", "content", "encoding"}),
+    ("read_file_tool.py", "ReadFileTool", "read_file", {"file_path", "encoding"}),
+    ("delete_file_tool.py", "DeleteFileTool", "delete_file", {"file_path"}),
+    ("create_directory_tool.py", "CreateDirectoryTool", "create_directory", {"directory_path", "permissions"}),
+    ("list_directory_tool.py", "ListDirectoryTool", "list_directory", {"directory_path", "max_depth", "show_hidden", "show_size"}),
+    ("delete_directory_tool.py", "DeleteDirectoryTool", "delete_directory", {"directory_path"}),
+    ("move_item_tool.py", "MoveItemTool", "move_item", {"source_path", "destination_path"}),
+    ("upload_to_s3_tool.py", "UploadToS3Tool", "upload_to_s3", {"file_path", "target_filename"}),
+    ("download_from_s3_tool.py", "DownloadFromS3Tool", "download_from_s3", {"s3_path", "local_filename"}),
 ])
-def test_ut_sdk_fps_032_batch_cleanup_keeps_input_contract(filename, class_name, input_names):
+def test_ut_sdk_fps_032_batch_cleanup_keeps_input_contract(
+    filename, class_name, tool_name, input_names
+):
     assert set(_tool_text(filename, class_name, "inputs")) == input_names
     for field in ("description", "description_zh"):
-        text = _tool_text(filename, class_name, field)
+        text = _seed_description(tool_name, field)
         assert text
         assert "e.g." not in text and "例如" not in text
 
@@ -120,7 +134,7 @@ def test_ut_sdk_fps_032_batch_cleanup_keeps_input_contract(filename, class_name,
 def test_ut_sdk_fps_032_builtin_tool_summaries_omit_parameter_rules(language):
     descriptions = _prompt(language, "agent/context_sections.yaml")["builtin_tools"]
     assert descriptions["create_plan"] and descriptions["run_skill_script"]
-    for name in ("create_plan", "update_plan_step"):
+    for name in ("create_plan", "update_plan"):
         assert "status=" not in descriptions[name]
         assert "step-1" not in descriptions[name]
     assert "script_path" not in descriptions["run_skill_script"]

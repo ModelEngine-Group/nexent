@@ -25,9 +25,9 @@ case:
       mock hooks/api。
     expected: 存在 knowledge_content 库时正确展示标签筛选与标签管理，入口由 documentLibrary/assignDefinitions/isDataMate 共同决定，渲染过程无未处理异常。
   - order: 2
-    action: 首次渲染后检查：存在 knowledge_content 库（documentLibrary 非空）且 assignDefinitions 非空时，标题栏右侧显示标签筛选 Popover（内含 TagFilterControls）与“标签管理”按钮；文档列表按
+    action: 首次渲染后检查：存在 knowledge_content 库（documentLibrary 非空）且 assignDefinitions 非空时，文档页签显示双栏标签筛选弹层与“标签管理”按钮；文档列表按
       create_time 降序渲染。
-    expected: getDocumentBatchStatus 在 250ms 防抖后以 provider="local"、documentIds 截断至 200 调用一次，pending 显示 amber、failed 显示 red
+    expected: getDocumentBatchStatus 在 250ms 防抖后以 provider="local" 请求；默认投影状态读取前 200 篇，应用标签筛选后按每批最多 200 篇检查全部文档；pending 显示 amber、failed 显示 red
       徽标，卸载/变更后旧请求不覆盖新状态。
   - order: 3
     action: mock tagManagementApi.getDocumentBatchStatus 返回含 projection_status.status=pending 与 failed 的条目，断言文档名旁渲染 amber/red
@@ -37,8 +37,8 @@ case:
     action: 点击文档行“分配标签”按钮，断言 setAssignTarget 打开 ResourceTagAssignmentModal，且 resourceType="knowledge_document"、resourceId=doc.id、canEdit=!isReadOnlyMode。
     expected: datamate 与 READ_ONLY 模式下相关标签入口按权限隐藏，不出现半写入或 UI 状态不一致。
   - order: 5
-    action: 通过 TagFilterControls 选择标签谓词，断言 documentPredicates 更新、列表按 activeDocumentIds 过滤，且出现“清除”按钮；清空谓词后恢复全量列表。
-    expected: datamate 与 READ_ONLY 模式下相关标签入口按权限隐藏，不出现半写入或 UI 状态不一致。
+    action: 在双栏弹层检查标签值的文档数，勾选标签值后按谓词过滤，包括第 200 篇之后的匹配文档；点击“清除全部”恢复全量列表。
+    expected: 标签数量按当前知识库文档的标签分配统计，筛选能命中任一批次的文档，清除后恢复全量。
   - order: 6
     action: 切换 knowledgeBaseSource="datamate"（isDataMate），断言标签筛选、标签管理、分配标签列与投影徽标相关入口不渲染，仅展示 datamate 只读态。
     expected: datamate 与 READ_ONLY 模式下相关标签入口按权限隐藏，不出现半写入或 UI 状态不一致。
@@ -50,7 +50,7 @@ case:
     expected: datamate 与 READ_ONLY 模式下相关标签入口按权限隐藏，不出现半写入或 UI 状态不一致。
   expected_results:
   - 存在 knowledge_content 库时正确展示标签筛选与标签管理，入口由 documentLibrary/assignDefinitions/isDataMate 共同决定，渲染过程无未处理异常。
-  - getDocumentBatchStatus 在 250ms 防抖后以 provider="local"、documentIds 截断至 200 调用一次，pending 显示 amber、failed 显示 red 徽标，卸载/变更后旧请求不覆盖新状态。
+  - getDocumentBatchStatus 在 250ms 防抖后以 provider="local" 请求；默认投影状态读取前 200 篇，应用标签筛选后按每批最多 200 篇检查全部文档；pending 显示 amber、failed 显示 red 徽标，卸载/变更后旧请求不覆盖新状态。
   - 标签筛选按 TagDocumentPredicate 过滤文档且可清除恢复；ResourceTagAssignmentModal 的 resourceType/resourceId/canEdit 与源码契约一致。
   - datamate 与 READ_ONLY 模式下相关标签入口按权限隐藏，不出现半写入或 UI 状态不一致。
   forbidden_side_effects: []
@@ -63,6 +63,6 @@ case:
   - 无强制文件资产；组件级注入内存 mock（documents、tagLibraries、assignDefinitions、documentBatchStatus）与 mock 的 useTagLibraries/useTagDefinitions/tagManagementApi.getDocumentBatchStatus。
   assertions:
   - 存在 knowledge_content 库时正确展示标签筛选与标签管理，入口由 documentLibrary/assignDefinitions/isDataMate 共同决定，渲染过程无未处理异常。
-  - getDocumentBatchStatus 在 250ms 防抖后以 provider="local"、documentIds 截断至 200 调用一次，pending 显示 amber、failed 显示 red 徽标，卸载/变更后旧请求不覆盖新状态。
+  - getDocumentBatchStatus 在 250ms 防抖后以 provider="local" 请求；默认投影状态读取前 200 篇，应用标签筛选后按每批最多 200 篇检查全部文档；pending 显示 amber、failed 显示 red 徽标，卸载/变更后旧请求不覆盖新状态。
   - 标签筛选按 TagDocumentPredicate 过滤文档且可清除恢复；ResourceTagAssignmentModal 的 resourceType/resourceId/canEdit 与源码契约一致。
   - datamate 与 READ_ONLY 模式下相关标签入口按权限隐藏，不出现半写入或 UI 状态不一致。

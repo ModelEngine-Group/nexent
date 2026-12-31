@@ -55,7 +55,11 @@ class ReserveExceedsCapacity(BudgetResolverError):
 
 
 class NoSafeInputCapacity(BudgetResolverError):
-    pass
+    """Identify the budget check without exposing the original exception text."""
+
+    def __init__(self, *args, reason: Literal["legacy_budget", "missing_window", "small_window"] | None = None):
+        super().__init__(*args)
+        self.reason = reason
 
 
 class ContextBudgetFingerprintMismatch(BudgetResolverError):
@@ -291,7 +295,8 @@ def parse_context_budget_snapshot(
         raise ContextBudgetFingerprintMismatch(expected=expected_v1, actual=actual_v1)
 
     raise NoSafeInputCapacity(
-        "Legacy context budgets must be rebuilt from the current combined and output capabilities"
+        "Legacy context budgets must be rebuilt from the current combined and output capabilities",
+        reason="legacy_budget",
     )
 
 
@@ -307,7 +312,10 @@ class ContextBudgetCalculator:
     ) -> ContextBudgetSnapshot:
         window = capacity_snapshot.context_window_tokens
         if window is None or window < 2:
-            raise NoSafeInputCapacity("a combined context window of at least two tokens is required")
+            raise NoSafeInputCapacity(
+                "a combined context window of at least two tokens is required",
+                reason="missing_window" if window is None else "small_window",
+            )
         ratio = reserve_policy.remaining_window_ratio
         # Preserve an explicitly configured legacy strategy ratio, not legacy
         # model output budgets. Defaults use the remaining-space policy.

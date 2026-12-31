@@ -16,6 +16,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import knowledgeBaseService from "@/services/knowledgeBaseService";
+import type { GrantPayload } from "@/types/resourceGrant";
 
 import {
   KnowledgeBase,
@@ -24,6 +25,8 @@ import {
   DataMateSyncError,
   KnowledgeBaseListFacets,
   KnowledgeBaseListQuery,
+  KnowledgeBaseStatistics,
+  KnowledgeBaseDeletionResult,
 } from "@/types/knowledgeBase";
 import { KNOWLEDGE_BASE_ACTION_TYPES } from "@/const/knowledgeBase";
 
@@ -53,6 +56,29 @@ const knowledgeBaseReducer = (
         knowledgeBases: action.payload,
         error: null,
       };
+    case KNOWLEDGE_BASE_ACTION_TYPES.APPEND_PAGE: {
+      const existing = new Set(state.knowledgeBases.map((kb) => kb.id));
+      return {
+        ...state,
+        knowledgeBases: [
+          ...state.knowledgeBases,
+          ...action.payload.filter((kb) => !existing.has(kb.id)),
+        ],
+      };
+    }
+    case KNOWLEDGE_BASE_ACTION_TYPES.MERGE_STATISTICS: {
+      const merge = (kb: KnowledgeBase) => {
+        const stats = action.payload.get(Number(kb.knowledge_id));
+        return kb.source === "nexent" && stats ? { ...kb, ...stats } : kb;
+      };
+      return {
+        ...state,
+        knowledgeBases: state.knowledgeBases.map(merge),
+        activeKnowledgeBase: state.activeKnowledgeBase
+          ? merge(state.activeKnowledgeBase)
+          : null,
+      };
+    }
     case KNOWLEDGE_BASE_ACTION_TYPES.SELECT_KNOWLEDGE_BASE:
       return {
         ...state,
@@ -141,9 +167,10 @@ export const KnowledgeBaseContext = createContext<{
     group_ids?: number[],
     embeddingModelId?: number,
     preserve_source_file?: boolean,
-    quota_limit_bytes?: number | null
+    quota_limit_bytes?: number | null,
+    grant?: GrantPayload
   ) => Promise<KnowledgeBase>;
-  deleteKnowledgeBase: (id: string) => Promise<boolean>;
+  deleteKnowledgeBase: (id: string) => Promise<KnowledgeBaseDeletionResult>;
   selectKnowledgeBase: (id: string) => void;
   setActiveKnowledgeBase: (kb: KnowledgeBase | null) => void;
   updateKnowledgeBase: (kb: KnowledgeBase) => void;
@@ -177,7 +204,9 @@ export const KnowledgeBaseContext = createContext<{
   createKnowledgeBase: async () => {
     throw new Error("KnowledgeBaseProvider is required");
   },
-  deleteKnowledgeBase: async () => false,
+  deleteKnowledgeBase: async () => {
+    throw new Error("KnowledgeBaseProvider is required to delete a knowledge base");
+  },
   selectKnowledgeBase: () => {},
   setActiveKnowledgeBase: () => {},
   updateKnowledgeBase: () => {},
@@ -201,6 +230,14 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
   const { t } = useTranslation();
   const queryRef = useRef<KnowledgeBaseListQuery>({});
   const listRequestIdRef = useRef(0);
+  const statisticsAbortRef = useRef<AbortController | null>(null);
+  const startListRequest = useCallback(() => {
+    statisticsAbortRef.current?.abort();
+    statisticsAbortRef.current = new AbortController();
+    return ++listRequestIdRef.current;
+  }, []);
+
+  useEffect(() => () => statisticsAbortRef.current?.abort(), []);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [listPagination, setListPagination] =
     useState<KnowledgeBaseListPagination>({
@@ -247,6 +284,37 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
   const hasKnowledgeBaseModelMismatch = useCallback(() => false, []);
 
   const dataMateEndpoint = appConfig?.datamateUrl ?? null;
+  const loadPageStatistics = useCallback(
+    async (page: KnowledgeBase[], requestId: number) => {
+      const ids = [
+        ...new Set(
+          page
+            .filter(
+              (kb) => kb.source === "nexent" && kb.statisticsState === "pending"
+            )
+            .map((kb) => Number(kb.knowledge_id))
+            .filter((id) => Number.isSafeInteger(id) && id > 0)
+        ),
+      ];
+      if (ids.length === 0) return;
+      const signal = statisticsAbortRef.current?.signal;
+      const fallback = { statisticsState: "unavailable" as const };
+      let statistics: Map<number, KnowledgeBaseStatistics> | undefined;
+      try {
+        statistics = await knowledgeBaseService.getPageStatistics(ids, signal);
+      } catch (error) {
+        if (signal?.aborted || requestId !== listRequestIdRef.current) return;
+        log.warn("Knowledge base page statistics unavailable", error);
+      }
+      if (signal?.aborted || requestId !== listRequestIdRef.current) return;
+      dispatch({
+        type: KNOWLEDGE_BASE_ACTION_TYPES.MERGE_STATISTICS,
+        payload: new Map(ids.map((id) => [id, statistics?.get(id) ?? fallback])),
+      });
+    },
+    []
+  );
+
   const readCatalogPage = useCallback(
     async (
       skipHealthCheck: boolean,
@@ -259,7 +327,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         null,
         dataMateEndpoint,
         query,
-        { strict: true }
+        { strict: true, deferStatistics: true }
       );
       if (!includeDataMateSync || !dataMateEndpoint) return result;
       // Sync may append all external records; read the canonical page afterwards.
@@ -269,7 +337,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         null,
         dataMateEndpoint,
         query,
-        { strict: true }
+        { strict: true, deferStatistics: true }
       );
       return { ...page, dataMateSyncError: result.dataMateSyncError };
     },
@@ -285,7 +353,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
       query?: KnowledgeBaseListQuery
     ) => {
       if (query) queryRef.current = query;
-      const requestId = ++listRequestIdRef.current;
+      const requestId = startListRequest();
 
       dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.LOADING, payload: true });
       // Clear previous DataMate sync error
@@ -316,6 +384,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
           type: KNOWLEDGE_BASE_ACTION_TYPES.FETCH_SUCCESS,
           payload: result.knowledgeBases,
         });
+        void loadPageStatistics(result.knowledgeBases, requestId);
         const externalCount = Math.max(
           0,
           result.knowledgeBases.length -
@@ -360,7 +429,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         }
       }
     },
-    [readCatalogPage, t]
+    [readCatalogPage, loadPageStatistics, startListRequest, t]
   );
 
   const loadMoreKnowledgeBases = useCallback(async () => {
@@ -374,14 +443,11 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         limit: KNOWLEDGE_BASE_PAGE_SIZE,
       });
       if (requestId !== listRequestIdRef.current) return;
-      const merged = [...state.knowledgeBases, ...result.knowledgeBases].filter(
-        (kb, index, items) =>
-          items.findIndex((item) => item.id === kb.id) === index
-      );
       dispatch({
-        type: KNOWLEDGE_BASE_ACTION_TYPES.FETCH_SUCCESS,
-        payload: merged,
+        type: KNOWLEDGE_BASE_ACTION_TYPES.APPEND_PAGE,
+        payload: result.knowledgeBases,
       });
+      void loadPageStatistics(result.knowledgeBases, requestId);
       setListPagination((current) => ({
         ...current,
         total: Math.max(current.total, result.total ?? current.total),
@@ -396,10 +462,11 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
     }
   }, [
     readCatalogPage,
+    loadPageStatistics,
     isLoadingMore,
     listPagination.hasMore,
     listPagination.nextOffset,
-    state.knowledgeBases,
+    state.knowledgeBases.length,
   ]);
 
   // Select knowledge base - memoized with useCallback
@@ -456,7 +523,8 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
       group_ids?: number[],
       embeddingModelId?: number,
       preserve_source_file?: boolean,
-      quota_limit_bytes?: number | null
+      quota_limit_bytes?: number | null,
+      grant?: GrantPayload
     ) => {
       try {
         if (embeddingModelId === undefined) {
@@ -471,6 +539,7 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
           group_ids,
           preserve_source_file,
           quota_limit_bytes,
+          grant,
         });
         return newKB;
       } catch (error) {
@@ -485,65 +554,31 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
     [t]
   );
 
-  // Delete knowledge base - memoized with useCallback
-  const deleteKnowledgeBase = useCallback(
-    async (id: string) => {
-      try {
-        await knowledgeBaseService.deleteKnowledgeBase(id);
-
-        // Update knowledge base list
-        dispatch({
-          type: KNOWLEDGE_BASE_ACTION_TYPES.DELETE_KNOWLEDGE_BASE,
-          payload: id,
-        });
-
-        // If current active knowledge base is deleted, clear active state
-        if (state.activeKnowledgeBase?.id === id) {
-          dispatch({
-            type: KNOWLEDGE_BASE_ACTION_TYPES.SET_ACTIVE,
-            payload: null,
-          });
-        }
-
-        // Update selected knowledge base list
-        const newSelectedIds = state.selectedIds.filter((kbId) => kbId !== id);
-
-        if (newSelectedIds.length !== state.selectedIds.length) {
-          // Update state
-          dispatch({
-            type: KNOWLEDGE_BASE_ACTION_TYPES.SELECT_KNOWLEDGE_BASE,
-            payload: newSelectedIds,
-          });
-        }
-
-        return true;
-      } catch (error) {
-        log.error(t("knowledgeBase.error.delete"), error);
-        dispatch({
-          type: KNOWLEDGE_BASE_ACTION_TYPES.ERROR,
-          payload: t("knowledgeBase.error.deleteRetry"),
-        });
-        // Keep the original API error so the caller can show its EDS code/details.
-        throw error;
-      }
-    },
-    [state.knowledgeBases, state.selectedIds, state.activeKnowledgeBase]
-  );
+  const deleteKnowledgeBase = useCallback(async (id: string) => {
+    const receipt = await knowledgeBaseService.deleteKnowledgeBase(id);
+    // Both confirmed and admitted deletions revoke access to the detail.
+    dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.DELETE_KNOWLEDGE_BASE, payload: id });
+    return receipt;
+  }, []);
 
   // Add a function to refresh the knowledge base data
   const refreshKnowledgeBaseData = useCallback(
     async (forceRefresh = false) => {
+      const requestId = startListRequest();
       try {
         const result = await readCatalogPage(false, true, {
           ...queryRef.current,
           offset: queryRef.current.offset ?? 0,
           limit: queryRef.current.limit ?? KNOWLEDGE_BASE_PAGE_SIZE,
         });
+        if (requestId !== listRequestIdRef.current) return;
 
         dispatch({
           type: KNOWLEDGE_BASE_ACTION_TYPES.FETCH_SUCCESS,
           payload: result.knowledgeBases,
         });
+        void loadPageStatistics(result.knowledgeBases, requestId);
+        dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.LOADING, payload: false });
         setListPagination((current) => ({
           ...current,
           total: result.total ?? result.knowledgeBases.length,
@@ -581,6 +616,8 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
           }
         }
       } catch (error) {
+        if (requestId !== listRequestIdRef.current) return;
+        dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.LOADING, payload: false });
         log.error("Failed to refresh knowledge base data:", error);
         dispatch({
           type: KNOWLEDGE_BASE_ACTION_TYPES.ERROR,
@@ -588,22 +625,31 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         });
       }
     },
-    [state.activeKnowledgeBase, readCatalogPage]
+    [
+      state.activeKnowledgeBase,
+      readCatalogPage,
+      startListRequest,
+      loadPageStatistics,
+    ]
   );
 
   // Add a function to refresh the knowledge base data with DataMate sync and create records
   const refreshKnowledgeBaseDataWithDataMate = useCallback(async () => {
+    const requestId = startListRequest();
     try {
       const result = await readCatalogPage(false, true, {
         ...queryRef.current,
         offset: queryRef.current.offset ?? 0,
         limit: queryRef.current.limit ?? KNOWLEDGE_BASE_PAGE_SIZE,
       });
+      if (requestId !== listRequestIdRef.current) return;
 
       dispatch({
         type: KNOWLEDGE_BASE_ACTION_TYPES.FETCH_SUCCESS,
         payload: result.knowledgeBases,
       });
+      void loadPageStatistics(result.knowledgeBases, requestId);
+      dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.LOADING, payload: false });
       setListPagination((current) => ({
         ...current,
         total: result.total ?? result.knowledgeBases.length,
@@ -644,6 +690,8 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         }
       }
     } catch (error) {
+      if (requestId !== listRequestIdRef.current) return;
+      dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.LOADING, payload: false });
       // Check if it's a DataMate sync error - re-throw to be handled by caller
       if (error instanceof DataMateSyncError) {
         throw error;
@@ -654,7 +702,12 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
         payload: "Failed to refresh knowledge base data with DataMate",
       });
     }
-  }, [state.activeKnowledgeBase, readCatalogPage]);
+  }, [
+    state.activeKnowledgeBase,
+    readCatalogPage,
+    startListRequest,
+    loadPageStatistics,
+  ]);
 
   // Initial data loading - with optimized dependencies
   useEffect(() => {

@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Batch-unique resource identifiers verified absent from PostgreSQL."""
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ def _candidate(namespace: str, attempt: int) -> int:
 
 
 def _assert_absent_everywhere(candidate: int) -> None:
-    # Check every integer identifier-like column in application schemas in one
+    # Check every integer identifier-like column in the Nexent schema in one
     # server-side block. Identifiers come from PostgreSQL metadata and are
     # quoted with format(%I), so no test-controlled identifier is interpolated.
     postgres_sql(f"""
@@ -34,7 +35,7 @@ BEGIN
   FOR column_record IN
     SELECT table_schema, table_name, column_name
       FROM information_schema.columns
-     WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+     WHERE table_schema = 'nexent'
        AND data_type IN ('smallint', 'integer', 'bigint')
        AND (column_name = 'id' OR column_name LIKE '%\\_id' ESCAPE '\\')
   LOOP

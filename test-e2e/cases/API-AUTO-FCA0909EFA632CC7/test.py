@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 '''D3 API-IT: delete_document_by_scope by source_only/full deletion.
 
 Covers the cross-service deletion orchestration of backend/management/services/
@@ -17,6 +19,7 @@ from urllib.parse import quote
 import pytest
 
 from shared.auth import TestIdentity
+from shared.asset_cleanup import confirm_index_deletion
 from shared.http import MODEL_TIMEOUT, assert_status, client, response_message
 from shared.asset_registry import AssetDependencyError, mark_asset_state, register_asset
 from shared.case_evidence import write_case_evidence
@@ -162,7 +165,7 @@ async def _delete_document(identity, index_name, path_or_url=None, file_id=None,
 
 
 async def _cleanup_kb(identity, index_name, *, timeout=180.0):
-    """Wait only for the documented in-flight guard on this owned index."""
+    """Wait out deferred deletion or the documented in-flight guard on this owned index."""
     deadline = time.monotonic() + timeout
     attempts = 0
     try:
@@ -170,6 +173,14 @@ async def _cleanup_kb(identity, index_name, *, timeout=180.0):
             attempts += 1
             async with client('config', token=identity.access_token) as api:
                 response = await api.delete('/indices/' + index_name)
+                if response.status_code == 202:
+                    record = {'http_status': 202}
+                    await confirm_index_deletion(api, '/indices/' + index_name, response, record)
+                    mark_asset_state('owned_knowledge_bases', str(index_name), 'DELETED')
+                    write_case_evidence('document-scope-cleanup', {
+                        'result': 'DELETED', 'attempts': attempts, **record,
+                    })
+                    return
             if response.status_code in (200, 404):
                 mark_asset_state('owned_knowledge_bases', str(index_name), 'DELETED')
                 write_case_evidence('document-scope-cleanup', {
@@ -213,7 +224,7 @@ async def test_delete_document_by_scope(tenant_a_admin: TestIdentity) -> None:
         )
         assert invalid_response.status_code == 400
         detail = response_message(invalid_response)
-        assert 'Invalid scope' in detail
+        assert detail == 'Unsupported document deletion scope', detail
 
         # Scenario 2: source_only on a terminal document keeps ES chunks/vectors.
         await _wait_status(identity, index_name, object_a, file_id_a, {_COMPLETED})
@@ -243,7 +254,7 @@ async def test_delete_document_by_scope(tenant_a_admin: TestIdentity) -> None:
         )
         if racing_response.status_code == 400:
             detail_c = response_message(racing_response)
-            assert 'Cannot delete source file while document is in state' in detail_c
+            assert detail_c == 'Cannot delete source file before processing is completed', detail_c
         else:
             assert_status(racing_response, 200)
             racing_result = racing_response.json()

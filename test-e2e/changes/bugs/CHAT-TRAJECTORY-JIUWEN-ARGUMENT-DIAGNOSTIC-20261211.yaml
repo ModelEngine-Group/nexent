@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-JIUWEN-ARGUMENT-DIAGNOSTIC-20261211
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-JIUWEN-ARGUMENT-DIAGNOSTIC-20261211
+  title: 在九问轨迹显示工具执行前的参数校验错误
+  description: 保留模型成功返回、工具实际执行和运行终态，逐请求展示安全拒绝原因。
+  observed_behavior: 九问已经拒绝模型给出的参数，聊天能看到错误。轨迹中的模型节点已完成，失败的智能体根节点缺少此次校验说明。
+  expected_behavior: 操作者可在产生该响应的模型请求看到工具、校验原因和缺失字段。根运行以该错误结束时可读安全原因。成功纠正时保留原拒绝记录。
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Jiuwen 输出用例验证聊天错误和工具未分派，轨迹用例验证已执行工具的入参与返回值。此前没有从归档核对被拒绝的模型请求和失败根诊断。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/sdk/core/agents/test_jiuwen_argument_trajectory.py
+    - test/sdk/core/model_service/test_run_capture.py
+    - test/backend/services/trajectory/test_argument_rejections.py
+    - frontend/tests/component/trajectoryToolArgumentRejection.test.tsx
+    behaviors:
+    - 验证参数校验原因归属、失败根诊断、安全边界与缺少诊断的旧轨迹。
+    - 验证前端能解释工具尚未执行并区分模型完成、纠正成功、运行失败。
+    reason: 传统测试负责模块及页面细节，D3 通过真实九问运行器、受控模型 HTTP 服务、归档和重新读取验证跨组件结果。
+  notes: 可观测性负责，沿用 Jiuwen IO D3 的私有模型服务、文件目录及受管线程，沿用其准备和清理。

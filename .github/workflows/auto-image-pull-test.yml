@@ -23,7 +23,6 @@ jobs:
             nexent/nexent-ops:latest
             nexent/nexent-gateway:latest
             nexent/nexent-web:latest
-            nexent/nexent-data-process:latest
             nexent/nexent-ubuntu-terminal:latest
           )
           pull_count=$(shuf -i 2-5 -n 1)

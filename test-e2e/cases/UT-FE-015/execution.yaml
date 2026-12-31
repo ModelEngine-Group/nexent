@@ -4,4 +4,12 @@ implementations:
 - framework: vitest
   file: test.test.tsx
   selector: UT-FE-015
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-01:
+  - UT-FE-015 editor route > keeps the latest route and panel when the first draft resolves last
+  AC-02:
+  - UT-FE-015 editor route > redirects invalid routes without loading a draft
+  - UT-FE-015 editor route > explains a deleted draft and returns to the agent list
+  AC-03:
+  - UT-FE-015 Agent NEW status > maps the NEW flag on real agents and clears only the selected agent
+  - UT-FE-015 Agent NEW status > does not report a rejected NEW mark update as successful

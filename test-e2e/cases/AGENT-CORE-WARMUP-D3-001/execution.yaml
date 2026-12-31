@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: AGENT-CORE-WARMUP-D3-001
+implementations:
+- framework: pytest
+  file: test_runtime_warmup.py
+  selector: test_runtime_warmup_
+  profiles: [mock]
+acceptance_bindings:
+  AC-01: [test_runtime_warmup_jiuwen_loads_before_readiness]
+  AC-02: [test_runtime_warmup_smolagents_does_not_load_jiuwen]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Each variant owns its Runtime subprocess, loopback socket and temporary working directory. External configuration and sandbox coordination are controlled in the child.

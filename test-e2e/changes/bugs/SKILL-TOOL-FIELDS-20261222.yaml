@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-TOOL-FIELDS-20261222
+  change_type: bugfix
+  bug_id: BUG-SKILL-TOOL-FIELDS
+  title: Use matching Skill and Tool controls and restore selected knowledge names
+  description: Share typed controls and resolve saved knowledge scope when opening the form.
+  observed_behavior: Skill accepted raw model IDs and search strings and showed an empty selector until the drawer opened. Redacted legacy summaries hid the configuration entry.
+  expected_behavior: Select matching models and retrieval choices and show saved names without opening a drawer.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The previous selector accepted the empty placeholder instead of a saved name and never exercised typed choices.
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-072]
+    added: []
+    modified: [AGENT-EDITOR-WORKFLOWS]
+    retired: []
+  affected_cases:
+    existing: [SKILL-TOOL-CONFIG-D4-001]
+    added: []
+    modified: [SKILL-PROVIDER-EDIT-D4-001, SKILL-TOOL-CONFIG-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Isolate field types, hidden parameters and missing knowledge names.
+    behaviors:
+      - Resolve model and enumeration controls only for shared configurations.
+      - Retain saved IDs when the provider returns a partial list.
+    test_selectors:
+      - test/backend/services/test_shared_skill_tool_bindings.py
+      - frontend/tests/component/skillKnowledgeSelector.test.tsx
+      - frontend/tests/component/blockedSelectedSkills.test.tsx
+  notes: >-
+    See nexent-doc/docs/Developing/management-official-skill-tool-binding/design.md and parameter-audit.md.
+    AGENT-EDITOR-RULE-010 uses D4 mocked draft and provider routes. D2 checks numeric constraints in the Skill schema using an isolated database. Runtime and deployment behavior stay unchanged for D1, D3 and D5.

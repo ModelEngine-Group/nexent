@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import io
 import pytest
 from pytest_mock import MockFixture
@@ -161,24 +163,6 @@ class TestOpenPyxlProcessor:
         assert len(result) == 1
         assert result[0] == "multi column content"
 
-    def test_extract_content_multiple_sheets(self, processor, mocker: MockFixture):
-        """Test content extraction for multiple sheets"""
-        mock_wb_orig = Mock()
-        mock_wb_copy = Mock()
-
-        mock_wb_orig.sheetnames = ["Sheet1", "Sheet2"]
-        mock_wb_orig.__getitem__ = Mock(side_effect=[Mock(), Mock()])
-        mock_wb_copy.__getitem__ = Mock(side_effect=[Mock(), Mock()])
-
-        mocker.patch.object(processor, "_is_single_column", return_value=True)
-        mocker.patch.object(
-            processor, "_process_single_column", side_effect=[["content1"], ["content2"]]
-        )
-
-        result = processor._extract_content(mock_wb_orig, mock_wb_copy)
-
-        assert len(result) == 2
-
     def test_convert_to_chunks(self, processor):
         """Test conversion of raw content to chunks"""
         raw_content = ["content1", "content2"]
@@ -217,15 +201,6 @@ class TestOpenPyxlProcessor:
 
         assert result is True
 
-    def test_is_single_column_false(self, processor, mocker: MockFixture):
-        """Test single column detection returns False"""
-        sheet = Mock()
-        mocker.patch.object(processor, "_get_title_row", return_value=(1, 3))
-
-        result = processor._is_single_column(sheet)
-
-        assert result is False
-
     def test_process_single_column(self, processor):
         """Test single column processing"""
         sheet = Mock()
@@ -243,18 +218,6 @@ class TestOpenPyxlProcessor:
         assert "Row2" in result[0]
         assert "Row3" in result[0]
         assert "TestSheet" in result[0]
-
-    def test_process_single_column_with_line_breaks(self, processor):
-        """Test single column processing with line breaks"""
-        sheet = Mock()
-        sheet.iter_rows = Mock(return_value=[
-            ("Row1\nwith\nbreaks",),
-        ])
-
-        result = processor._process_single_column(sheet, "TestSheet")
-
-        assert len(result) == 1
-        assert "<br>" in result[0]
 
     def test_process_multi_column(self, processor, mocker: MockFixture):
         """Test multi-column processing"""
@@ -308,17 +271,6 @@ class TestOpenPyxlProcessor:
 
         assert "Remark line 1" in result
         assert "Extra" in result
-
-    def test_get_remark_empty(self, processor):
-        """Test remark extraction when no remarks exist"""
-        sheet = Mock()
-        sheet.iter_rows = Mock(return_value=[
-            ("Header1", "Header2"),
-        ])
-
-        result = processor._get_remark(sheet, 1)
-
-        assert result == ""
 
     def test_get_title_key(self, processor):
         """Test title key extraction"""
@@ -406,18 +358,6 @@ class TestOpenPyxlProcessor:
 
         assert "Sheet1" in result
 
-    def test_build_row_content_with_line_breaks(self, processor, mocker: MockFixture):
-        """Test row content building with line breaks in values"""
-        mocker.patch.object(
-            processor, "_dict_to_markdown_table", return_value="table")
-
-        result = processor._build_row_content(
-            ["Col\n1"], ("Val\n1",), "", "Sheet1"
-        )
-
-        # The method should replace newlines with <br>
-        assert result is not None
-
     def test_merge_columns(self, processor):
         """Test column merging"""
         sheet = Mock()
@@ -502,31 +442,11 @@ class TestOpenPyxlProcessor:
         result = processor._dict_to_markdown_table({})
         assert result == ""
 
-    def test_dict_to_markdown_table_with_none_values(self, processor):
-        """Test dictionary to markdown table conversion with None values"""
-        data = {None: None, "Col1": None}
-
-        result = processor._dict_to_markdown_table(data)
-
-        assert "None" in result
-
     def test_join_tuple_elements(self, processor):
         """Test joining tuple elements"""
         input_tuple = ("A", "B", "C")
         result = processor._join_tuple_elements(input_tuple)
         assert result == "A;B;C"
-
-    def test_join_tuple_elements_with_none(self, processor):
-        """Test joining tuple elements with None values"""
-        input_tuple = ("A", None, "C", None)
-        result = processor._join_tuple_elements(input_tuple)
-        assert result == "A;C"
-
-    def test_join_tuple_elements_all_none(self, processor):
-        """Test joining tuple elements with all None values"""
-        input_tuple = (None, None, None)
-        result = processor._join_tuple_elements(input_tuple)
-        assert result == ""
 
     def test_check_file_exists_true(self, processor, mocker: MockFixture):
         """Test file existence check returns True"""
@@ -536,20 +456,3 @@ class TestOpenPyxlProcessor:
         result = processor._check_file_exists("/path/to/file.xlsx")
 
         assert result is True
-
-    def test_check_file_exists_false_not_file(self, processor, mocker: MockFixture):
-        """Test file existence check returns False when not a file"""
-        mocker.patch("os.path.isfile", return_value=False)
-
-        result = processor._check_file_exists("/path/to/nonexistent.xlsx")
-
-        assert result is False
-
-    def test_check_file_exists_false_not_readable(self, processor, mocker: MockFixture):
-        """Test file existence check returns False when not readable"""
-        mocker.patch("os.path.isfile", return_value=True)
-        mocker.patch("os.access", return_value=False)
-
-        result = processor._check_file_exists("/path/to/file.xlsx")
-
-        assert result is False

@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-PRE-CALL-20261214
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-PRE-CALL-20261214
+  title: 轨迹按轮展示首次模型或工具调用之前的准备阶段
+  description: 从完整的执行记录中确定首次调用边界，归组已有准备明细，保留准备失败的原因。
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-STARTUP-FAILURE-D3-001, CHAT-TRAJECTORY-JIUWEN-IO-D3-001, CHAT-TRAJECTORY-CAPTURE-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 按首次实际调用时间确定准备区间，不受写入顺序、调用种类、失败或重试影响。
+    - 验证缺失边界、准备失败、子阶段归属和统计不变，核对前端展示及导航。
+    reason: 单元测试覆盖时间和显示边界，复用三组 D3 验证实际执行归档与读取，无需额外 D1。
+    test_selectors:
+    - test/backend/services/trajectory/test_phase_nodes.py
+    - test/backend/services/trajectory/test_snapshot_pages.py
+    - frontend/tests/component/trajectoryPhases.test.tsx
+  notes: >
+    可观测性负责，复用三个 D3 自有的临时归档、受管线程、本地 HTTP 模型和清理断言。
+    只调整读取视图，原始 OTLP、本地文件和模型工具计数保持不变。

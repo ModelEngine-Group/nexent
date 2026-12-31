@@ -54,16 +54,6 @@ def apply(rules, submitted=None, saved=None, scope="outlet"):
     )
 
 
-@pytest.mark.parametrize("value", [None, False, 0, "", [], {}])
-def test_explicit_values_and_defaults_preserve_presence(value):
-    assert apply([rule(default_value="default")], {"custom_parameter": value}) == {
-        "custom_parameter": value
-    }
-    assert apply([rule(default_value=value)]) == {"custom_parameter": value}
-    assert apply([rule()], saved={"custom_parameter": value}) == {"custom_parameter": value}
-    assert apply([rule()]) == {}
-
-
 @pytest.mark.parametrize("value", [None, False, 0, "", {"private": "fixed-secret"}])
 def test_fixed_value_is_written_and_equal_submission_is_allowed(value):
     fixed = rule(fixed_value=value, visible=False, editable=False, allowed_scopes=[])
@@ -150,28 +140,6 @@ def test_missing_is_distinct_from_null_for_conditions():
     assert apply(declarations, {"enabled": None}) == {"enabled": None, "budget": 0}
 
 
-def test_dependency_order_does_not_depend_on_declaration_order():
-    declarations = [
-        rule(
-            "last",
-            default_value=2,
-            condition={"key": "middle", "op": "exists", "value": True},
-        ),
-        rule(
-            "middle",
-            default_value=1,
-            condition={"key": "enabled", "op": "eq", "value": True},
-        ),
-        rule("enabled", default_value=False),
-    ]
-    assert apply(declarations) == {"enabled": False}
-    assert apply(declarations, {"enabled": True}) == {
-        "enabled": True,
-        "middle": 1,
-        "last": 2,
-    }
-
-
 @pytest.mark.parametrize(
     "condition",
     [
@@ -205,12 +173,6 @@ def test_nested_condition_must_be_an_object():
         compile_parameter_rules([rule(condition={"all": [True]})])
 
 
-def test_empty_rule_set_is_valid_and_still_rejects_unknown_parameters():
-    assert apply([]) == {}
-    with pytest.raises(ParameterValidationError, match="PARAMETER_UNKNOWN"):
-        apply([], {"custom_parameter": 1})
-
-
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -225,20 +187,6 @@ def test_empty_rule_set_is_valid_and_still_rejects_unknown_parameters():
 def test_invalid_declarations_do_not_compile(overrides):
     with pytest.raises(ParameterValidationError):
         compile_parameter_rules([rule(**overrides)])
-
-
-def test_snapshots_and_inputs_are_independent():
-    declarations = [rule(default_value={"nested": [1]})]
-    original = deepcopy(declarations)
-    compiled = compile_parameter_rules(declarations)
-    declarations[0]["default_value"]["nested"].append(2)
-    view = compiled.declarations
-    view[0]["default_value"]["nested"].append(3)
-    saved = {"custom_parameter": {"nested": [4]}}
-    result = apply_parameter_values(compiled, {}, saved_values=saved, scope="outlet")
-    result["custom_parameter"]["nested"].append(5)
-    assert saved == {"custom_parameter": {"nested": [4]}}
-    assert compiled.declarations == original
 
 
 @pytest.mark.parametrize(

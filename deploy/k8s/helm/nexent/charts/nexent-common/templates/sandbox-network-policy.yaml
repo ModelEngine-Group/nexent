@@ -20,6 +20,30 @@ spec:
           port: 8080
   egress:
     - to:
+        - podSelector:
+            matchLabels:
+              app: nexent-runtime
+      ports:
+        - protocol: TCP
+          port: 5014
+---
+# Select DNS Pods explicitly because some CNIs exclude Pod traffic from ipBlock.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexent-sandbox-cluster-dns
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      nexent.ai/sandbox: system
+    matchExpressions:
+      - key: nexent.ai/network
+        operator: In
+        values: [offline, online]
+  policyTypes: [Egress]
+  egress:
+    - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
@@ -31,13 +55,26 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexent-sandbox-restricted
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      nexent.ai/sandbox: system
+      nexent.ai/network: restricted
+  policyTypes: [Egress]
+  egress:
     - to:
         - podSelector:
             matchLabels:
               app: nexent-runtime
       ports:
         - protocol: TCP
-          port: 5014
+          port: 19091
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

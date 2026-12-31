@@ -6,7 +6,7 @@ import json
 import pytest
 
 from contracts.errors.exceptions import ModelOutletValidationError
-from contracts.model import ModelOutletCreateRequest
+from contracts.model.requests import ModelOutletCreateRequest
 from management.services.model.profiles import build_outlet_draft, get_model_profile_catalog
 
 

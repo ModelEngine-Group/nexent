@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import fields, is_dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator, model_validator
 
 from nexent.core.agents.contracts.context import ContextItemInput
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
@@ -159,6 +159,9 @@ class ModelConfig(BaseModel):
 
 
 class ToolConfig(BaseModel):
+    _knowledge_tool_class: type | None = PrivateAttr(default=None)
+    _prepare_skill: Callable[[str], None] | None = PrivateAttr(default=None)
+
     class_name: str = Field(description="Tool class name")
     name: Optional[str] = Field(description="Tool name")
     description: Optional[str] = Field(description="Tool description", default=None)
@@ -168,6 +171,9 @@ class ToolConfig(BaseModel):
     params: Dict[str, Any] = Field(description="Initialization parameters", default=None)
     source: str = Field(description="Tool source, can be local or mcp", default="local")
     usage: Optional[str] = Field(description="MCP server name", default=None)
+    # Raw wire name on the MCP server for MCP tools; the sanitized prompt name
+    # may differ, and lazy invocation calls the server with this raw name.
+    origin_name: Optional[str] = Field(description="Original tool name on the MCP server", default=None)
     metadata: Optional[Dict[str, Any]] = Field(description="Metadata", default=None)
     labels: Optional[List[str]] = Field(description="Tool labels for filtering", default=None)
 

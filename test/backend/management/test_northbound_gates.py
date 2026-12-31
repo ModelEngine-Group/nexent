@@ -8,13 +8,15 @@ parameter lock on file download (redirect must not pass), the multi-segment
 object name routing, and the stream pass-through exemption.
 """
 
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
-from backend.http.server.app_factory import create_app
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
+from web.server.app_factory import create_app
 
 IDENTITY = AuthenticatedIdentity("user-1", "tenant-1", kind=CredentialKind.API_KEY, token_id=42)
 
@@ -45,8 +47,8 @@ class _FakeRawBody:
 @pytest.fixture()
 def gate_client(monkeypatch):
     """A client over the real gate routers with the business lanes mocked."""
-    import management.api.northbound_gates.automations as auto_gates
-    import management.api.northbound_gates.conversations as conv_gates
+    import management.api.northbound.gates.automations as auto_gates
+    import management.api.northbound.gates.conversations as conv_gates
     from management.services.file import access as file_access
     from management.services.file import service as file_service
 
@@ -93,17 +95,17 @@ def gate_client(monkeypatch):
     )
 
     audit_calls = []
-    from management.services.monitor import audit as audit_mod
-    from management.services.permission.identity import northbound as nb_ident
+    from web.server import security_audit as audit_mod
+    from management.api.identity import dependency
 
     monkeypatch.setattr(
         audit_mod, "record_security_event", lambda *a, **k: audit_calls.append((a, k))
     )
-    monkeypatch.setattr(nb_ident, "submit_api_key_usage", lambda principal, request=None: None)
+    monkeypatch.setattr(dependency, "submit_api_key_usage", lambda principal, request=None: None)
 
     app = create_app(title="nb-gates", enable_monitoring=False)
-    from management.api.northbound_gates import nb_capability_routers
-    from management.services.permission.identity import dependency as dep
+    from management.api.northbound.gates import nb_capability_routers
+    from management.api.identity import dependency as dep
 
     for router in nb_capability_routers():
         app.include_router(router)
@@ -185,7 +187,7 @@ def test_file_download_stream_mode_bypasses_the_envelope(gate_client):
 
 def test_denied_delete_still_records_audit(gate_client, monkeypatch):
     client, audit_calls = gate_client
-    import management.api.northbound_gates.conversations as conv_gates
+    import management.api.northbound.gates.conversations as conv_gates
     from contracts.errors.exceptions import ForbiddenError
 
     async def deny(cid, uid, tenant_id=None):
@@ -211,7 +213,7 @@ def test_missing_conversation_delete_maps_to_404_not_500(gate_client, monkeypatc
     registered 404 translation. The async mock reproduces the real shape.
     """
     client, _ = gate_client
-    import management.api.northbound_gates.conversations as conv_gates
+    import management.api.northbound.gates.conversations as conv_gates
     from contracts.errors.exceptions import ConversationNotFoundError
 
     async def missing(cid, uid, tenant_id=None):
@@ -242,7 +244,7 @@ def test_file_download_gate_accepts_expires_boundaries(gate_client):
 def test_batch_delete_gate_caps_id_count(gate_client):
     """The partner contract caps one batch at NB_BATCH_DELETE_MAX_IDS ids."""
     client, audit_calls = gate_client
-    from management.api.northbound_gates.conversations import NB_BATCH_DELETE_MAX_IDS
+    from management.api.northbound.gates.conversations import NB_BATCH_DELETE_MAX_IDS
 
     oversized = list(range(1, NB_BATCH_DELETE_MAX_IDS + 2))
     response = client.post("/nb/v1/conversations/batch-delete", json={"conversation_ids": oversized})
@@ -358,15 +360,22 @@ def test_file_download_stream_closes_body_when_a_read_fails(gate_client, monkeyp
 @pytest.fixture()
 def kb_ledger(monkeypatch):
     """Drive the real storage-object resolver with a controlled ledger."""
-    from management.services.knowledge_base import storage as kb_storage
+    from management.services.file import access
 
-    monkeypatch.setattr(kb_storage, "MINIO_DEFAULT_BUCKET", "test-bucket")
+    monkeypatch.setattr("management.services.knowledge_base.source.reference.MINIO_DEFAULT_BUCKET", "test-bucket")
     state = {"ledger": None, "knowledge": None}
-    monkeypatch.setattr(
-        kb_storage, "get_storage_object_by_identity",
-        lambda bucket_name, object_name: state["ledger"],
-    )
-    monkeypatch.setattr(kb_storage, "get_knowledge_record", lambda query: state["knowledge"])
+
+    def port(key):
+        def query(dataset, request, page, *, context):
+            return SimpleNamespace(items=[state[key]] if state[key] else [], next_cursor=None)
+        return SimpleNamespace(query=query)
+
+    @contextmanager
+    def ports(actor, *, context):
+        assert (actor.user_id, actor.tenant_id) == ("user-1", "tenant-1")
+        yield port("knowledge"), port("ledger"), None
+
+    monkeypatch.setattr(access, "document_quota_ports", ports)
     return state
 
 

@@ -12,5 +12,3 @@ services:
     readiness_url: http://localhost:5014/health/ready
   northbound:
     url: http://localhost:5013
-  data_process:
-    url: http://localhost:5012

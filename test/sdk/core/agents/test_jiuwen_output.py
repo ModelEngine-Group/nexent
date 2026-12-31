@@ -129,3 +129,53 @@ def test_reused_run_info_does_not_keep_old_core_terminal(mocker):
     mocker.patch("nexent.core.agents.factory.AgentCoreFactory.create")
     _agent_run_thread(info)
     assert info.run_result is None and info.attempt_outcome=="stopped"
+
+
+def test_skill_artifact_recovery_rolls_back_partial_then_commits_new_attempt():
+    bridge, observer = make()
+    bridge.artifact_output = True
+    bridge.begin_step(None)
+    bridge.model_event(event("text_delta", delta="<skill_metadata>Truncated"))
+    bridge.model_event(event("error", error=bridge.error("JIUWEN_FINAL_OUTPUT_INVALID")))
+    bridge.recovery({"kind": "artifact_retry"})
+
+    artifact = "<final_answer><summary>Ready</summary></final_answer>"
+    bridge.begin_step(None)
+    bridge.model_event(event("text_delta", delta=artifact))
+    bridge.model_event(event("message_completed", message=AssistantMessage(
+        content_parts=[{"type": "text", "text": artifact}], finish_reason="stop",
+    )))
+    bridge.emit({"type": "answer", "payload": {"output": artifact}})
+    result = bridge.finish()
+    rows = output(observer)
+    controls = [row for row in rows if row["type"] == "model_attempt_control"]
+    rejected, accepted = controls[0]["attempt_id"], controls[2]["attempt_id"]
+
+    assert rejected != accepted
+    assert [(row["phase"], row["attempt_id"]) for row in controls] == [
+        ("begin", rejected), ("rollback", rejected), ("begin", accepted), ("commit", accepted),
+    ]
+    assert [(row["content"], row["attempt_id"]) for row in rows if row["type"] == "model_output"] == [
+        ("<skill_metadata>Truncated", rejected), (artifact, accepted),
+    ]
+    assert result.status == "completed"
+    assert result.final_content == artifact
+    assert result.final_block_ids == [accepted]
+    assert controls[-1]["sequence"] < rows[-1]["sequence"]
+    assert rows[-1]["type"] == "run_terminal"
+
+
+def test_stopping_skill_artifact_rolls_back_the_open_attempt_once():
+    bridge, observer = make()
+    bridge.artifact_output = True
+    bridge.begin_step(None)
+    bridge.model_event(event("text_delta", delta="<skill_metadata>Incomplete"))
+    result = bridge.finish("stopped")
+
+    rows = output(observer)
+    first, last = [row for row in rows if row["type"] == "model_attempt_control"]
+    assert first["phase"] == "begin" and last["phase"] == "rollback"
+    assert first["attempt_id"] == last["attempt_id"]
+    assert last["sequence"] < rows[-1]["sequence"]
+    assert result.status == "stopped" and result.final_content == ""
+    assert not any(row["type"] == "final_answer" for row in rows)

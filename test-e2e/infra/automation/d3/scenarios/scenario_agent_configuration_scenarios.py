@@ -270,9 +270,9 @@ async def _regenerate_name(identity, model_admin, *, force_failure: bool) -> Non
 
 
 async def _regenerate_name_isolated(*, force_failure: bool) -> None:
-    async with isolated_accounts(["tenant_a_admin", "tenant_a_user"]) as accounts:
+    async with isolated_accounts(["tenant_a_admin", "tenant_a_dev"]) as accounts:
         await _regenerate_name(
-            accounts["tenant_a_user"], accounts["tenant_a_admin"],
+            accounts["tenant_a_dev"], accounts["tenant_a_admin"],
             force_failure=force_failure,
         )
 
@@ -460,28 +460,8 @@ async def _relationship(identity, valid: bool) -> None:
             )
         return
 
-    async with _draft_agent(
-        identity, name_prefix="parent", retain_for_batch=True,
-        owner_case_id="API-064", registry_role="nested_pending",
-    ) as (parent_id, parent):
-        async with _draft_agent(
-            identity, name_prefix="child-a", retain_for_batch=True,
-            owner_case_id="API-064", registry_role="nested_child_a",
-        ) as (child_a_id, _):
-            async with _draft_agent(
-                identity, name_prefix="child-b", retain_for_batch=True,
-                owner_case_id="API-064", registry_role="nested_child_b",
-            ) as (child_b_id, _):
-                async with client("config", token=identity.access_token) as api:
-                    updated = await api.post(
-                        "/agent/update", json={**parent, "related_agent_ids": [child_a_id, child_b_id]},
-                    )
-                    assert_status(updated, 200)
-                    tree = await api.get(f"/agent/call_relationship/{parent_id}")
-                assert_status(tree, 200)
-                assert str(child_a_id) in tree.text and str(child_b_id) in tree.text
-                register_asset("agents", "nested_id", parent_id, owner_case_id="API-064")
-                register_asset("agents", "parallel_id", parent_id, owner_case_id="API-064")
+    from shared.factories.agent import prepare_relationship_agent
+    await prepare_relationship_agent(identity, owner="API-064")
 
 
 async def _export_import(identity) -> None:

@@ -6,7 +6,7 @@ from dataclasses import FrozenInstanceError, asdict
 
 import pytest
 
-from contracts.agent import AgentModelProjection, AgentRunContext, SystemAgentRef, WorkbenchReleaseManifest
+from contracts.agent.requests import AgentModelProjection, AgentRunContext, SystemAgentRef, WorkbenchReleaseManifest
 from contracts.constants.constants import WORKBENCH_OFFICIAL_SKILL_NAMES
 
 

@@ -9,7 +9,7 @@ Nexent 将 Web、配置管理、智能体运行、MCP、北向接口和数据处
 Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个核心层次：
 
 ### 🌐 前端层（Frontend Layer）
-- **技术栈**：Next.js + React + TypeScript
+- **技术栈** — React、React Router 和 TypeScript。Vite 构建前端，Nginx 提供静态资源。
 - **功能**：智能体生成与配置、问答交互、资源管理和多模态文件上传
 - **特性**：响应式设计、SSE 流式结果、WebSocket 语音通信和国际化（i18n）
 
@@ -22,7 +22,6 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
 | **nexent-runtime** | 5014 | 运行时 API：智能体执行、沙箱协调和流式响应 |
 | **nexent-mcp** | 5011/5015 | MCP API 与 FastMCP 服务：MCP 配置、工具发现和容器管理 |
 | **nexent-northbound** | 5013 | 北向 API：外部调用、会话管理和 A2A 接口 |
-| **nexent-data-process** | 5012 | 数据处理 API：文档解析、分块、向量化和索引 |
 
 ### 🧠 业务逻辑层（Business Logic Layer）
 后端采用清晰的分层架构：
@@ -100,7 +99,7 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
   - 预览文件和沙箱生成产物
 - **特性**：S3 兼容 API、大文件处理
 
-智能体运行时还使用独立工作区保存本次运行的输入与输出。Docker 部署通过 `nexent-agent-workspace` 卷共享工作区；Kubernetes 部署使用 `nexent-workspace` PVC。运行结束后，需保留的产物会同步到 MinIO，临时工作目录由后端清理。
+智能体运行时还使用独立工作区保存本次运行的输入与输出。Docker 部署通过宿主机目录 `${ROOT_DIR}/agent-workspace` 共享工作区；Kubernetes 部署使用 `nexent-workspace` PVC。运行结束后，需保留的产物会同步到 MinIO，临时工作目录由后端清理。
 
 ## 🔧 核心服务架构
 
@@ -206,10 +205,8 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
 │   └── MCP 工具协议、容器管理
 ├── nexent-northbound (5013)
 │   └── 外部 API、A2A 协议、合作伙伴集成
-├── nexent-data-process (5012)
-│   └── 文档处理、向量化、Celery 工作者
 ├── nexent-web (3000)
-│   └── 前端 Next.js 应用
+│   └── Nginx 提供静态页面并转发浏览器 API 请求
 ├── nexent-sandbox（按运行策略创建）
 │   └── 隔离执行模型生成的代码和 Skill 脚本
 └── 可选服务
@@ -223,7 +220,7 @@ Nexent 的软件架构遵循分层设计原则，从上到下分为以下几个�
 ```
 Docker Compose 编排：
 ├── 应用服务容器化
-├── 沙箱镜像与独立工作区卷
+├── 沙箱镜像与独立工作区
 ├── 数据库服务隔离
 ├── 网络层安全配置（bridge 网络）
 ├── 卷挂载数据持久化
@@ -255,7 +252,7 @@ Docker Compose 编排：
 
 ### 📥 用户请求流
 ```
-用户输入 → Web 前端 → nexent-config 或 nexent-northbound
+用户输入 → React 前端 → Nginx → Gateway → 业务接口
     → App 层校验 → Service 层编排
     → 数据访问（Database 层）→ PostgreSQL/Elasticsearch/Redis/MinIO
 ```
@@ -271,7 +268,7 @@ Docker Compose 编排：
 
 ### 📚 知识库处理流
 ```
-文件上传 → nexent-config → nexent-data-process
+文件上传 → Management 清洗 → AgentOS → Runtime
     → 文档解析 → 分块 → 向量化
     → Elasticsearch 索引 → 搜索就绪
 ```

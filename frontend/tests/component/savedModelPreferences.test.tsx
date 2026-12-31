@@ -2,14 +2,18 @@
 
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   ConversationModelParameters,
   ConversationModelParameterSummary,
 } from "@/components/model/ConversationModelParameters";
 import { ApiError } from "@/services/api";
-import { readModelDraft } from "@/lib/conversationModelDrafts";
+import {
+  bindModelDrafts,
+  patchModelDraft,
+  readModelDraft,
+} from "@/lib/conversationModelDrafts";
 
 const api = vi.hoisted(() => ({
   getModelOutlet: vi.fn(),
@@ -41,15 +45,19 @@ const view = () => ({
       condition: { key: "enable_thinking", op: "eq", value: true },
     },
     rule("temperature", { type: "number", minimum: 0, maximum: 2 }),
+    rule("top_p", { type: "number", minimum: 0.01, maximum: 1 }),
   ],
   issues: [],
   reasoning_status: "supported",
   output_limit: 102400,
 });
-function setup(conversationId?: number) {
+function setup(
+  conversationId?: number,
+  draftScope = "saved-default-regression"
+) {
   const props = {
     conversationId,
-    draftScope: "saved-default-regression",
+    draftScope,
     modelId: 129,
     agentDefaults: {
       enable_thinking: true,
@@ -84,7 +92,16 @@ beforeEach(() => {
   api.patchConversationModelPreferences.mockResolvedValue({});
 });
 
-it("saved normalized false hides summary and degree; enabling prefills a declared effort, never legacy auto", async () => {
+it("enables saved thinking with the service default and no implicit effort", async () => {
+  const saved = view();
+  api.getConversationModelPreferences.mockImplementation(async () =>
+    structuredClone(saved)
+  );
+  api.patchConversationModelPreferences.mockImplementation(
+    async (_conversationId, _modelId, patch) => {
+      saved.parameter_values = { ...patch.parameter_values };
+    }
+  );
   setup(766);
   const toggle = await screen.findByRole("switch");
   await waitFor(() => expect(toggle).toBeEnabled());
@@ -100,12 +117,17 @@ it("saved normalized false hides summary and degree; enabling prefills a declare
       766,
       129,
       {
-        parameter_values: { enable_thinking: true, reasoning_effort: "low" },
+        parameter_values: { enable_thinking: true },
         delete_parameters: [],
       }
     )
   );
-  expect(view().defaults.enable_thinking).toBe(false);
+  await waitFor(() =>
+    expect(
+      screen.getAllByText("modelProfile.thinkingModeOption.default")
+    ).toHaveLength(2)
+  );
+  expect(saved.defaults.enable_thinking).toBe(false);
 });
 
 it("unsaved drafts still merge local Agent values without writing or resetting preferences", async () => {
@@ -118,6 +140,24 @@ it("unsaved drafts still merge local Agent values without writing or resetting p
   expect(readModelDraft("saved-default-regression", 129)).toEqual(before);
   expect(api.getConversationModelPreferences).not.toHaveBeenCalled();
   expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
+});
+
+it("displays retained first-turn parameters without replaying them over a later edit", async () => {
+  const scope = "first-turn-parameters";
+  patchModelDraft(scope, 129, { enable_thinking: true, temperature: 0 }, []);
+  bindModelDrafts(scope, 766);
+  setup(766, scope);
+  const toggle = await screen.findByRole("switch");
+  await waitFor(() => expect(toggle).toBeEnabled());
+  expect(toggle).toBeChecked();
+  expect(api.patchConversationModelPreferences).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(api.patchConversationModelPreferences).toHaveBeenCalledWith(766, 129, {
+    parameter_values: { enable_thinking: false, temperature: 0 },
+    delete_parameters: ["reasoning_effort"],
+  });
+  expect(readModelDraft(scope, 129, 766)).toEqual({});
 });
 
 it("quick edits show the structured dependency error and retain server state", async () => {
@@ -153,8 +193,8 @@ it("advanced edits display the validation category and preserve explicit server 
   const input = await screen.findByRole("spinbutton", {
     name: "workbench.controls.temperature",
   });
-  expect(input).toHaveValue(0);
-  fireEvent.change(input, { target: { value: "0.5" } });
+  expect(input).toHaveValue("0");
+  fireEvent.input(input, { target: { value: "0.5" } });
   fireEvent.blur(input);
   await waitFor(() =>
     expect(api.patchConversationModelPreferences).toHaveBeenCalledWith(
@@ -166,8 +206,57 @@ it("advanced edits display the validation category and preserve explicit server 
   expect(
     (await screen.findAllByText("modelProfile.validation.fixed")).length
   ).toBeGreaterThan(0);
-  expect(input).toHaveValue(0.5);
+  expect(input).toHaveValue("0.5");
   const saved = await api.getConversationModelPreferences.mock.results[0].value;
   expect(saved.defaults.temperature).toBe(0);
   expect(saved.parameter_values).toEqual({});
+  api.patchConversationModelPreferences.mockResolvedValueOnce({});
+  fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+  await waitFor(() =>
+    expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(2)
+  );
+  expect(api.patchConversationModelPreferences.mock.calls[1][2]).toEqual({
+    parameter_values: { temperature: 0.5 },
+    delete_parameters: [],
+  });
+});
+
+it("preserves consecutive sampling edits while the first patch is in flight", async () => {
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => { release = resolve; });
+  const saved: Record<string, number> = {};
+  api.getConversationModelPreferences.mockImplementation(async () => ({
+    ...view(),
+    defaults: { ...view().defaults, temperature: 0.7 },
+    parameter_values: { ...saved },
+  }));
+  api.patchConversationModelPreferences.mockImplementation(async (_conversation, _model, patch) => {
+    if (Object.hasOwn(patch.parameter_values, "temperature")) await first;
+    Object.assign(saved, patch.parameter_values);
+  });
+  setup(766);
+  const advanced = await screen.findByRole("button", {
+    name: "workbench.controls.advanced",
+  });
+  await waitFor(() => expect(advanced).toBeEnabled());
+  fireEvent.click(advanced);
+  const temperature = await screen.findByRole("spinbutton", {
+    name: "workbench.controls.temperature",
+  });
+  const topP = screen.getByRole("spinbutton", { name: "Top P" });
+
+  fireEvent.input(temperature, { target: { value: "0" } });
+  fireEvent.blur(temperature);
+  await waitFor(() => expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(1));
+  expect(topP).toBeEnabled();
+  fireEvent.input(topP, { target: { value: "0.8" } });
+  fireEvent.blur(topP);
+  expect(topP).toHaveValue("0.8");
+  expect(api.patchConversationModelPreferences).toHaveBeenCalledTimes(1);
+  await act(async () => release());
+  await waitFor(() => expect(saved).toEqual({ temperature: 0, top_p: 0.8 }));
+  expect(api.patchConversationModelPreferences.mock.calls.map((call) => call[2])).toEqual([
+    { parameter_values: { temperature: 0 }, delete_parameters: [] },
+    { parameter_values: { top_p: 0.8 }, delete_parameters: [] },
+  ]);
 });

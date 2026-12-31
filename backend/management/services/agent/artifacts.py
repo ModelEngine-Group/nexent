@@ -6,8 +6,9 @@ import json
 import logging
 import os
 
-from management.db.file.attachment import _build_mcp_presigned_url, get_file_url, upload_fileobj
+from management.db.file.attachment import upload_fileobj
 from management.services.file.service import is_allowed_skill_upload_path
+from nexent.core.concurrency import run_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -48,63 +49,10 @@ def extract_skill_file_upload_payloads(content: str) -> list[dict]:
     ]
 
 
-def transform_skill_files_to_standard_format(upload_results: list[dict]) -> list[dict]:
-    """Transform skill upload results to the frontend attachment format."""
-    attachments = []
-    for result in upload_results:
-        attachment = {
-            "object_name": result.get("object_name", ""),
-            "name": result.get("file_name", result.get("name", "")),
-            "type": "file",
-            "size": result.get("file_size", result.get("size", 0)),
-            "url": result.get("url", ""),
-            "description": "",
-        }
-        if result.get("presigned_url"):
-            attachment["presigned_url"] = result["presigned_url"]
-        attachments.append(attachment)
-    return attachments
-
-
-def is_run_output_object(object_name: str | None, user_id: str, run_id: str) -> bool:
-    """Match a canonical object produced in this signed run's output prefix."""
-    if not isinstance(object_name, str) or "\\" in object_name:
-        return False
-    parts = object_name.split("/")
-    return len(parts) > 4 and parts[:4] == ["workspace", user_id.strip(), run_id, "outputs"] and all(
-        part not in ("", ".", "..") for part in parts
-    )
-
-
-def enrich_file_uploads_with_presigned_urls(
-    upload_results: list[dict],
-    expires: int = 86400,
-) -> list[dict]:
-    """Add short-lived northbound URLs to response metadata without mutating tool results."""
-    enriched_results: list[dict] = []
-    for result in upload_results:
-        enriched_result = dict(result)
-        object_name = str(result.get("object_name") or "").strip()
-        if object_name and not enriched_result.get("presigned_url"):
-            try:
-                url_result = get_file_url(object_name=object_name, expires=expires)
-                if url_result.get("success") and url_result.get("url"):
-                    enriched_result["presigned_url"] = _build_mcp_presigned_url(
-                        url_result["url"]
-                    )
-                else:
-                    logger.warning(
-                        "Failed to generate presigned URL object_name=%s error=%s",
-                        object_name,
-                        url_result.get("error"),
-                    )
-            except Exception:
-                logger.exception(
-                    "Failed to enrich file upload with presigned URL object_name=%s",
-                    object_name,
-                )
-        enriched_results.append(enriched_result)
-    return enriched_results
+def _upload_skill_file(path: str, file_name: str, prefix: str, size: int) -> dict:
+    with open(path, "rb") as file_obj:
+        return upload_fileobj(file_obj=file_obj, file_name=file_name, prefix=prefix,
+                              generate_presigned_url=False, file_size=size)
 
 
 async def process_skill_file_uploads(
@@ -150,14 +98,10 @@ async def process_skill_file_uploads(
         try:
             file_size = os.path.getsize(absolute_path)
             actual_prefix = f"skill-files/{user_id}" if user_id else "skill-files"
-            with open(absolute_path, "rb") as file_obj:
-                upload_result = upload_fileobj(
-                    file_obj=file_obj,
-                    file_name=file_name,
-                    prefix=actual_prefix,
-                    generate_presigned_url=False,
-                    file_size=file_size,
-                )
+            upload_result = await run_blocking(
+                "skill-artifact-upload", _upload_skill_file, absolute_path, file_name, actual_prefix, file_size,
+                lane="file-upload", owner="management.skill",
+            )
 
             if upload_result.get("success"):
                 upload_results.append(

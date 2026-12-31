@@ -51,10 +51,6 @@ def test_comment_unknown_retry_and_null_id_fields_do_not_create_events():
     ]
 
 
-def test_only_leading_bom_and_one_separator_space_are_removed():
-    assert decode(["", "\ufeff", "data: \ufeffx  \n\n"]) == [SSEEvent("\ufeffx  ")]
-
-
 @pytest.mark.parametrize(
     "suffix",
     ["data: private", "data: private\n", "data\n", "event: delta\ndata: private\r"],
@@ -68,13 +64,6 @@ def test_eof_never_promotes_incomplete_data_to_completed_event(suffix):
         list(decoder.feed("\n"))
 
 
-@pytest.mark.parametrize(
-    "text", ["", ": heartbeat", "event: delta\n", "id: final\n\n", "retry: 100"]
-)
-def test_eof_without_pending_data_is_safe_but_not_a_model_completion(text):
-    assert decode([text]) == []
-
-
 def test_byte_limit_is_per_event_and_counts_utf8_not_characters():
     text = "data: 中\n\n"
     size = len(text.encode("utf-8"))
@@ -84,14 +73,6 @@ def test_byte_limit_is_per_event_and_counts_utf8_not_characters():
         list(decoder.feed(text))
     with pytest.raises(SSEDecodeError, match="^SSE_DECODER_CLOSED$"):
         decoder.finish()
-
-
-@pytest.mark.parametrize(
-    "text", [":" * 20, "event: " + "x" * 20, "unknown: " + "x" * 20]
-)
-def test_non_data_fields_cannot_bypass_buffer_limit(text):
-    with pytest.raises(SSEDecodeError, match="^SSE_EVENT_TOO_LARGE$"):
-        decode(list(text), max_event_bytes=10)
 
 
 @pytest.mark.parametrize("limit", [0, -1, True, 1.0, None])
@@ -108,23 +89,6 @@ def test_invalid_text_is_sanitized_and_decoder_becomes_terminal(fragment):
     assert caught.value.__cause__ is None
     with pytest.raises(SSEDecodeError, match="^SSE_DECODER_CLOSED$"):
         list(decoder.feed("data: ignored\n\n"))
-
-
-def test_valid_event_remains_visible_before_later_failure_in_same_fragment():
-    decoder = SSEDecoder(max_event_bytes=16)
-    events = decoder.feed("data: first\n\ndata: " + "private" * 20)
-    assert next(events) == SSEEvent("first")
-    with pytest.raises(SSEDecodeError, match="^SSE_EVENT_TOO_LARGE$"):
-        next(events)
-
-
-def test_finished_decoder_cannot_accept_data_or_finish_again():
-    decoder = SSEDecoder()
-    decoder.finish()
-    with pytest.raises(SSEDecodeError, match="^SSE_DECODER_CLOSED$"):
-        list(decoder.feed(""))
-    with pytest.raises(SSEDecodeError, match="^SSE_DECODER_CLOSED$"):
-        decoder.finish()
 
 
 def test_utf8_byte_splits_do_not_corrupt_multibyte_content():

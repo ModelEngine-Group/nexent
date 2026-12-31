@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Terminal guards prevent stale work from changing another schedule occurrence."""
 
+from infrastructure.rdb import automation_execution
 import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -30,20 +31,11 @@ def terminal(monkeypatch):
 
     update_task = Mock()
     update_run = Mock(side_effect=lambda run_id, values, *a, **k: {**run, **values})
-    monkeypatch.setattr(module.agent_automation_db, "task_run_transaction", transaction)
-    monkeypatch.setattr(module.agent_automation_db, "update_task", update_task)
-    monkeypatch.setattr(module.agent_automation_db, "update_run", update_run)
+    monkeypatch.setattr(automation_execution, "task_run_transaction", transaction)
+    monkeypatch.setattr(automation_execution, "update_task", update_task)
+    monkeypatch.setattr(automation_execution, "update_run", update_run)
     return SimpleNamespace(module=module, runner=module.AgentAutomationRunner(), context=context,
                            task=task, run=run, session=session, update_task=update_task, update_run=update_run)
-
-
-@pytest.mark.parametrize("missing", ["task", "run"])
-def test_missing_terminal_parent_cannot_write(monkeypatch, terminal, missing):
-    fixture = terminal
-    setattr(fixture.context, missing, None)
-    assert fixture.runner._finish_run(fixture.run, fixture.task, "FAILED", {}) == fixture.run
-    fixture.update_run.assert_not_called()
-    fixture.update_task.assert_not_called()
 
 
 def test_losing_terminal_compare_and_set_leaves_task_unchanged(terminal):
@@ -107,7 +99,7 @@ async def test_durable_user_cancel_is_a_normal_execution_result(monkeypatch, ter
     canceled = {**fixture.run, "status": "CANCELED", "error_code": "AUTOMATION_RUN_CANCELED"}
     monkeypatch.setattr(fixture.module.agent_automation_db, "has_active_run_for_conversation", lambda *a: False)
     monkeypatch.setattr(fixture.module.agent_automation_db, "create_run", Mock(return_value=fixture.run))
-    monkeypatch.setattr(fixture.module.agent_automation_db, "get_run", Mock(return_value=canceled))
+    monkeypatch.setattr(automation_execution, "get_run", Mock(return_value=canceled))
     monkeypatch.setattr(fixture.runner, "_execute_active_run", AsyncMock(side_effect=asyncio.CancelledError()))
     stop = AsyncMock()
     monkeypatch.setattr(fixture.runner, "cancel_runtime_run", stop)

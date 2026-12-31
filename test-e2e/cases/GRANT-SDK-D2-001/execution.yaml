@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: GRANT-SDK-D2-001
+implementations:
+- framework: pytest
+  file: test_api.py
+  selector: GRANT-SDK-D2-001
+acceptance_bindings:
+  AC-01: [test_config_options]
+  AC-02: [test_config_requires_session, test_config_rejects_invalid_resource_type]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses the configured ordinary user identity and read-only requests. Context-managed HTTP clients are closed and the Case creates no resources to clean up.

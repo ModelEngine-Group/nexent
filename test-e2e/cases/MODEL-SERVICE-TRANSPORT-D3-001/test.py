@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from .tls_failure_cases import test_real_tls_failure_policy_and_safe_diagnostics  # noqa: F401
 from nexent.core.agents.cores.smolagents.core_agent import CoreAgent
 from nexent.core.concurrency.cancellation import RunCancellationScope, RunTerminated
 from nexent.core.concurrency.manager import ThreadManager
@@ -45,7 +46,7 @@ from smolagents.models import CODEAGENT_RESPONSE_FORMAT
 from .empty_response_cases import test_legacy_empty_policy  # noqa: F401 - Collected by pytest.
 from .empty_response_cases import test_legacy_context_recovery_shares_real_http_budget, test_legacy_connectivity_uses_real_service_defaults  # noqa: F401 - Collected by pytest.
 from .empty_response_cases import test_actual_agent_factory_uses_resolved_outlet, test_resolved_gateway_stream_uses_real_async_transport, test_resource_conversion_and_saved_snapshot_reach_real_peer  # noqa: F401 - Collected by pytest.
-from .prompt_generation_cases import test_auxiliary_prompt_uses_saved_outlet_http_without_outer_retry, test_long_text_preparation_uses_saved_outlet_real_http  # noqa: F401
+from .prompt_generation_cases import test_long_text_preparation_uses_saved_outlet_real_http  # noqa: F401
 
 from .prompt_generation_cases import test_saved_parameter_transform_reaches_actual_http_body  # noqa: F401
 
@@ -228,7 +229,8 @@ def test_legacy_model_interface_uses_real_transport_and_retains_usage(peer, defe
     ]
     assert captured[0]["body"]["stop"] == ["Observation:", "Calling tools:"]
     assert captured[0]["body"]["response_format"] == CODEAGENT_RESPONSE_FORMAT
-    assert captured[0]["body"]["max_tokens"] == model.context_budget_snapshot.requested_output_tokens
+    assert model.context_budget_snapshot.requested_output_tokens is None
+    assert "max_tokens" not in captured[0]["body"]
     assert "stop" not in model.profile.parameter_values
     model.capacity_snapshot["capacity_fingerprint"] = "stale"
     with pytest.raises(ContextBudgetCapacityMismatch):

@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-SKILL-MOUNT-CONFIG-20261209
+  change_type: bugfix
+  bug_id: AGENT-SKILL-MOUNT-CONFIG-20261209
+  title: Preserve configuration for Skills without a local directory
+  description: Preserve database-backed configuration metadata when there is no local Skill directory to overlay.
+  observed_behavior: Agent configuration cannot prompt for the required Exa API Key because the Skill catalog strips the stored schema.
+  expected_behavior: Skill list and detail preserve stored schema and defaults for database-backed Skills. Local YAML continues to control configuration when a local Skill directory exists.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: The existing HTTP case bypassed a configured local storage root and did not cover a missing Skill directory within that root.
+  feature_contract_changed: false
+  affected_features:
+    existing: [WB-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [WB-SKILL-SUMMARY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - The missing Skill directory preserves the stored required schema and defaults.
+    - A local Skill still overlays current YAML and clears a field whose YAML file was removed.
+    reason: Exercise filesystem conditions with isolated temporary storage and verify the existing fallback policy.
+    test_selectors:
+    - test/backend/services/test_skill_list_optimization.py::test_skill_without_local_directory_preserves_required_configuration
+    - test/backend/services/test_skill_list_optimization.py::test_overlay_freshness_missing_failure_fallback_and_shared_cache
+  notes: >-
+    The Skill mount summary design under nexent-doc-new/nexent/agent-workbench/changes/chat-workbench-resource-controls/
+    and WB-CONTROLS-RULE-007 already require configuration metadata in the mount response.
+    The D2 fixture exercises the HTTP response with a configured storage root and no local Skill directory.
+    The Agent configuration drawer already prompts for missing required values when the catalog supplies the schema.

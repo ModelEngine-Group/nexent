@@ -8,11 +8,9 @@ from unittest.mock import Mock
 
 import fakeredis
 import pytest
-from management.services.agent.replay import CompactReplay
-from runtime.sandbox_coordination import SandboxRunBusy, SandboxRunCoordinator, SandboxRunLifecycle
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
-from runtime.sandbox_stream_state import SandboxStreamState
-from runtime.sandbox_workspace import KubernetesWorkspace
+from runtime.sandbox.coordination import SandboxRunBusy, SandboxRunCoordinator, SandboxRunLifecycle
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox.workspace import KubernetesWorkspace
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 
@@ -155,59 +153,36 @@ def test_incomplete_renewal_response_cancels_once_and_retains_unknown_marker(coo
     assert coordinator.journal.read_run(lease.run_id).phase == 'TERMINAL'
 
 
-def test_state_ttl_policy_is_immutable_and_renewal_uses_shortest_interval(coordinator, monkeypatch):
-    coordinator.configure_state_ttls(3, 6, 9, 12)
-    coordinator.configure_state_ttls(3, 6, 9, 12)
-    with pytest.raises(ValueError, match='immutable'):
-        coordinator.configure_state_ttls(4, 6, 9, 12)
+@pytest.mark.parametrize('seconds, interval', [(3, 1), (60, 5)])
+def test_renewal_interval_tracks_lease_and_caps_at_five_seconds(coordinator, monkeypatch, seconds, interval):
+    coordinator.lease_seconds = seconds
     event = Mock()
     event.wait.side_effect = [False, True]
     renewal = Mock()
     monkeypatch.setattr(coordinator, 'renew_active', renewal)
     coordinator.renewal_loop(event)
-    assert all(call.args == (1,) for call in event.wait.call_args_list)
+    assert [call.args for call in event.wait.call_args_list] == [(interval,), (interval,)]
     renewal.assert_called_once()
 
 
-def test_owner_and_stream_ttls_are_renewed_together_and_completion_uses_retention(coordinator):
+def test_renewal_covers_owner_and_active_run_then_releases_only_the_run(coordinator):
+    coordinator.client = fakeredis.FakeRedis(decode_responses=True)
     coordinator.claim_owner()
     lease = coordinator.reserve('tenant', 'user', 7, 'a' * 32)
-    coordinator.configure_state_ttls(3, 6, 9, 12)
     coordinator.activate(lease)
-    pipeline = coordinator.client.pipeline.return_value
-    pipeline.execute.return_value = [1, 1]
+    owner_key = coordinator.owner_redis_key()
+    run_key = coordinator.redis_key(lease.business_key)
+    for key in (owner_key, run_key):
+        assert coordinator.client.expire(key, 5)
+
     coordinator.renew_active()
-    assert pipeline.eval.call_count == 2
-    renewal = pipeline.eval.call_args.args
-    assert renewal[1] == 7
-    assert renewal[-4:] == (3, 6, 9, 12)
+    for key in (owner_key, run_key):
+        assert 5 < coordinator.client.ttl(key) <= coordinator.lease_seconds
+
     assert coordinator.finish(lease)
-    retention = coordinator.client.eval.call_args.args
-    assert retention[1] == 6 and retention[-2:] == (lease.run_id, 9)
+    assert not coordinator.client.exists(run_key)
+    assert coordinator.client.exists(owner_key)
     assert coordinator.active_count == 0
-
-
-def test_active_lease_renews_compact_replay_until_completion(coordinator):
-    coordinator.client = fakeredis.FakeRedis(decode_responses=True)
-    state = SandboxStreamState(coordinator, run_ttl=30, stream_ttl=6, completed_ttl=9,
-                               cancel_ttl=12, max_stream_length=100)
-    lease = coordinator.reserve('tenant', 'user', 7, 'a' * 32)
-    coordinator.activate(lease)
-    ref = coordinator.reference(lease)
-    state.reset_stream('user', 7, run_ref=ref)
-    replay = CompactReplay()
-    first = 'data: {"type":"final_answer","content":"first "}\n\n'
-    state.append_stream_event('user', 7, first, run_ref=ref, replay_update=replay.append(first))
-    checkpoint_key = state.keys(ref)[2] + ':replay'
-    assert coordinator.client.expire(checkpoint_key, 1)
-    coordinator.renew_active()
-    assert coordinator.client.ttl(checkpoint_key) > 1
-
-    second = 'data: {"type":"final_answer","content":"second"}\n\n'
-    state.append_stream_event('user', 7, second, run_ref=ref, replay_update=replay.append(second))
-    assert state.read_replay_checkpoint('user', 7, run_ref=ref)['entries'][0]['content'] == 'first second'
-    assert coordinator.finish(lease)
-    assert coordinator.client.ttl(checkpoint_key) > state.stream_ttl
 
 
 @pytest.mark.parametrize('response', [-1, OSError('Redis unavailable')])

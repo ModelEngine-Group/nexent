@@ -408,49 +408,38 @@ class TestRAGFlowSearchToolInit:
 # _resolve_effective_dataset_ids
 # ---------------------------------------------------------------------------
 
-class TestResolveEffectiveDatasetIds:
-    def test_returns_configured_when_empty_string(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids("")
-        assert result == ["dataset1", "dataset2"]
+class TestRuntimeDatasetIds:
+    @pytest.mark.parametrize("inputs, expected", [
+        ({}, ["dataset1", "dataset2"]),
+        ({"index_names": []}, ["dataset1", "dataset2"]),
+        ({"dataset_ids": ""}, ["dataset1", "dataset2"]),
+        ({"dataset_ids": '["dataset2"]'}, ["dataset2"]),
+        ({"dataset_ids": "dataset2"}, ["dataset2"]),
+        ({"index_names": ["dataset2", "outside", "dataset2"]}, ["dataset2"]),
+    ])
+    def test_scope_reaches_transport(self, ragflow_tool, mocker, inputs, expected):
+        search = mocker.patch.object(ragflow_tool, "_search_ragflow", return_value={"chunks": [{"content": "hit"}]})
+        ragflow_tool.forward("query", **inputs)
+        search.assert_called_once_with("query", expected, [])
+        assert ragflow_tool.dataset_ids == ["dataset1", "dataset2"]
 
-    def test_returns_configured_when_none(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids(None)
-        assert result == ["dataset1", "dataset2"]
+    @pytest.mark.parametrize("inputs, error", [
+        ({"index_names": "dataset2"}, "array"),
+        ({"index_names": [""]}, "non-empty"),
+        ({"dataset_ids": "[malformed"}, "array"),
+        ({"index_names": ["dataset1"], "dataset_ids": "dataset2"}, "conflicts"),
+    ])
+    def test_invalid_scope_sends_no_request(self, ragflow_tool, mocker, inputs, error):
+        search = mocker.patch.object(ragflow_tool, "_search_ragflow")
+        with pytest.raises(ValueError, match=error):
+            ragflow_tool.forward("query", **inputs)
+        search.assert_not_called()
 
-    def test_returns_configured_when_empty_list(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids([])
-        assert result == ["dataset1", "dataset2"]
+    def test_scope_outside_binding_sends_no_request(self, ragflow_tool, mocker):
+        search = mocker.patch.object(ragflow_tool, "_search_ragflow")
+        assert "No requested knowledge bases" in ragflow_tool.forward("query", index_names=["outside"])
+        search.assert_not_called()
 
-    def test_override_with_json_string(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids('["ds3", "ds4"]')
-        assert result == ["ds3", "ds4"]
-
-    def test_override_with_list(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids(["ds5", "ds6"])
-        assert result == ["ds5", "ds6"]
-
-    def test_override_with_single_non_json_string(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids("single_dataset")
-        assert result == ["single_dataset"]
-
-    def test_non_bracket_string_treated_as_single_dataset(self, ragflow_tool: RAGFlowSearchTool):
-        """A string that doesn't start with '[' is treated as a single dataset ID."""
-        result = ragflow_tool._resolve_effective_dataset_ids("{invalid}")
-        assert result == ["{invalid}"]
-
-    def test_fallback_on_invalid_json_array(self, ragflow_tool: RAGFlowSearchTool):
-        """A string starting with '[' but containing invalid JSON falls back to configured datasets."""
-        result = ragflow_tool._resolve_effective_dataset_ids("[invalid]")
-        assert result == ["dataset1", "dataset2"]
-
-    def test_list_items_converted_to_strings(self, ragflow_tool: RAGFlowSearchTool):
-        result = ragflow_tool._resolve_effective_dataset_ids([123, 456])
-        assert result == ["123", "456"]
-
-
-# ---------------------------------------------------------------------------
-# _parse_doc_ids
-# ---------------------------------------------------------------------------
 
 class TestParseDocIds:
     def test_returns_empty_for_empty_string(self):
@@ -789,7 +778,7 @@ class TestForward:
     def test_forward_with_dataset_override(self, ragflow_tool: RAGFlowSearchTool):
         self._setup_success_flow(ragflow_tool)
 
-        ragflow_tool.forward("test query", dataset_ids='["ds_override"]')
+        ragflow_tool.forward("test query", dataset_ids='["dataset2"]')
 
         call_json = ragflow_tool._mock_http_client.post.call_args[1]["json"]
-        assert call_json["dataset_ids"] == ["ds_override"]
+        assert call_json["dataset_ids"] == ["dataset2"]

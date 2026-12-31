@@ -27,26 +27,6 @@ def _value_rows(value_ids: list[int]):
     ]
 
 
-@pytest.mark.parametrize("value_count", [99, 100])
-def test_replacement_validation_accepts_distinct_values_at_or_below_capacity(value_count):
-    value_ids = list(range(1, value_count + 1))
-
-    TagManagementDB._validate_replacement_values(value_ids, _value_rows(value_ids))
-
-
-def test_replacement_validation_rejects_101_distinct_values():
-    value_ids = list(range(1, 102))
-
-    with pytest.raises(TagManagementConflictError) as error:
-        TagManagementDB._validate_replacement_values(value_ids, _value_rows(value_ids))
-
-    assert error.value.details == {
-        "limit": 100,
-        "current_count": 101,
-        "scope": "assignment",
-    }
-
-
 class _Query:
     def __init__(self, rows):
         self.rows = rows

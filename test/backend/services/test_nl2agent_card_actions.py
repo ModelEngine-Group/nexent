@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.nl2agent_resources import RequirementEdit, ResourceCardAction
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from contracts.nl2agent.resources import RequirementEdit, ResourceCardAction
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -17,7 +18,7 @@ def boundary(mocker):
     scope = ResourceScope("tenant", "user", 42, "7", "next")
     state = {"conversation_id": "7", "run_id": "previous", "version": 2, "purpose": "generate",
              "card": {"id": "card", "subtype": "requirement_resources"}, "requirements": {}}
-    mocker.patch.object(flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
+    mocker.patch.object(shared_flow, "read_resource_state", new=AsyncMock(side_effect=lambda _: deepcopy(state)))
 
     async def update(_scope, change):
         result = change(deepcopy(state))
@@ -25,11 +26,11 @@ def boundary(mocker):
         state.update(result)
         return deepcopy(state)
 
-    mocker.patch.object(flow, "_authorized_batch_result", new=AsyncMock(return_value={}))
-    write = mocker.patch.object(flow, "update_resource_state", new=AsyncMock(side_effect=update))
+    mocker.patch.object(shared_flow, "_authorized_batch_result", new=AsyncMock(return_value={}))
+    write = mocker.patch.object(shared_flow, "update_resource_state", new=AsyncMock(side_effect=update))
     rows = [{"requirement_id": "r1", "query": "Weather", "required": True,
              "covered_resources": [{"candidate_ref": "tool:9"}]}]
-    mocker.patch.object(flow, "coverage_rows", return_value=rows)
+    mocker.patch.object(shared_flow, "coverage_rows", return_value=rows)
     bound = mocker.patch.object(flow.legacy, "_load_verified_nl2agent_state", new=AsyncMock(return_value=(
         {}, [{"resource_type": "tool", "resource_id": 9}],
     )))
@@ -138,4 +139,4 @@ async def test_confirmation_requires_requirement_edits(boundary):
 
 def test_unknown_requirement_edit_cannot_create_an_arbitrary_server_id():
     with pytest.raises(ResourceStateError, match="unknown_requirement"):
-        flow.apply_requirement_edits({"requirements": {}}, [RequirementEdit(requirement_id="forged", query="Weather")])
+        shared_flow.apply_requirement_edits({"requirements": {}}, [RequirementEdit(requirement_id="forged", query="Weather")])

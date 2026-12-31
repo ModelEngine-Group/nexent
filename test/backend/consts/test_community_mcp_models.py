@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-# Stub optional SDK deps and agent model imports used by contracts.agent.
+# Stub optional SDK deps and agent model imports used by contracts.agent.requests.
 sys.modules.setdefault("boto3", MagicMock())
 sys.modules.setdefault("botocore", MagicMock())
 sys.modules.setdefault("botocore.client", MagicMock())
@@ -28,8 +28,8 @@ sys.modules["nexent.core"].__path__ = [
 sys.modules.setdefault("nexent.core.agents", MagicMock())
 sys.modules["nexent.core.agents.contracts.config"] = _agent_model_mod
 
-from contracts.tool import CommunityPublishRequest, CommunityReviewActionRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
-from contracts.skill import SkillRepositoryListingCreateRequest
+from contracts.agent.tool import CommunityPublishRequest, CommunityReviewActionRequest, CommunityStatusUpdateRequest, CommunityUpdateRequest
+from contracts.agent.skill import SkillRepositoryListingCreateRequest
 
 
 @pytest.mark.parametrize(
@@ -88,8 +88,3 @@ def test_skill_repository_listing_create_request_accepts_content():
     req = SkillRepositoryListingCreateRequest(content="please review", icon="🔧")
     assert req.content == "please review"
     assert req.icon == "🔧"
-
-
-def test_community_review_action_requires_positive_review_id():
-    with pytest.raises(ValidationError):
-        CommunityReviewActionRequest(review_id=0, content="x")

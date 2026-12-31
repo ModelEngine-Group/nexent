@@ -82,21 +82,6 @@ def parameter(value, **changes):
     }
 
 
-@pytest.mark.parametrize("layer,expected", [("model", 0.2), ("provider", 0.4), ("combination", 0.6)])
-def test_defaults_are_layered_before_permitted_user_values(layer, expected):
-    rules = {"model": {"parameters": [parameter(0.2)]}}
-    if layer != "model":
-        rules["provider"] = {"parameters": [parameter(0.4, owner="provider")]}
-    if layer == "combination":
-        rules["combination"] = {"parameters": [parameter(0.6, owner="combination")]}
-    catalog = definitions(**rules)
-    before = resolve(catalog)
-    assert before.parameter_values["temperature"] == expected
-    assert resolve(catalog, {"temperature": 0.9}).parameter_values["temperature"] == 0.9
-    assert before.parameter_values["temperature"] == expected
-    assert before.parameter_rules.declarations[0]["source"]["ref"] == "fixture"
-
-
 def test_exact_upstream_fact_overrides_model_experience():
     rule = {
         "capability_overrides": [

@@ -649,13 +649,13 @@ export default function AgentEditor() {
   const currentAgentId = useAgentStore((state) => state.currentAgentId);
   const reset = useAgentStore((state) => state.reset);
   const [isVersionManageOpen, setIsVersionManageOpen] = useState(false);
-  const isReturningRef = useRef(false);
+  const [isReturning, setIsReturning] = useState(false);
   const { agentInfo, refetch: refetchAgentInfo } = useAgentInfo(currentAgentId);
   const { isLoading: isDraftLoading, error: draftLoadError } =
     useAgentEditorDraft(requestedAgentId);
 
   useEffect(() => {
-    if (isReturningRef.current) return;
+    if (isReturning) return;
 
     if (!isValidAgentId) {
       router.replace(`/${locale}/agents`);
@@ -665,11 +665,38 @@ export default function AgentEditor() {
       message.error(draftLoadErrorMessage(draftLoadError, t, i18n));
       router.replace(`/${locale}/agents`);
     }
-  }, [draftLoadError, isValidAgentId, locale, message, router, t, i18n]);
+  }, [
+    draftLoadError,
+    isReturning,
+    isValidAgentId,
+    locale,
+    message,
+    router,
+    t,
+    i18n,
+  ]);
+
+  useEffect(() => {
+    if (!isReturning) return;
+
+    // Let the editor unmount before clearing the Agent ID used as the assistant key.
+    reset();
+    if (
+      canReturnToAgentEditorReferrer(
+        window.history.length,
+        document.referrer,
+        window.location.origin
+      )
+    ) {
+      router.back();
+    } else {
+      router.replace(`/${locale}/agents`);
+    }
+  }, [isReturning, locale, reset, router]);
 
   if (!isValidAgentId) return null;
 
-  if (isDraftLoading || draftLoadError) {
+  if (isReturning || isDraftLoading || draftLoadError) {
     return (
       <div
         className="flex h-full items-center justify-center gap-3"
@@ -688,21 +715,7 @@ export default function AgentEditor() {
           <AgentSetupContent
             agentInfo={agentInfo}
             refetchAgentInfo={refetchAgentInfo}
-            onBack={() => {
-              isReturningRef.current = true;
-              reset();
-              if (
-                canReturnToAgentEditorReferrer(
-                  window.history.length,
-                  document.referrer,
-                  window.location.origin
-                )
-              ) {
-                router.back();
-              } else {
-                router.replace(`/${locale}/agents`);
-              }
-            }}
+            onBack={() => setIsReturning(true)}
             onManageVersions={() => setIsVersionManageOpen(true)}
           />
         </Nl2AgentFlowProvider>

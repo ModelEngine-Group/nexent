@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyValues } from "./latencyMonitoring";
 import type { AgentTokenUsage } from "./agentMonitoring";
 import type { MonitoringDateScope, MonitoringPublication } from "./operations";
 
@@ -45,6 +46,7 @@ export interface ModelListRequest {
 }
 
 export interface ModelMonitoringRow {
+  latency_percentiles?: LatencyValues | null;
   tenant_id: string;
   model_id: number;
   model_name?: string | null;

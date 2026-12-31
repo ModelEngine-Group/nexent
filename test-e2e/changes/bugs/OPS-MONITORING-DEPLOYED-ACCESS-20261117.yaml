@@ -26,4 +26,4 @@ change:
     decision: strengthen
     behaviors: [Exercise the full year and legacy refresh targets, Check the proxy routing and neighboring paths, Check Helm service references with or without trajectory, Verify Gateway session exposure and signed Ops identity with role and tenant restrictions, Preserve legacy monitoring persistence across the backend package split]
     reason: Existing tests covered short refresh targets and the trajectory proxy but lacked these model monitoring deployment cases.
-    test_selectors: [test/backend/ops/test_monitoring_api.py, test/backend/ops/test_trajectory_proxy.py, test/backend/deploy/test_ops_chart.py, test/backend/gateway/test_model_monitoring.py, test/sdk/core/model_service/test_monitoring_persistence.py, frontend/tests/apiProxyRouting.test.mjs]
+    test_selectors: [test/backend/ops/test_monitoring_api.py, test/backend/gateway/test_ops_trajectory.py, test/backend/deploy/test_ops_chart.py, test/backend/gateway/test_model_monitoring.py, test/sdk/core/model_service/test_monitoring_persistence.py, frontend/tests/apiProxyRouting.test.mjs]

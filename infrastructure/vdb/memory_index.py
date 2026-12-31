@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from nexent.memory.embedding_model import EmbeddingModelInfo
 from nexent.memory.models import MemoryLayer
@@ -145,6 +145,13 @@ class MemoryIndexService:
             )
             return False
 
+    def update_record_status(self, memory_id: int, index_name: str, status: str) -> None:
+        """Update lifecycle metadata on an indexed record without re-embedding."""
+        try:
+            self.vdb_core.update_chunk(index_name, str(memory_id), {"metadata": {"status": status}})
+        except Exception:
+            logger.exception("update_record_status failed for %s", memory_id)
+
     def delete_record(self, memory_id: int, index_name: str) -> bool:
         """Remove a single memory document from ES."""
         try:
@@ -166,6 +173,7 @@ class MemoryIndexService:
         user_id: str,
         agent_id: Optional[str] = None,
         conversation_id: Optional[str] = None,
+        eligible_ids: Optional[Sequence[int]] = None,
         top_k: int = 5,
         hybrid: bool = False,
         query_text: Optional[str] = None,
@@ -185,12 +193,12 @@ class MemoryIndexService:
                 as record metadata but intentionally does not restrict agent
                 memory retrieval because agent memory is shared across the
                 user's conversations with the same agent.
+            eligible_ids: IDs authorized by PostgreSQL before ranking.
             top_k: Maximum number of hits to return.
             hybrid: When ``True``, delegate to
                 :py:meth:`ElasticSearchCore.hybrid_search` so fuzzy
                 (BM25) and semantic (kNN) scores are blended. Requires a query text.
-                When ``False`` (the default), behaviour is bit-for-bit
-                identical to the previous release: a single kNN query.
+                When ``False`` (the default), use a single kNN query.
             query_text: Raw user query, required when ``hybrid=True`` so the
                 fuzzy branch has something to score against.
             weight_accurate: Weight of the fuzzy (BM25) branch in the hybrid
@@ -208,7 +216,7 @@ class MemoryIndexService:
             ``metadata.tenant_id`` would never match. We therefore query
             the auto-generated ``.keyword`` sub-field for exact equality.
         """
-        if not index_name or not embedding:
+        if not index_name or not embedding or (eligible_ids is not None and not eligible_ids):
             return []
 
         isolation_filter = self._build_isolation_filter(
@@ -216,6 +224,8 @@ class MemoryIndexService:
             user_id=user_id,
             agent_id=agent_id,
         )
+        if eligible_ids is not None:
+            isolation_filter.append({"ids": {"values": [str(memory_id) for memory_id in eligible_ids]}})
 
         if hybrid:
             if not query_text:

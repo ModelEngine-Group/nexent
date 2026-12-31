@@ -37,8 +37,8 @@ case:
       记录清理、计量 charge 释放。
   - order: 3
     action: 调用文档删除 API，scope=source_only，检查返回 status、deleted_es_count、deleted_minio、source_available 及 cancelled_tasks。
-    expected: 非法 scope 或 source_only 作用于非终态文档：抛出明确 ValueError，消息含 Invalid scope 或 Cannot delete source file while document
-      is in state，不产生半写入或跨租户泄露。
+    expected: 非法 scope 抛出 ValueError，消息为 Unsupported document deletion scope；source_only 作用于非终态文档时抛出消息含
+      Cannot delete source file before processing is completed 的 ValueError；不产生半写入或跨租户泄露。
   - order: 4
     action: 另上传一个文档并处理至 COMPLETED，调用 scope=full，检查 ES 文档、MinIO 源文件、Redis 记录、PG lifecycle 记录的清理及生命周期硬删除和计量释放。
     expected: 删除开始前安装 PG tombstone（DELETE_REQUESTED）与 Redis fence；取消并 revoke 已记录 Celery 任务；返回体含 cancelled_tasks 计数字段。
@@ -61,7 +61,8 @@ case:
     保留。
   - scope=full：返回 status=success，deleted_es_count>0，deleted_minio=true，lifecycle_deleted=true，PG lifecycle 记录硬删除、Redis 记录清理、计量
     charge 释放。
-  - 非法 scope 或 source_only 作用于非终态文档：抛出明确 ValueError，消息含 Invalid scope 或 Cannot delete source file while document is in state，不产生半写入或跨租户泄露。
+  - 非法 scope 抛出 ValueError，消息为 Unsupported document deletion scope；source_only 作用于非终态文档时抛出消息含 Cannot delete
+    source file before processing is completed 的 ValueError；不产生半写入或跨租户泄露。
   - 删除开始前安装 PG tombstone（DELETE_REQUESTED）与 Redis fence；取消并 revoke 已记录 Celery 任务；返回体含 cancelled_tasks 计数字段。
   - 外部清理失败或 fence 未清：首轮返回 status=pending、deletion_pending=true、lifecycle_status=DELETE_REQUESTED，后台重试最终完成 lifecycle 硬删除与 fence
     清理（lifecycle_deleted=true）。
@@ -79,12 +80,13 @@ case:
     保留。
   - scope=full：返回 status=success，deleted_es_count>0，deleted_minio=true，lifecycle_deleted=true，PG lifecycle 记录硬删除、Redis 记录清理、计量
     charge 释放。
-  - 非法 scope 或 source_only 作用于非终态文档：抛出明确 ValueError，消息含 Invalid scope 或 Cannot delete source file while document is in state，不产生半写入或跨租户泄露。
+  - 非法 scope 抛出 ValueError，消息为 Unsupported document deletion scope；source_only 作用于非终态文档时抛出消息含 Cannot delete
+    source file before processing is completed 的 ValueError；不产生半写入或跨租户泄露。
   - 删除开始前安装 PG tombstone（DELETE_REQUESTED）与 Redis fence；取消并 revoke 已记录 Celery 任务；返回体含 cancelled_tasks 计数字段。
   - 外部清理失败或 fence 未清：首轮返回 status=pending、deletion_pending=true、lifecycle_status=DELETE_REQUESTED，后台重试最终完成 lifecycle 硬删除与 fence
     清理（lifecycle_deleted=true）。
   - 父任务链未终态：返回 pending（等待 Celery 任务停止），父任务链进入终态后由后台重试完成清理。
   - 关键状态在 API 返回、PG、Redis、ES、MinIO 及后续读取保持一致；日志无明文凭据。
   cleanup:
-  - 仅清理本用例注册的知识库；收到 409/060109 时有界等待处理中任务收口再删除，其他错误立即报告，删除成功后更新资产注册表；保留主失败及独立清理证据，不吞掉清理异常。
+  - 仅清理本用例注册的知识库；DELETE 返回 202 时按 knowledge_id 轮询 deletion 状态直至 success 并记录证据；收到 409/060109 时有界等待处理中任务收口再删除，其他错误立即报告，删除成功后更新资产注册表；保留主失败及独立清理证据，不吞掉清理异常。
   - pytest JUnit/XML、HTTP 请求/响应记录、PG lifecycle 状态快照、Redis fence/task 快照、失败堆栈与日志。

@@ -19,6 +19,19 @@ journey("PW-AGENT-02", async (context) => {
   const guardrailPattern = `D4_FORBIDDEN_${token}`;
   const marker = "NX-92831";
   const agents = new AgentPage(page);
+  let guardrailUnsupported = false;
+  const openGuardrail = async () => {
+    const section = page.getByTestId("agent-config-card-guardrail");
+    const toggle = section.getByRole("button", { name: /安全护栏/ });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    return section;
+  };
+  const checkUnsupportedGuardrail = async () => {
+    const section = await openGuardrail();
+    await expect(section.getByRole("switch")).toBeDisabled();
+    await expect(section.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+    await expect(section.getByText("当前 Jiuwen 内核暂不支持安全护栏", { exact: true })).toBeVisible();
+  };
   let mainAgent = "";
   let collaborator = "";
   let knowledgeName = "";
@@ -66,6 +79,13 @@ journey("PW-AGENT-02", async (context) => {
         return `selected published internal collaborator ${collaborator} with its visible version; no external A2A discovery was used`;
       },
       async () => {
+        const deployment = await page.request.get("/api/tenant_config/deployment_version");
+        expect(deployment.ok()).toBe(true);
+        guardrailUnsupported = (await deployment.json()).agent_core === "jiuwen";
+        if (guardrailUnsupported) {
+          await checkUnsupportedGuardrail();
+          return "Jiuwen explicitly disables guardrails for the fresh draft";
+        }
         await agents.ensureGuardrailRule(guardrailPattern);
         return `enabled Guardrail and persisted a stable non-triggering regex ${guardrailPattern}`;
       },
@@ -91,6 +111,8 @@ journey("PW-AGENT-02", async (context) => {
         await agents.openAdvanced();
         await agents.openSection("协作智能体管理");
         await expect(page.getByText(collaborator, { exact: true }).first()).toBeVisible();
+        if (guardrailUnsupported) await checkUnsupportedGuardrail();
+        else await expect((await openGuardrail()).getByPlaceholder("如 \\d{17}[\\dXx]").first()).toHaveValue(guardrailPattern);
         await agents.openBasic();
         await agents.openSection("知识库管理");
         await expect(page.getByText(knowledgeName, { exact: true }).first()).toBeVisible();
@@ -104,6 +126,8 @@ journey("PW-AGENT-02", async (context) => {
       async () => {
         await agents.openAdvanced();
         await expect(page.getByText(collaborator, { exact: true }).first()).toBeVisible();
+        if (guardrailUnsupported) await checkUnsupportedGuardrail();
+        else await expect((await openGuardrail()).getByPlaceholder("如 \\d{17}[\\dXx]").first()).toHaveValue(guardrailPattern);
         await agents.openBasic();
         await expect(page.getByText(knowledgeName, { exact: true }).first()).toBeVisible();
         return "all Advanced modules used product autosave and survived refresh";

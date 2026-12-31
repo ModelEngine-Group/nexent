@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-GRANT-GROUPS-20261225
+  change_type: bugfix
+  bug_id: SKILL-GRANT-GROUPS-20261225
+  title: 统一技能创建和编辑时可选的租户用户组
+  description: 手动创建、文件导入和对话创建共用当前租户的用户组树，保留原有授权管理权限。
+  observed_behavior: 开发者在创建技能时只能选自己加入的组，创建后编辑同一技能时却能选租户内的其他组。
+  expected_behavior: 创建者可以授权给本租户的其他组，未选择时仍不授予任何组权限。已有技能的授权仍限创建者和具备全部范围权限的用户管理。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 原组件测试将创建者未加入的组视为不可见，未验证提交同租户其他组的授权。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [GRANT-UI-D4-001], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/skillCreateModal.test.tsx
+    - frontend/tests/component/skillChatEditor.test.tsx
+    behaviors:
+    - 验证手动创建、文件导入和对话创建可选择未加入的租户用户组，并仅提交勾选的组及各自权限。
+    - 未选择用户组时不产生隐式授权，保留编辑时的授权管理限制。
+    reason: 组件测试使用真实授权表格，核对用户组选择和保存请求。后端租户校验和授权管理逻辑未变。
+  notes: 对照 GRANT-UI-RULE-004、GROUP-TREE-API-RULE-001 和 GRANT-SDK-RULE-018。复用 GRANT-UI-D4-001 已有技能授权流程，非成员组的选择和提交由组件测试覆盖。

@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { describe, expect, it } from "vitest";
 import { createFinalAnswerProjection } from "../../../frontend/lib/finalAnswerProjection";
 import { createReasoningAccumulator } from "../../../frontend/lib/reasoningAccumulator";
@@ -122,5 +124,52 @@ describe("FAF-D1-002 answer projection", () => {
       answer_phase: "complete",
     });
     expect(parts.map((part) => part.text)).toEqual(["Accepted"]);
+  });
+
+  it("discards only the superseded step's unconfirmed answer", () => {
+    const parts: any[] = [];
+    const thoughts = createReasoningAccumulator(parts);
+    const answers = createFinalAnswerProjection(parts);
+    const candidate = {
+      type: "final_answer",
+      content: "Rejected",
+      step_id: "old",
+      answer_phase: "delta" as const,
+    };
+    answers.apply(candidate);
+    answers.apply({
+      ...candidate,
+      invocation_id: "sibling",
+      content: "Sibling",
+    });
+    answers.recordStep({
+      ...candidate,
+      type: "step_count",
+      content: "Old step",
+    });
+    expect(parts.map((part) => part.text)).toEqual(["Rejected", "Sibling"]);
+
+    answers.recordStep({
+      type: "step_count",
+      content: "Retry",
+      step_id: "new",
+    });
+    thoughts.append("Retry thought");
+    answers.apply({
+      type: "final_answer",
+      content: "Accepted",
+      step_id: "new",
+      answer_phase: "complete",
+    });
+    answers.recordStep({
+      type: "step_count",
+      content: "Later",
+      step_id: "later",
+    });
+    expect(parts.map((part) => part.text)).toEqual([
+      "Sibling",
+      "Retry thought",
+      "Accepted",
+    ]);
   });
 });

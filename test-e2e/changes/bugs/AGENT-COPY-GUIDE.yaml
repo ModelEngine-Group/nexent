@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-COPY-GUIDE
+  change_type: bugfix
+  bug_id: AGENT-COPY-GUIDE
+  title: Preserve the greeting and example questions when copying an Agent
+  description: Include both conversation guide fields in the create request shared by the card and table copy menus.
+  observed_behavior: Copy reported success but omitted both fields even when the source draft contained them.
+  expected_behavior: Each copy keeps the saved greeting and example questions in order. The source stays unchanged.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The copy journey checked names and availability without setting or reading back either conversation guide field.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-043]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [PW-AGENT-COPY-01]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Check the serialized create request for a saved greeting and ordered questions from both list views.
+    - Preserve independent empty values and retain copy failure feedback when a write fails.
+    reason: The frontend assembles the payload. Existing backend contracts already accept both fields and cannot detect their omission by the UI.
+    test_selectors:
+    - frontend/tests/component/agentConfigActions.test.tsx
+    - frontend/tests/component/agentCopyToolGrant.test.tsx
+  notes: >-
+    See nexent-doc/docs/Developing/agt-agent-copy-guide/design.md. No existing copy SPEC was found.
+    PW-AGENT-COPY-01 owns the source and both copies and deletes them after the journey.
+    Repository template imports and file imports use separate paths.

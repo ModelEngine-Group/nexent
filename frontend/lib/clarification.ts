@@ -10,6 +10,9 @@ import type {
   PersistedClarificationResponse,
 } from "../types/clarification";
 
+import type { ReviewPlan } from "@/types/planning";
+import { matchReviewPlan } from "./planning";
+
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const identifier = (value: unknown): value is string =>
@@ -219,7 +222,8 @@ export function appendClarificationPart(
   content: unknown,
   unitIndex?: number,
   completed?: boolean,
-  response?: PersistedClarificationResponse
+  response?: PersistedClarificationResponse,
+  plan?: ReviewPlan
 ): boolean {
   const form = parseClarification(content);
   if (!form) return false;
@@ -229,7 +233,12 @@ export function appendClarificationPart(
       part.name === "clarification" &&
       (part.data as ClarificationMessageData)?.unitIndex === unitIndex
   );
-  const data: ClarificationMessageData = { form, unitIndex, completed };
+  const data: ClarificationMessageData = {
+    form,
+    unitIndex,
+    completed,
+    ...(matchReviewPlan(form, plan) ? { plan } : {}),
+  };
   if (
     response &&
     response.unit_index === unitIndex &&
@@ -300,7 +309,23 @@ export function isClarificationFallback(
     (part) =>
       part.type === "data" &&
       part.name === "clarification" &&
-      renderQuestionText((part.data as ClarificationMessageData).form) ===
-        content
+      (() => {
+        const data = part.data as ClarificationMessageData;
+        const questions = renderQuestionText(data.form);
+        const plan = data.plan;
+        const fallback = plan
+          ? [
+              plan.title,
+              "",
+              ...plan.steps.map(
+                (step, index) =>
+                  `${index + 1}. ${step.title}: ${step.description}`
+              ),
+            ].join("\n") +
+            "\n\n" +
+            questions
+          : questions;
+        return fallback === content;
+      })()
   );
 }

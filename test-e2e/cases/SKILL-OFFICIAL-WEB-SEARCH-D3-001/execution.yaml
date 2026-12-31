@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: SKILL-OFFICIAL-WEB-SEARCH-D3-001
+timeout_seconds: 240
+implementations:
+- framework: pytest
+  file: test_runtime.py
+  selector: test_
+acceptance_bindings:
+  AC-EXA-WIRE: [test_exa_search_uses_published_tool_config]
+  AC-LINKUP-WIRE: [test_linkup_search_uses_published_tool_config]
+  AC-WORKBENCH-WIRE: [test_exa_search_uses_published_tool_config, test_linkup_search_uses_published_tool_config]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The Skill ownership case owns its PostgreSQL schema, temporary Skill directory and loopback model, search and AgentOS listeners. It uses the disposable PostgreSQL and Redis connections supplied by the runner and no deployed search provider.

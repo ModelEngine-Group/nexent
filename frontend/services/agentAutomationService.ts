@@ -1,5 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { API_ENDPOINTS, ApiError } from "./api";
 import { fetchWithAuth, getAuthHeaders } from "@/lib/auth";
+import type { ApiMessage } from "@/types/conversation";
 import type {
   AgentAutomationPage,
   AgentAutomationRun,
@@ -35,7 +38,8 @@ async function readResponse<T>(response: Response): Promise<T> {
   throw new ApiError(
     detail.code ?? data.code ?? response.status,
     detail.message ??
-      (typeof data.message === "string" ? data.message : response.statusText)
+      (typeof data.message === "string" ? data.message : response.statusText),
+    detail.details ?? data.details
   );
 }
 
@@ -130,6 +134,14 @@ export const agentAutomationService = {
       }
     );
     return readResponse<AgentAutomationRun>(response);
+  },
+
+  async runResult(runId: number): Promise<ApiMessage | null> {
+    const response = await fetch(
+      API_ENDPOINTS.agentAutomation.runResult(runId),
+      { headers: getAuthHeaders() }
+    );
+    return readResponse<ApiMessage | null>(response);
   },
 
   async deleteRun(runId: number): Promise<boolean> {

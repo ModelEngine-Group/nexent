@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Analyze Audio Tool
 
@@ -29,16 +31,7 @@ class AnalyzeAudioTool(Tool):
 
     name = "analyze_audio"
     skip_forward_signature_validation = True
-    description = (
-        "This tool uses the configured video understanding model to understand audio based on your query and then returns an audio analysis result.\n"
-        "It is used to understand and analyze one audio file, with sources supporting S3 URLs (s3://bucket/key or /bucket/key), "
-        "HTTP, and HTTPS URLs.\n"
-        "Use this tool when you want to retrieve information contained in audio and provide the audio URL and your query."
-    )
-    description_zh = (
-        "使用视频理解模型，根据你的问题理解音频，并返回音频分析结果。"
-        "可用于理解和分析一个音频文件，支持 S3 URL（s3://bucket/key 或 /bucket/key）、HTTP 和 HTTPS URL。"
-    )
+    description = ""
 
     inputs = {
         "audio_url": {

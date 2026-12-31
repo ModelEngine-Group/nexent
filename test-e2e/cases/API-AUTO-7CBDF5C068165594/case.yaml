@@ -14,20 +14,21 @@ case:
   objective: 验证普通对话与北向对话入口完整保留运行时过载和排队超时的 HTTP 响应。
   preconditions:
   - 通过进程内 ASGI 挂载当前 Management 对话与北向路由，提供受控身份及运行时错误响应。
+  - 通过进程内 ASGI 挂载 Gateway 直接转发的 Runtime 路由，提供受控身份和线程池拒绝。
   - 设置仓库外的 NEXENT_TEST_HOME。不需要外部服务、模型、测试账号或持久化资源。
   test_data:
-    runtime_errors: RUNTIME_CAPACITY_FULL and RUNTIME_QUEUE_TIMEOUT
+    runtime_errors: THREAD_POOL_CAPACITY_FULL and THREAD_POOL_QUEUE_TIMEOUT
   steps:
   - order: 1
     action: 在进程内 ASGI 应用执行实际的两个 Management HTTP 路由。
     expected: 四个场景均返回 HTTP 429 TOO_MANY_REQUESTS，而非 500。
   - order: 2
     action: 向 POST /agent/run 发送请求，在运行时调用边界注入容量已满响应，检查 HTTP 状态、JSON 和 Retry-After。
-    expected: RuntimeCapacityExceededError 场景响应体 code=RUNTIME_CAPACITY_FULL、message="Agent runtime is at capacity."、retryable=true，Retry-After
+    expected: RuntimeCapacityExceededError 场景响应体 code=THREAD_POOL_CAPACITY_FULL、message="The thread pool is at capacity."、retryable=true，Retry-After
       头为 "1"。
   - order: 3
     action: 向 POST /agent/run 发送请求，在运行时调用边界注入排队超时响应，检查同样的字段。
-    expected: RuntimeQueueTimeoutError 场景响应体 code=RUNTIME_QUEUE_TIMEOUT、message="Agent runtime queue wait timed out."、retryable=true，Retry-After
+    expected: RuntimeQueueTimeoutError 场景响应体 code=THREAD_POOL_QUEUE_TIMEOUT、message="Thread pool queue wait timed out."、retryable=true，Retry-After
       头等于 RuntimeQueueTimeoutError.retry_after_seconds 的字符串值。
   - order: 4
     action: 对当前北向入口 POST /nb/v1/chat/run 重复容量和排队超时场景。
@@ -35,19 +36,43 @@ case:
   - order: 5
     action: 断言各响应状态码为 429、响应体契约字段与 Retry-After 头正确，且未落入 500 兜底（响应体不是 "Agent run error."/"Agent run error." 的通用 detail）。
     expected: 响应体为标准 JSON，无 "Agent run error."/"Agent run error." 的 500 通用 detail。
+  - order: 6
+    action: 分别向 Runtime 的普通会话及北向入口提交请求，在准备阶段注入线程池容量拒绝和排队超时。
+    expected: 两个入口都返回 HTTP 429、retryable=true 和 Retry-After 头，满载与排队超时分别返回各自的错误码。
+  - order: 7
+    action: 在受信任的 AgentOS 回放和查询接口注入线程池拒绝和排队超时。
+    expected: 两个接口均返回 HTTP 429、各自的错误码和 Retry-After，并保留 run ID。
+  - order: 8
+    action: 在受信任的 AgentOS 回放接口开始异步跟读时，注入 Redis 连接池耗尽错误。
+    expected: SSE 返回可重试的 AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE，说明 Redis 异步连接不可用。
   expected_results:
   - 四个场景均返回 HTTP 429 TOO_MANY_REQUESTS，而非 500。
-  - RuntimeCapacityExceededError 场景响应体 code=RUNTIME_CAPACITY_FULL、message="Agent runtime is at capacity."、retryable=true，Retry-After
+  - RuntimeCapacityExceededError 场景响应体 code=THREAD_POOL_CAPACITY_FULL、message="The thread pool is at capacity."、retryable=true，Retry-After
     头为 "1"。
-  - RuntimeQueueTimeoutError 场景响应体 code=RUNTIME_QUEUE_TIMEOUT、message="Agent runtime queue wait timed out."、retryable=true，Retry-After
+  - RuntimeQueueTimeoutError 场景响应体 code=THREAD_POOL_QUEUE_TIMEOUT、message="Thread pool queue wait timed out."、retryable=true，Retry-After
     头等于 RuntimeQueueTimeoutError.retry_after_seconds 的字符串值。
   - 响应体为标准 JSON，无 "Agent run error."/"Agent run error." 的 500 通用 detail。
+  - Runtime 两个直接入口都将准备阶段的线程池拒绝和排队超时映射为可重试的 429。
+  - AgentOS 回放和查询接口返回可重试的 429 和当前 run ID。
+  - Redis 异步连接池耗尽时通过 SSE 返回明确的连接错误。
   forbidden_side_effects: []
   acceptance:
   - id: AC-01
     description: Both supported conversation routes preserve the capacity and queue-timeout HTTP responses.
     steps: [1, 2, 3, 4, 5]
     expected_results: [1, 2, 3, 4]
+  - id: AC-02
+    description: Runtime direct entry points map thread capacity rejection during preparation to a retryable HTTP response.
+    steps: [6]
+    expected_results: [5]
+  - id: AC-03
+    description: Signed AgentOS replay and inspect expose the same runtime thread overload contract.
+    steps: [7]
+    expected_results: [6]
+  - id: AC-04
+    description: The AgentOS follow stream distinguishes asynchronous Redis connection failure from thread pool rejection.
+    steps: [8]
+    expected_results: [7]
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
@@ -55,12 +80,14 @@ case:
   contract:
     protocol: HTTP API
     request_expectations:
+    - Runtime 直接入口分别注入准备阶段线程池满载和排队超时。
     - 对 POST /agent/run 和 POST /nb/v1/chat/run 各注入一次容量已满和一次排队超时响应。
     - 断言各响应状态码为 429、响应体契约字段与 Retry-After 头正确，且未落入 500 兜底（响应体不是 "Agent run error."/"Agent run error." 的通用 detail）。
     response_expectations:
+    - Runtime 直接入口返回可重试的 429，满载返回 THREAD_POOL_CAPACITY_FULL，排队超时返回 THREAD_POOL_QUEUE_TIMEOUT。
     - 四个场景均返回 HTTP 429 TOO_MANY_REQUESTS，而非 500。
-    - RuntimeCapacityExceededError 场景响应体 code=RUNTIME_CAPACITY_FULL、message="Agent runtime is at capacity."、retryable=true，Retry-After
+    - RuntimeCapacityExceededError 场景响应体 code=THREAD_POOL_CAPACITY_FULL、message="The thread pool is at capacity."、retryable=true，Retry-After
       头为 "1"。
-    - RuntimeQueueTimeoutError 场景响应体 code=RUNTIME_QUEUE_TIMEOUT、message="Agent runtime queue wait timed out."、retryable=true，Retry-After
+    - RuntimeQueueTimeoutError 场景响应体 code=THREAD_POOL_QUEUE_TIMEOUT、message="Thread pool queue wait timed out."、retryable=true，Retry-After
       头等于 RuntimeQueueTimeoutError.retry_after_seconds 的字符串值。
     - 响应体为标准 JSON，无 "Agent run error."/"Agent run error." 的 500 通用 detail。

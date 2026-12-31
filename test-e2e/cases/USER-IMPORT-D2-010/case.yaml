@@ -1,0 +1,74 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: USER-IMPORT-D2-010
+  feature_id: USER-IMPORT
+  business_rule_ids:
+  - USER-IMPORT-RULE-003
+  - USER-IMPORT-RULE-004
+  - USER-IMPORT-RULE-005
+  - USER-IMPORT-RULE-007
+  - USER-IMPORT-RULE-010
+  - USER-IMPORT-RULE-011
+  - USER-IMPORT-RULE-012
+  - USER-IMPORT-RULE-013
+  - USER-IMPORT-RULE-014
+  - USER-IMPORT-RULE-016
+  title: Atomic tenant import and temporary password export
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Atomic tenant import and temporary password export.
+  preconditions:
+  - Synthetic tenant and administrator in a disposable PostgreSQL database.
+  test_data:
+    profile: Owned workbook fixtures and tenant-local accounts.
+  steps:
+  - order: 1
+    action: "Submit approved new and existing rows using explicit or generated passwords."
+    expected: "The batch creates and updates the intended accounts. Blank update roles or groups leave existing values in place, and existing passwords are unchanged."
+  - order: 2
+    action: "Download a successful result twice, close another result, and expire a result."
+    expected: "The first export has the specified five columns and new credentials. Repeated, closed, and expired exports reveal no credentials."
+  - order: 3
+    action: "Submit with a held tenant operation lock, after a preview dependency changes, without a remaining administrator, and with an injected late write failure."
+    expected: "The unauthorized batch changes are rejected. The transaction rolls back any earlier account and membership updates."
+  - order: 4
+    action: Import both row orders for replacing the only member of a full group, then try a batch whose final membership exceeds capacity.
+    expected: Both orders commit identical memberships. An over-capacity batch returns the group member limit and preserves the original accounts and memberships.
+  expected_results: &results
+  - "The batch creates and updates the intended accounts. Blank update roles or groups leave existing values in place, and existing passwords are unchanged."
+  - "The first export has the specified five columns and new credentials. Repeated, closed, and expired exports reveal no credentials."
+  - "The unauthorized batch changes are rejected. The transaction rolls back any earlier account and membership updates."
+  - Both row orders commit the allowed swap. An over-capacity batch leaves memberships and accounts unchanged.
+  forbidden_side_effects:
+  - Existing accounts and data outside the synthetic fixture, and existing password values, stay unchanged.
+  acceptance:
+  - id: AC-01
+    description: "The batch creates and updates the intended accounts. Blank update roles or groups leave existing values in place, and existing passwords are unchanged."
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: "The first export has the specified five columns and new credentials. Repeated, closed, and expired exports reveal no credentials."
+    steps: [2]
+    expected_results: [2]
+  - id: AC-03
+    description: "The unauthorized batch changes are rejected. The transaction rolls back any earlier account and membership updates."
+    steps: [3]
+    expected_results: [3]
+  - id: AC-04
+    description: Group capacity is independent of Excel row order and any excess rolls back atomically.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1]
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - "Submit approved new and existing rows using explicit or generated passwords."
+    - "Download a successful result twice, close another result, and expire a result."
+    - "Submit with a held tenant operation lock, after a preview dependency changes, without a remaining administrator, and with an injected late write failure."
+    - Execute a full-group swap in either row order and attempt a batch that exceeds group capacity.
+    response_expectations: *results

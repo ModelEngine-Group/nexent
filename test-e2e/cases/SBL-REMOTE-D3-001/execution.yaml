@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: SBL-REMOTE-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_native_mcp_checks_isolation_before_transport
+    profiles: [mock]
+timeout_seconds: 120
+notes: Self-contained loopback server and run-owned MCP workers. No deployed provider or credentials needed.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_native_mcp_checks_isolation_before_transport]

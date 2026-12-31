@@ -4,6 +4,7 @@
 
 import json
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -44,7 +45,9 @@ NON_RETRIEVAL_PAYLOAD = {"status": "ok", "installed": ["alpha", "beta"], "note":
 
 
 def make_tool(observer=None, raw_result=None):
-    client = Mock(call_tool=AsyncMock(return_value=raw_result))
+    client = Mock(
+        owner=SimpleNamespace(_require_remote_isolation=False), call_tool=AsyncMock(return_value=raw_result),
+    )
     card = McpToolCard(name="datacenter_search", server_name="fixture", input_params={
         "type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"],
     })

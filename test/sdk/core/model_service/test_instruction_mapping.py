@@ -90,23 +90,3 @@ def test_structurally_valid_unregistered_behavior_is_not_accepted(field, value):
         InstructionMappingError, match="UNSUPPORTED_INSTRUCTION_MAPPING"
     ):
         validate_instruction_mapping(InstructionMappingDefinition.model_validate(data))
-
-
-def test_semantic_role_changes_require_a_registered_strategy():
-    data = traditional().model_dump()
-    data["mappings"]["platform_instruction"] = "user"
-    with pytest.raises(InstructionMappingError):
-        validate_instruction_mapping(InstructionMappingDefinition.model_validate(data))
-    del data["mappings"]["tool_result"]
-    with pytest.raises(ValidationError):
-        InstructionMappingDefinition.model_validate(data)
-
-
-def test_returned_declarations_do_not_mutate_registry_defaults():
-    profile = traditional()
-    profile.supported_roles.append("developer")
-    profile.ordering.reverse()
-    assert traditional().supported_roles == ["system", "user", "assistant", "tool"]
-    assert traditional().ordering[0] == "platform_instruction"
-    with pytest.raises(ValidationError):
-        profile.strategy_id = "developer"

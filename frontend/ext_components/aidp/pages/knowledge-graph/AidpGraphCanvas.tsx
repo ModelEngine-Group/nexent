@@ -1,0 +1,605 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+"use client";
+
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { Button, Tooltip } from "antd";
+import {
+  CompressOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined,
+} from "@ant-design/icons";
+
+import type {
+  AidpGraphEdge,
+  AidpGraphNode,
+} from "@/ext_components/aidp/shared/types/graph";
+
+import GraphEdgeLayer from "./GraphEdgeLayer";
+import GraphMarks from "./GraphMarks";
+import type { EdgeRoute } from "./utils/graphRouting";
+import { closestGraphMark } from "./utils/graphHitTest";
+import type { GraphLayout } from "./utils/graphLayout";
+
+const MIN_SCALE = 0.04;
+const MAX_SCALE = 4;
+const FIT_PADDING = 32;
+
+const EDGE_COLOR = "#94A3B8";
+const EDGE_SELECTED_COLOR = "#0067D1";
+
+export interface AidpGraphSelection {
+  kind: "node" | "edge";
+  id: string;
+}
+
+interface ViewTransform {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+interface AidpGraphCanvasProps {
+  layout: GraphLayout;
+  nodes: AidpGraphNode[];
+  edges: AidpGraphEdge[];
+  selection: AidpGraphSelection | null;
+  onSelectNode: (node: AidpGraphNode) => void;
+  onSelectEdge: (edge: AidpGraphEdge) => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  /** Viewport space covered by floating panels/toolbars, in CSS pixels. */
+  insets: { left: number; right: number; top: number; bottom: number };
+  routes: EdgeRoute[];
+  /** Fill colour per node for the selected colour dimension. */
+  nodeColors: Record<string, string>;
+  labels: {
+    zoomIn: string;
+    zoomOut: string;
+    fit: string;
+    fullscreen: string;
+    exitFullscreen: string;
+    canvasLabel: string;
+  };
+}
+
+/**
+ * Real canvas-style SVG viewport.
+ *
+ * The SVG is only the viewport; the graph lives in a much larger world and is
+ * transformed by `translate(tx ty) scale(scale)`. Wheel zoom is registered as a
+ * non-passive listener so it zooms the graph instead of the browser page, and
+ * the focused canvas consumes +/-/0/arrow keys. Dragging the background pans.
+ */
+const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
+  layout,
+  nodes,
+  edges,
+  selection,
+  onSelectNode,
+  onSelectEdge,
+  isFullscreen,
+  onToggleFullscreen,
+  insets,
+  routes,
+  nodeColors,
+  labels,
+}) => {
+  const svgId = React.useId();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    tx: number;
+    ty: number;
+  } | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [view, setView] = useState<ViewTransform>({
+    scale: 1,
+    tx: 0,
+    ty: 0,
+  });
+  const tipRef = useRef<HTMLDivElement>(null);
+  const hideTip = useCallback(() => {
+    if (tipRef.current) tipRef.current.hidden = true;
+  }, []);
+  const [autoFit, setAutoFit] = useState(true);
+  const [ready, setReady] = useState(false);
+  const dragFrame = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+    },
+    []
+  );
+
+  const markUserInteraction = useCallback(() => {
+    hideTip();
+    setAutoFit(false);
+  }, [hideTip]);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      setViewport({ width: rect.width, height: rect.height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const clampScale = useCallback(
+    (value: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, value)),
+    []
+  );
+
+  const zoomAt = useCallback(
+    (viewportX: number, viewportY: number, factor: number) => {
+      setAutoFit(false);
+      setView((current) => {
+        const scale = clampScale(current.scale * factor);
+        const worldX = (viewportX - current.tx) / current.scale;
+        const worldY = (viewportY - current.ty) / current.scale;
+        return {
+          scale,
+          tx: viewportX - worldX * scale,
+          ty: viewportY - worldY * scale,
+        };
+      });
+    },
+    [clampScale]
+  );
+
+  const fitView = useCallback(() => {
+    if (nodes.length === 0 || viewport.width <= 0 || viewport.height <= 0) {
+      return;
+    }
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const node of nodes) {
+      const point = layout.positions[node.id];
+      if (!point) continue;
+      const radius = layout.radius[node.id] || 14;
+      minX = Math.min(minX, point.x - radius);
+      maxX = Math.max(maxX, point.x + radius);
+      minY = Math.min(minY, point.y - radius);
+      maxY = Math.max(maxY, point.y + radius);
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) return;
+    // Include bends and loops outside the node bounds when fitting a scene.
+    for (const { start, segments } of routes) {
+      let p = start;
+      for (const { control, end } of segments) {
+        const x = (p.x + 2 * control.x + end.x) / 4,
+          y = (p.y + 2 * control.y + end.y) / 4;
+        minX = Math.min(minX, x, p.x, end.x);
+        maxX = Math.max(maxX, x, p.x, end.x);
+        minY = Math.min(minY, y, p.y, end.y);
+        maxY = Math.max(maxY, y, p.y, end.y);
+        p = end;
+      }
+    }
+    const contentWidth = Math.max(1, maxX - minX);
+    const contentHeight = Math.max(1, maxY - minY);
+    const rightInset = insets.right;
+    const availableWidth = Math.max(
+      120,
+      viewport.width - insets.left - rightInset - FIT_PADDING * 2
+    );
+    const availableHeight = Math.max(
+      120,
+      viewport.height - insets.top - insets.bottom - FIT_PADDING * 2
+    );
+    const scale = clampScale(
+      Math.min(availableWidth / contentWidth, availableHeight / contentHeight)
+    );
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const viewCenterX =
+      insets.left + (viewport.width - insets.left - rightInset) / 2;
+    const viewCenterY =
+      insets.top + (viewport.height - insets.top - insets.bottom) / 2;
+    setReady(true);
+    setAutoFit(true);
+    setView({
+      scale,
+      tx: viewCenterX - centerX * scale,
+      ty: viewCenterY - centerY * scale,
+    });
+  }, [
+    clampScale,
+    insets.bottom,
+    insets.left,
+    insets.right,
+    insets.top,
+    layout.positions,
+    layout.radius,
+    nodes,
+    routes,
+    viewport,
+  ]);
+
+  useEffect(() => {
+    if (!autoFit) return;
+    const frame = requestAnimationFrame(fitView);
+    return () => cancelAnimationFrame(frame);
+  }, [autoFit, fitView]);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    let frame: number | null = null;
+    let factor = 1,
+      x = 0,
+      y = 0;
+    const handleWheel = (event: WheelEvent) => {
+      // Keep the browser/OS from scrolling or zooming the page: this wheel is
+      // a graph zoom gesture whenever the pointer is over the canvas.
+      markUserInteraction();
+      event.preventDefault();
+      event.stopPropagation();
+      x = event.clientX;
+      y = event.clientY;
+      factor *= event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        const rect = element.getBoundingClientRect();
+        zoomAt(x - rect.left, y - rect.top, factor);
+        frame = null;
+        factor = 1;
+      });
+    };
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", handleWheel);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [markUserInteraction, zoomAt]);
+
+  const handleKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key.startsWith("Arrow")) markUserInteraction();
+      const centerX = viewport.width / 2;
+      const centerY = viewport.height / 2;
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomAt(centerX, centerY, 1.2);
+        return;
+      }
+      if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        zoomAt(centerX, centerY, 1 / 1.2);
+        return;
+      }
+      if (event.key === "0") {
+        event.preventDefault();
+        fitView();
+        return;
+      }
+      const panStep = 60;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setView((current) => ({ ...current, tx: current.tx + panStep }));
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setView((current) => ({ ...current, tx: current.tx - panStep }));
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setView((current) => ({ ...current, ty: current.ty + panStep }));
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setView((current) => ({ ...current, ty: current.ty - panStep }));
+      }
+    },
+    [fitView, markUserInteraction, viewport.height, viewport.width, zoomAt]
+  );
+
+  const handleBackgroundPointerDown = useCallback(
+    (event: React.PointerEvent<SVGRectElement>) => {
+      hideTip();
+      containerRef.current?.focus();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        tx: view.tx,
+        ty: view.ty,
+      };
+    },
+    [hideTip, view.tx, view.ty]
+  );
+
+  const handleBackgroundPointerMove = useCallback(
+    (event: React.PointerEvent<SVGRectElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      markUserInteraction();
+      const tx = drag.tx + event.clientX - drag.startX;
+      const ty = drag.ty + event.clientY - drag.startY;
+      if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+      dragFrame.current = requestAnimationFrame(() => {
+        dragFrame.current = null;
+        setView((current) => ({ ...current, tx, ty }));
+      });
+    },
+    [markUserInteraction]
+  );
+
+  const handleBackgroundPointerUp = useCallback(
+    (event: React.PointerEvent<SVGRectElement>) => {
+      if (dragRef.current?.pointerId === event.pointerId) {
+        dragRef.current = null;
+      }
+    },
+    []
+  );
+
+  const [labelScale, setLabelScale] = useState(1);
+  useEffect(() => {
+    // Labels move with the scene while zooming. Repack when the gesture settles.
+    const timer = window.setTimeout(() => setLabelScale(view.scale), 85);
+    return () => window.clearTimeout(timer);
+  }, [view.scale]);
+  const byNode = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes]
+  );
+  const byEdge = useMemo(
+    () => new Map(edges.map((edge) => [edge.id, edge])),
+    [edges]
+  );
+  const { focused, active } = useMemo(() => {
+    const focused = new Set<string>();
+    if (
+      !selection ||
+      !(selection.kind === "node" ? byNode : byEdge).has(selection.id)
+    )
+      return { focused, active: null };
+    const active = new Set<string>();
+    if (selection.kind === "node") focused.add(selection.id);
+    for (const edge of edges) {
+      if (
+        selection.kind === "edge"
+          ? selection.id === edge.id
+          : selection.id === edge.source || selection.id === edge.target
+      ) {
+        active.add(edge.id);
+        focused.add(edge.source);
+        focused.add(edge.target);
+      }
+    }
+    return { focused, active };
+  }, [edges, selection, byNode, byEdge]);
+  const dense = routes.length >= 500 || nodes.length >= 400;
+  const bounds = useMemo(
+    () =>
+      autoFit
+        ? {
+            left: insets.left - view.tx,
+            right: viewport.width - insets.right - view.tx,
+            top: insets.top - view.ty,
+            bottom: viewport.height - insets.bottom - view.ty,
+          }
+        : undefined,
+    [autoFit, insets, view.tx, view.ty, viewport.width, viewport.height]
+  );
+  const showTip = (event: React.PointerEvent<SVGSVGElement>) => {
+    const tip = tipRef.current;
+    const mark = closestGraphMark(event);
+    if (!tip || !mark || dragRef.current) {
+      hideTip();
+      return;
+    }
+    if (!tip.hidden && tip.textContent === mark.dataset.graphName) return;
+    tip.textContent = mark.dataset.graphName || "";
+    tip.hidden = false;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left,
+      y = event.clientY - rect.top;
+    tip.style.left =
+      Math.max(4, Math.min(x + 12, rect.width - tip.offsetWidth - 4)) + "px";
+    tip.style.top =
+      Math.max(
+        4,
+        y + tip.offsetHeight + 20 > rect.height
+          ? y - tip.offsetHeight - 12
+          : y + 14
+      ) + "px";
+  };
+  useEffect(() => {
+    hideTip();
+  }, [nodes, edges, hideTip, view]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative h-full w-full touch-none overflow-hidden bg-[#F8FAFD] outline-none"
+      style={{ visibility: ready ? "visible" : "hidden" }}
+      tabIndex={0}
+      role="application"
+      aria-label={labels.canvasLabel}
+      onKeyDown={handleKeyDown}
+    >
+      {dense && (
+        <GraphEdgeLayer
+          routes={routes}
+          selected={selection?.kind === "edge" ? selection.id : undefined}
+          active={active}
+          view={view}
+          viewport={viewport}
+        />
+      )}
+      <svg
+        className="relative h-full w-full select-none"
+        onPointerMove={showTip}
+        onPointerLeave={hideTip}
+        onClick={(event) => {
+          const mark = closestGraphMark(event);
+          if (!mark) return;
+          hideTip();
+          const node = byNode.get(mark.dataset.node || "");
+          const edge = byEdge.get(mark.dataset.edge || "");
+          if (node) onSelectNode(node);
+          if (edge) onSelectEdge(edge);
+        }}
+        width={viewport.width}
+        height={viewport.height}
+        viewBox={`0 0 ${viewport.width} ${viewport.height}`}
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label={labels.canvasLabel}
+      >
+        <defs>
+          <pattern
+            id={svgId + "-grid"}
+            patternUnits="userSpaceOnUse"
+            width="48"
+            height="48"
+          >
+            <circle cx="1.2" cy="1.2" r="1.2" fill="#DCE3ED" />
+          </pattern>
+          <marker
+            id={svgId + "-arrow"}
+            markerUnits="userSpaceOnUse"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth={Math.max(6, 5 / labelScale)}
+            markerHeight={Math.max(6, 5 / labelScale)}
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 0 L 10 5 L 0 10 z" fill={EDGE_COLOR} />
+          </marker>
+          <marker
+            id={svgId + "-arrow-selected"}
+            markerUnits="userSpaceOnUse"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth={Math.max(6, 5 / labelScale)}
+            markerHeight={Math.max(6, 5 / labelScale)}
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 0 L 10 5 L 0 10 z" fill={EDGE_SELECTED_COLOR} />
+          </marker>
+        </defs>
+
+        {/* The background lives in viewport space; the grid is drawn in world
+            space so it visibly pans and zooms with the graph. */}
+        <rect
+          x={0}
+          y={0}
+          width={viewport.width}
+          height={viewport.height}
+          fill={dense ? "transparent" : "#F8FAFD"}
+          onPointerDown={handleBackgroundPointerDown}
+          onPointerMove={handleBackgroundPointerMove}
+          onPointerUp={handleBackgroundPointerUp}
+          onPointerCancel={handleBackgroundPointerUp}
+          className="cursor-grab active:cursor-grabbing"
+        />
+
+        <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
+          <rect
+            x={0}
+            y={0}
+            width={layout.width}
+            height={layout.height}
+            fill={"url(#" + svgId + "-grid)"}
+            pointerEvents="none"
+          />
+
+          <GraphMarks
+            svgId={svgId}
+            nodes={nodes}
+            routes={routes}
+            layout={layout}
+            labelScale={labelScale}
+            selection={selection}
+            focused={focused}
+            active={active}
+            nodeColors={nodeColors}
+            dense={dense}
+            bounds={bounds}
+          />
+        </g>
+      </svg>
+      <div
+        ref={tipRef}
+        hidden
+        role="tooltip"
+        className="pointer-events-none absolute z-40 max-w-[min(400px,90%)] whitespace-pre-wrap break-words rounded-md bg-slate-900/95 px-3 py-2 text-xs leading-5 text-white shadow-lg"
+        style={{ overflowWrap: "anywhere" }}
+      />
+
+      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-lg border border-gray-200 bg-white/95 p-1 shadow-lg backdrop-blur">
+        <span className="px-1 text-[10px] tabular-nums text-gray-500">
+          {Math.round(view.scale * 100)}%
+        </span>
+        <Tooltip title={labels.fit} placement="top">
+          <Button
+            type="text"
+            size="small"
+            aria-label={labels.fit}
+            icon={<CompressOutlined />}
+            onClick={fitView}
+          />
+        </Tooltip>
+        <Tooltip
+          title={isFullscreen ? labels.exitFullscreen : labels.fullscreen}
+          placement="top"
+        >
+          <Button
+            type="text"
+            size="small"
+            aria-label={
+              isFullscreen ? labels.exitFullscreen : labels.fullscreen
+            }
+            icon={
+              isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />
+            }
+            onClick={onToggleFullscreen}
+          />
+        </Tooltip>
+        <span className="h-5 w-px bg-gray-200" />
+        <Tooltip title={labels.zoomIn} placement="top">
+          <Button
+            type="text"
+            size="small"
+            aria-label={labels.zoomIn}
+            icon={<ZoomInOutlined />}
+            onClick={() => zoomAt(viewport.width / 2, viewport.height / 2, 1.2)}
+          />
+        </Tooltip>
+        <Tooltip title={labels.zoomOut} placement="top">
+          <Button
+            type="text"
+            size="small"
+            aria-label={labels.zoomOut}
+            icon={<ZoomOutOutlined />}
+            onClick={() =>
+              zoomAt(viewport.width / 2, viewport.height / 2, 1 / 1.2)
+            }
+          />
+        </Tooltip>
+      </div>
+    </div>
+  );
+};
+
+export default AidpGraphCanvas;

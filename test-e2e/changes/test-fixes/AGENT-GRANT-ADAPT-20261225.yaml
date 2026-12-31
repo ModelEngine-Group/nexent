@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-GRANT-ADAPT-20261225
+  change_type: test-fix
+  title: Align Agent editor and NL2Agent test fixtures with resource grants
+  description: >-
+    Return a private grant for editor reads. Exercise the action and draft access
+    checks separately from conditional collaborator writes. Verify the tenant-wide
+    view grant after saving configuration and filter MCP candidates by caller grants
+    before Elasticsearch, including the unavailable permission source.
+  affected_features:
+    existing:
+    - AGENT-COLLABORATOR-VERSIONS
+    - AGENT-CORE-CONFIG
+    - AGENT-EDITOR-WORKFLOWS
+    - F-045
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGENT-COLLABORATOR-VERSIONS-D2-001
+    - AGENT-CORE-UI-D4-001
+    - AGENT-EDITOR-D4-001
+    - AGENT-EDITOR-D4-003
+    - AGENT-EDITOR-D4-004
+    - AGENT-EDITOR-D4-005
+    - AGENT-EDITOR-D4-007
+    - AGENT-KNOWLEDGE-RETRIEVAL-D4-001
+    - NL2A-CONFIG-D3-001
+    - NL2A-COVERAGE-D3-001
+    - RESOURCE-CONFIG-JOURNEY-D4-001
+    - SKILL-PROVIDER-EDIT-D4-001
+    - SKILL-TOOL-CONFIG-D4-001
+    retired: []

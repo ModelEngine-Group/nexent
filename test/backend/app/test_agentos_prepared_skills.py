@@ -2,30 +2,37 @@
 
 import asyncio
 import json
+from tools.snapshot import compiler as agent_snapshot
+
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 
-from contracts.agentos import AgentRunReference, PreparedEvaluationRun
+from agentos.protocol import AgentRunReference, PreparedEvaluationRun
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import SnapshotCompilationError
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest.fixture
 def skill_snapshot(mocker, tmp_path):
-    from infrastructure import skill_execution
-    from runtime.agentos import prepared_skills
+    from tools.skill import execution as skill_execution
+    from runtime.agentos.prepared import skills as prepared_skills
 
     skills = tmp_path / "skills"
     directory = skills / "tenant-a" / "summarize"
@@ -41,10 +48,10 @@ def skill_snapshot(mocker, tmp_path):
 
     row = {"instance_id": 23, "name": "summarize", "description": "Summarize",
            "config": {"value": "tenant-secret-value"}}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[row])
+    mocker.patch("tools.snapshot.compiler.read_bound_skills", return_value=[row])
     runtime_read = mocker.patch.object(prepared_skills, "read_bound_skills", return_value=[row])
     model = model_record(model_id=11)
-    mocker.patch.object(evaluation_snapshot, "get_model_records", return_value=[model])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[model])
     stub_resolved_model_catalog(mocker, model)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=model)
     binding = create_model_config_from_record(model)
@@ -68,7 +75,7 @@ def skill_snapshot(mocker, tmp_path):
 ])
 def test_evaluation_skill_snapshot_authorizes_and_pins_local_files(skill_snapshot, change, status):
     agent, binding, directory, row, runtime_read = skill_snapshot
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -119,12 +126,12 @@ def test_evaluation_skill_snapshot_authorizes_and_pins_local_files(skill_snapsho
 def test_evaluation_skill_snapshot_uses_bound_skill_id_for_regular_agent(skill_snapshot, mocker):
     agent, binding, _, row, _ = skill_snapshot
     bound = {**row, "skill_id": 53}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[bound])
+    mocker.patch("tools.snapshot.compiler.read_bound_skills", return_value=[bound])
     for tool in agent.tools:
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
 
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -138,9 +145,10 @@ def test_evaluation_skill_snapshot_uses_bound_skill_id_for_regular_agent(skill_s
 def test_export_refuses_unrecognized_skill_tool_parameters(skill_snapshot, tool_index, key, value):
     agent, binding, *_ = skill_snapshot
     agent.tools[tool_index].params[key] = value
-    assert evaluation_snapshot.export_snapshot(
-        agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
-    ) is None
+    with pytest.raises(SnapshotCompilationError):
+        evaluation_snapshot.compile_snapshot(
+            agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
+        )
 
 
 @pytest.mark.parametrize("tool_name", ["run_skill_script", "read_skill_md", "read_skill_config"])
@@ -175,7 +183,7 @@ def test_published_skill_export_rejects_extra_parameters_with_valid_authorizatio
 def test_published_skill_export_rejects_reordered_authorization(skill_snapshot, mocker, tool_name):
     agent, binding, _, row, _ = skill_snapshot
     other = {"instance_id": 24, "name": "another-skill", "description": "Another", "config": {}}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[row, other])
+    mocker.patch("tools.snapshot.compiler.read_bound_skills", return_value=[row, other])
     agent.context_items.append({"id": "skill:another-skill", "type": "skill",
                                 "content": {"name": "another-skill", "description": "Another"}})
     for tool in agent.tools:
@@ -193,24 +201,59 @@ def test_published_skill_export_rejects_reordered_authorization(skill_snapshot, 
 
 @pytest.mark.parametrize("segment", ["../escape", "a/b", "a\\b", "C:drive", "NUL.txt"])
 def test_skill_path_component_cannot_escape_tenant(segment):
-    from infrastructure.skill_execution import skill_path_segment
+    from tools.skill.execution import skill_path_segment
 
     with pytest.raises(ValueError, match="Invalid skill path"):
         skill_path_segment(segment)
 
 
 def test_skill_capture_rejects_over_budget_bundle(skill_snapshot, mocker):
-    from infrastructure import skill_execution
+    from tools.skill import execution as skill_execution
 
     mocker.patch.object(skill_execution, "MAX_SKILL_BYTES", 4)
     with pytest.raises(ValueError, match="size limit"):
         skill_execution.capture_skill_files("tenant-a", "summarize")
 
 
+def test_skill_capture_keeps_nested_file_bytes_and_enforces_file_count(tmp_path, monkeypatch):
+    from tools.skill import execution as skill_execution
+
+    skill = tmp_path.resolve() / "skill"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "SKILL.md").write_bytes(b"guide")
+    (skill / "scripts" / "data.bin").write_bytes(b"\x00\xff")
+    monkeypatch.setattr(skill_execution, "MAX_SKILL_FILES", 2)
+
+    assert skill_execution.read_skill_directory(skill) == {
+        "SKILL.md": b"guide", "scripts/data.bin": b"\x00\xff",
+    }
+
+    monkeypatch.setattr(skill_execution, "MAX_SKILL_FILES", 1)
+    with pytest.raises(ValueError, match="Unsupported skill bundle"):
+        skill_execution.read_skill_directory(skill)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_skill_capture_refuses_links_inside_bundle(tmp_path, directory):
+    from tools.skill.execution import read_skill_directory
+
+    skill = tmp_path.resolve() / "skill"
+    skill.mkdir()
+    guide = skill / "SKILL.md"
+    guide.write_bytes(b"guide")
+    try:
+        (skill / "link").symlink_to(skill if directory else guide, target_is_directory=directory)
+    except OSError as exc:
+        pytest.skip(f"Host cannot create symlinks: {exc}")
+
+    with pytest.raises(ValueError, match="contains a link"):
+        read_skill_directory(skill)
+
+
 @pytest.mark.asyncio
 async def test_cancellation_during_preparation_removes_staged_skill_files(skill_snapshot, mocker):
     agent, binding, *_ = skill_snapshot
-    payload = evaluation_snapshot.export_snapshot(
+    payload = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     staged = asyncio.Event()
@@ -251,8 +294,8 @@ async def test_cancellation_during_preparation_removes_staged_skill_files(skill_
     ("none", None), ("unbound", 404), ("new_source", 409), ("config", 409),
 ])
 def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
-    from infrastructure.mcp_execution import build_mcp_tool
-    from runtime.agentos import prepared_mcp
+    from tools.snapshot.mcp import apply_mcp_tool_description_fallback, build_mcp_tool
+    from runtime.agentos.prepared import mcp as prepared_mcp
 
     agent, model, *_ = skill_snapshot
     row = {
@@ -265,15 +308,15 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
         "mcp_id": 29, "mcp_name": "registry", "mcp_server": "https://registry.example/private",
         "authorization_token": "private-mcp-token", "custom_headers": None, "enabled": True,
     }
-    agent.tools.append(build_mcp_tool(row))
-    mocker.patch.object(evaluation_snapshot, "read_bound_mcp_tools", return_value=[])
-    mocker.patch.object(evaluation_snapshot, "read_skill_derived_mcp_tools", return_value=[row])
-    mocker.patch.object(evaluation_snapshot, "read_mcp_execution_servers", return_value=[server])
+    agent.tools.append(apply_mcp_tool_description_fallback(build_mcp_tool(row), row))
+    mocker.patch("tools.snapshot.compiler.read_bound_mcp_tools", return_value=[])
+    mocker.patch("tools.snapshot.compiler.read_skill_derived_mcp_tools", return_value=[row])
+    mocker.patch("tools.snapshot.compiler.read_mcp_execution_servers", return_value=[server])
     direct = mocker.patch.object(prepared_mcp, "read_bound_mcp_tools", return_value=[])
     derived = mocker.patch.object(prepared_mcp, "read_skill_derived_mcp_tools", return_value=[row])
     mocker.patch.object(prepared_mcp, "read_mcp_execution_servers", return_value=[server])
 
-    snapshot = evaluation_snapshot.export_snapshot(
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [model], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     assert snapshot is not None
@@ -306,7 +349,7 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
 
 def test_skill_parameter_merge_preserves_falsey_and_rejects_conflicts():
     from contracts.errors.exceptions import ValidationError
-    from infrastructure.skill_execution import merge_skill_tool_parameters
+    from tools.skill.execution import merge_skill_tool_parameters
 
     values = [("first", {"flag": False, "number": 0}), ("second", {"flag": False, "path": None})]
     assert merge_skill_tool_parameters(77, values) == {"flag": False, "number": 0, "path": None}
@@ -315,7 +358,7 @@ def test_skill_parameter_merge_preserves_falsey_and_rejects_conflicts():
 
 
 def test_skill_staging_rejects_a_temp_root_inside_the_mounted_workspace(mocker, tmp_path):
-    from runtime.agentos import prepared_skills
+    from runtime.agentos.prepared import skills as prepared_skills
 
     mocker.patch.object(prepared_skills, "_stage_directory", SimpleNamespace(name=str(tmp_path / "temp")))
     workspace = str(tmp_path / "user-a" / "run")
@@ -325,18 +368,20 @@ def test_skill_staging_rejects_a_temp_root_inside_the_mounted_workspace(mocker, 
 
 
 def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations(monkeypatch):
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
 
     calls = []
 
-    def materialize_skills(resource, actor, path, *, publish_artifacts, public_reference, workbench_version, debug_run_id):
+    def materialize_skills(resource, actor, path, *, publish_artifacts, public_reference, workbench_version, debug_run_id,
+                           workbench_skills):
+        assert workbench_skills == ()
         calls.append(publish_artifacts)
         return {}, []
 
     monkeypatch.setattr(prepared_evaluation, "materialize_skill_tools", materialize_skills)
     actor = ServicePrincipal("actor", "tenant")
-    from contracts.agentos import AgentResource
-    from runtime.agentos.prepared_mcp import PreparedMCP
+    from agentos.protocol import AgentResource
+    from runtime.agentos.prepared.mcp import PreparedMCP
 
     resource = AgentResource(agent_id=1, version_no=1, name="agent", description="", prompt_templates={})
     for publish in (False, True):
@@ -353,9 +398,9 @@ def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations
 @pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("owner", ["tenant-a", ASSET_OWNER_TENANT_ID])
 def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tmp_path, change, status, debug, owner):
-    from infrastructure.skill_execution import capture_skill_files
-    from management.services.agent.workbench import ResolvedSkillMount
-    from runtime.agentos import prepared_skills
+    from tools.skill.execution import capture_skill_files
+    from permission.authorization.workbench_plan import ResolvedSkillMount
+    from runtime.agentos.prepared import skills as prepared_skills
 
     agent, _, directory, row, ordinary = skill_snapshot
     if owner != "tenant-a":
@@ -371,7 +416,7 @@ def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tm
         53, row["name"], row["description"], (), row["config"],
         files=tuple(capture_skill_files(owner, row["name"]).items()),
     )
-    resource = evaluation_snapshot._export_resource(
+    resource = agent_snapshot._export_resource(
         agent, {}, "tenant-a", "en", None, {}, workbench_skills=(skill,),
     )
     assert resource.workbench_skill_refs[0].skill_id == 53
@@ -424,15 +469,15 @@ def test_workbench_skills_pin_the_owned_configuration(skill_snapshot, mocker, tm
 def test_runtime_materialization_rebuilds_skill_id_mapping_and_emits_usage(skill_snapshot, mocker, tmp_path):
     from nexent.monitor.facts import set_fact_sink
     from nexent.monitor.monitoring import AgentRunMetadata, agent_monitoring_context
-    from runtime.agentos import prepared_skills
+    from runtime.agentos.prepared import skills as prepared_skills
 
     agent, binding, _, row, _ = skill_snapshot
     bound = {**row, "skill_id": 53}
     for tool in agent.tools:
         if tool.name in {"run_skill_script", "read_skill_md"}:
             tool.params["skill_name_to_id"] = {"summarize": 53}
-    mocker.patch.object(evaluation_snapshot, "read_bound_skills", return_value=[bound])
-    snapshot = evaluation_snapshot.export_snapshot(
+    mocker.patch("tools.snapshot.compiler.read_bound_skills", return_value=[bound])
+    snapshot = evaluation_snapshot.compile_snapshot(
         agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
     )
     mocker.patch.object(prepared_skills, "read_bound_skills", return_value=[bound])
@@ -464,8 +509,8 @@ def test_runtime_materialization_rebuilds_skill_id_mapping_and_emits_usage(skill
 def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_scope(
     skill_snapshot, mocker, class_name, selected, allowed,
 ):
-    from infrastructure.skill_execution import capture_skill_files
-    from management.services.agent.workbench import ResolvedSkillMount
+    from tools.skill.execution import capture_skill_files
+    from permission.authorization.workbench_plan import ResolvedSkillMount
 
     agent, _, _, row, _ = skill_snapshot
     for tool in agent.tools:
@@ -474,15 +519,44 @@ def test_workbench_snapshot_allows_only_knowledge_tools_omitted_by_authorized_sc
         53, row["name"], row["description"], (91,), row["config"],
         files=tuple(capture_skill_files("tenant-a", row["name"]).items()),
     )
-    mocker.patch.object(evaluation_snapshot, "read_workbench_derived_tools", return_value=[
+    mocker.patch("tools.snapshot.compiler.read_workbench_derived_tools", return_value=[
         {"source": "local", "name": "catalog_search", "class_name": class_name},
     ])
     options = {"workbench_skills": (skill,), "workbench_knowledge_tools": selected}
     if not allowed:
         with pytest.raises(ValueError, match="omitted by the compiled scope"):
-            evaluation_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
+            agent_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
         return
 
-    resource = evaluation_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
+    resource = agent_snapshot._export_resource(agent, {}, "tenant-a", "en", None, {}, **options)
     assert [ref.skill_id for ref in resource.workbench_skill_refs] == [53]
     assert all(tool.tool_id != "catalog_search" for tool in resource.tools)
+
+
+def test_shared_tool_revalidation_uses_prepared_agent_version_and_tenant(skill_snapshot, mocker, tmp_path):
+    from contracts.errors.exceptions import ValidationError
+    from runtime.agentos.prepared import skills as prepared_skills
+
+    agent, binding, _, row, runtime_read = skill_snapshot
+    row.update(config={}, uses_shared_tool_config=True)
+    for tool in agent.tools:
+        if tool.name == "read_skill_config":
+            tool.params["config_overrides"] = {"summarize": {}}
+        if tool.name == "read_skill_md":
+            tool.params["shared_config_skill_names"] = ["summarize"]
+    snapshot = evaluation_snapshot.compile_snapshot(
+        agent, [binding], "hello", None, tenant_id="tenant-a", conversation_id=-42, language="en",
+    )
+    runtime_read.return_value = [row]
+    revalidate = mocker.patch.object(
+        prepared_skills, "read_runtime_tool_records", side_effect=ValidationError("Shared Tool was revoked"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        prepared_skills.materialize_skill_tools(
+            snapshot.resource, ServicePrincipal("user-a", "tenant-a"), str(tmp_path / "runs" / "user-a" / "evaluation"),
+        )
+
+    revalidate.assert_called_once_with(7, "tenant-a", version_no=2)
+    assert error.value.status_code == 409
+    assert error.value.detail == {"code": "AGENTOS_SKILL_TOOL_REVISION_MISMATCH"}

@@ -9,9 +9,12 @@ export interface User {
   email: string;
   username?: string | null;
   role: UserRole;
-  roles?: UserRole[];
+  roles?: string[];
+  roleNames?: Record<string, string>;
+  hiddenTabs?: string[];
   avatarUrl?: string;
   tenantId?: string;
+  mustChangePassword?: boolean;
   authProvider?: "local" | "cas";
 }
 
@@ -37,6 +40,7 @@ export interface ErrorResponse {
 // Auth form values interface
 export interface AuthFormValues {
   email: string;
+  username?: string;
   password: string;
   confirmPassword: string;
   inviteCode: string;
@@ -67,7 +71,8 @@ export interface AuthContextType {
   register: (
     email: string,
     password: string,
-    inviteCode: string
+    inviteCode: string,
+    username?: string
   ) => Promise<void>;
   logout: (options?: { silent?: boolean }) => Promise<void>;
   clearLocalSession: () => void;
@@ -142,7 +147,8 @@ export interface AuthenticationContextType {
   register: (
     email: string,
     password: string,
-    inviteCode: string
+    inviteCode: string,
+    username?: string
   ) => Promise<void>;
   logout: (options?: { silent?: boolean }) => Promise<void>;
   clearLocalSession: () => void;
@@ -184,7 +190,8 @@ export interface AuthenticationStateReturn {
   register: (
     email: string,
     password: string,
-    inviteCode: string
+    inviteCode: string,
+    username?: string
   ) => Promise<void>;
   logout: (options?: { silent?: boolean }) => Promise<void>;
   clearLocalSession: () => void;

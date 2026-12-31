@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from runtime.identity import reserve_runtime_run
+from runtime.execution.identity import reserve_runtime_run
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def admission(monkeypatch):
     future = Future()
     execution = SimpleNamespace(future=future)
     threads = SimpleNamespace(submit=Mock(return_value=execution))
-    monkeypatch.setattr('runtime.thread_management.runtime_thread_manager', threads)
+    monkeypatch.setattr('runtime.execution.threads.runtime_thread_manager', threads)
     manager = Mock()
     return future, threads, manager
 

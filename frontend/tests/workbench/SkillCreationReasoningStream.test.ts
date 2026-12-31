@@ -25,7 +25,10 @@ import {
 } from "@/features/workbench/creationRuntime";
 
 async function renderSkillStream(
-  events: SkillCreationEvent[],
+  events: (SkillCreationEvent & {
+    step_id?: string;
+    answer_phase?: "delta" | "complete";
+  })[],
   onNl2SkillEvent?: (event: SkillCreationEvent) => void,
   messages?: unknown[],
   custom?: Record<string, unknown>,
@@ -99,6 +102,34 @@ it("does not create an empty Reasoning block for a Skill step marker", async () 
     { type: "done", content: "" },
   ]);
   expect(content.some((part) => part.type === "reasoning")).toBe(false);
+});
+
+it("keeps file and summary updates attached after a previous answer is discarded", async () => {
+  const content = await renderSkillStream([
+    {
+      type: "final_answer",
+      content: "Rejected",
+      step_id: "first",
+      answer_phase: "delta",
+    },
+    { type: "skill_body", content: "Draft" },
+    { type: "summary", content: "Created" },
+    { type: "step_count", content: "Step 2", step_id: "retry" },
+    { type: "skill_body", content: " update" },
+    { type: "summary", content: " successfully" },
+    { type: "done", content: "" },
+  ]);
+  expect(content).toEqual([
+    expect.objectContaining({
+      type: "data",
+      name: "nl2skill-file",
+      data: expect.objectContaining({
+        content: "Draft update",
+        isStreaming: false,
+      }),
+    }),
+    expect.objectContaining({ type: "text", text: "Created successfully" }),
+  ]);
 });
 
 it("saves only successful streamed files after rollback without mutating the prior draft", async () => {

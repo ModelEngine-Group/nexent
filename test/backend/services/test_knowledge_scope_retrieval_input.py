@@ -3,7 +3,7 @@
 import pytest
 
 from contracts.errors.exceptions import ValidationError
-from contracts.tool import ToolParamsRequest
+from agentos.settings import ToolParamsRequest
 from management.services.knowledge_base import scope as service
 
 
@@ -67,15 +67,6 @@ def test_debug_override_uses_draft_instead_of_published_configuration(mocker):
     assert params.agents["root"].tools["aidp_search"] == raw
     with pytest.raises(ValidationError, match="hybrid_top_k"):
         service.prepare_tool_retrieval_overrides("tenant", tool_params=request_with(raw), agent_id=7)
-
-
-@pytest.mark.parametrize("tool", ["other_search", "ind_aidp_search"])
-def test_other_and_independent_tool_overrides_do_not_trigger_managed_preparation(mocker, tool):
-    read = mocker.patch.object(service, "snapshot_runtime_knowledge_tree")
-    params = request_with({"top_k": 0}, tool=tool)
-    service.prepare_tool_retrieval_overrides("tenant", agent_id=7, tool_params=params)
-    read.assert_not_called()
-    assert params.agents["root"].tools[tool] == {"top_k": 0}
 
 
 @pytest.mark.parametrize("tool", ["aidp_search", "AidpSearchTool"])

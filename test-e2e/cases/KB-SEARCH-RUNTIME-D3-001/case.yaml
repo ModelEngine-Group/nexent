@@ -1,0 +1,51 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: KB-SEARCH-RUNTIME-D3-001
+  feature_id: F-109
+  requirement_ids: [KB-SEARCH-CONTRACT]
+  business_rule_ids: [F-109-RULE-01]
+  title: Built-in knowledge search uses the selected scope at the provider boundary
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Materialize built-in tools from stored definitions and retrieve only the effective knowledge scope.
+  preconditions:
+    - A working backend test environment and isolated fixtures for two distinguishable knowledge bases.
+  test_data:
+    profile: mock
+    knowledge_bases: Two scope IDs with distinct source markers
+  integration_boundary:
+    - SDK runtime tool materialization, model-facing tool schema, tool execution and the provider transport
+  observations:
+    - Model-facing arguments, selected provider request scope, result source and retrieval count
+  cleanup:
+    - Stop the loopback provider and release the runtime tool and transport fixtures.
+  steps:
+    - order: 1
+      action: Materialize the tools using stored definitions and invoke each with a query and one selected knowledge base.
+      expected: The tool advertises the canonical fields and the provider receives only the selected knowledge base.
+    - order: 2
+      action: Invoke the same tool with an omitted scope, an empty array and then with a disjoint explicit selection.
+      expected: Omission and the empty array use the configured scope and the disjoint selection returns a scope notice.
+    - order: 3
+      action: Materialize the Dify dependency of a refreshed official Skill from the historical Agent binding and execute it through both executors.
+      expected: The explicit selection is restricted by the saved Skill binding.
+  expected_results:
+    - Selected retrieval uses the provider's original protocol and its own source marker.
+    - An empty selection inherits defaults without changing the instance definition.
+    - The refreshed Skill's bound range produces the same selected source for both executors.
+  forbidden_side_effects:
+    - A disjoint explicit selection sends zero provider retrieval requests.
+  acceptance:
+    - id: AC-01
+      description: Canonical tool schema and scope reach the provider without altering defaults.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Historical Skill configuration reaches the current provider adapter without changing its catalog definition.
+      steps: [3]
+      expected_results: [3]

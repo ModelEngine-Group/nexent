@@ -1,0 +1,43 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-COMPRESSION-CARD-20261211
+  change_type: bugfix
+  bug_id: CHAT-COMPRESSION-CARD-20261211
+  title: Show token estimates on the context compression card
+  description: Put each compression result in the corresponding summary card header in live chat and saved history.
+  observed_behavior: A turn's token popover shows the latest compression estimate without identifying the summary event that produced it.
+  expected_behavior: The summary card shows the estimated before and after token counts and percentage reduction on the right of its header. Turn metrics alone never create a card or show a compression result.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: The browser case asserted the footer row instead of checking the live and persisted summary card headers.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TURN-METRICS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TURN-METRICS-D3-001]
+    added: []
+    modified: [CHAT-TURN-METRICS-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Verify both cores attach the same estimates to the completed summary event and the turn snapshot.
+    - Verify both cores retain the completed summary and turn snapshot but omit the card estimates when the token count is unchanged or increases.
+    - Verify projection saves the estimates on the correct checkpoint across retries and accepts legacy proposals.
+    - Verify later compression attempts preserve accepted cards and their own estimates.
+    reason: The existing SDK, persistence, and frontend stream tests cover the corresponding behavior at each boundary.
+    test_selectors:
+    - test/sdk/core/agents/test_completed_turn_checkpoint.py::test_ever_triggered_round_finishes_after_usage_drops
+    - test/sdk/core/agents/test_completed_turn_checkpoint.py::test_completed_summary_omits_estimates_without_token_reduction
+    - test/sdk/core/agents/test_completed_turn_checkpoint.py::test_first_round_and_untriggered_estimates
+    - test/backend/database/test_completed_turn_checkpoint_persistence.py::test_completed_projection_saves_current_boundary_and_replay_is_idempotent
+    - frontend/tests/workbench/ExecutionStreamState.test.ts
+  notes: >-
+    Updates chat-conversation-token-metrics AC-005. The existing D3 metrics case retains its
+    runtime contract. D4 uses isolated browser routes with no external test assets and closes
+    its owned page after execution. The non-reducing estimate branch is covered by SDK unit
+    tests because it concerns field emission on a valid summary event.

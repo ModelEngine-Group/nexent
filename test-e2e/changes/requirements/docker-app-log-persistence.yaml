@@ -27,7 +27,8 @@ change:
     - test/backend/deploy/test_service_image_sources.py::test_backend_images_package_shared_file_rotation
     - test/backend/gateway/test_configuration.py
     - test/backend/gateway/test_logging.py
-    - frontend/tests/serverFileLogging.test.mjs
+    - test/backend/deploy/test_web_logrotate_schedule.py
+    - test/backend/deploy/test_web_config.py
   notes: >-
     F-173 is routed to deployment. The canonical sibling SPEC checkout was unavailable.
     DEP-02 exercises conversation recovery and REL-12 inspects existing log files.

@@ -6,16 +6,17 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
 
 
 @pytest.mark.parametrize("change", [None, "request", "derived", "config", "revoked", "missing", "plugin", "path", "scope"])
 @pytest.mark.asyncio
 async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp_path, change):
-    from infrastructure import langchain_plugins
-    from management.services.agent.preparation import langchain_tool, tools
-    from runtime.agentos import prepared_langchain
+    from tools.local import langchain as langchain_plugins
+    from tools.snapshot import langchain as langchain_tool
+    from management.services.agent.preparation import tools
+    from runtime.agentos.prepared import langchain as prepared_langchain
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-langchain-key")
     mocker.patch.object(langchain_plugins, "LANGCHAIN_PLUGIN_DIRECTORY", tmp_path)
@@ -45,7 +46,9 @@ async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp
             tool_params={"agents": {"agent": {"tools": {"fixture_double": {"value": 99}}}}},
         )
     else:
-        tool = langchain_plugins.build_langchain_tool(row)
+        tool = langchain_plugins.apply_langchain_tool_description_fallback(
+            langchain_plugins.build_langchain_tool(row), row,
+        )
     artifacts = langchain_plugins.discover_langchain_plugin_refs({"fixture_double"})
     binding = langchain_tool.export_langchain_tool(tool, [row], artifacts, 8, 3, "tenant-a")
     assert binding.tool_id == "langchain"
@@ -78,6 +81,7 @@ async def test_prepared_langchain_pins_plugin_and_authorized_binding(mocker, tmp
         assert error.value.status_code == (404 if change in {"revoked", "missing"} else 409)
     else:
         rebound, = prepared_langchain.materialize_langchain_tools(resource, ServicePrincipal("user-a", "tenant-a"))
+        assert rebound.description_zh == "Double"
         sdk_tool = NexentAgent.create_langchain_tool(None, rebound)
         assert sdk_tool.forward(value=6) == 12
 

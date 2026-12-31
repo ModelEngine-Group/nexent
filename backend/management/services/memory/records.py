@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from management.db.memory import record as memory_record_db
 from nexent.memory.embedding_model import EmbeddingModelInfo
+from nexent.memory.length import validate_agent_memory_length
 from nexent.memory.models import MemoryLayer, MemoryType
 from nexent.memory.policy import MemoryAccessPolicy, MemoryStoragePolicy
 
@@ -262,6 +263,8 @@ class MemoryRecordService:
         """
         resolved_type = _resolve_memory_type(layer, memory_type)
         _validate_layer_policy(layer, resolved_type, actor)
+        if layer == MemoryLayer.AGENT.value:
+            validate_agent_memory_length(content)
 
         record: Dict[str, Any] = {
             # ``memory_id`` is intentionally omitted - PostgreSQL ``serial4``
@@ -407,9 +410,8 @@ class MemoryRecordService:
     ) -> bool:
         """Update an existing memory record.
 
-        If ``content`` is changed on an agent-layer record, the ES mirror is
-        re-indexed with a freshly computed embedding vector so that the
-        semantic-search index stays in sync.
+        Content changes rebuild the Agent index document. Status-only
+        changes update the existing document metadata without embedding.
         """
         if "layer" in update_data and "memory_type" in update_data:
             _validate_layer_policy(
@@ -420,15 +422,19 @@ class MemoryRecordService:
         if record is None:
             return False
 
+        layer = update_data.get("layer") or record.get("layer")
+        if layer == MemoryLayer.AGENT.value and "content" in update_data and update_data["content"] != record.get("content"):
+            validate_agent_memory_length(update_data["content"])
         ok = memory_record_db.update_memory_record(
             memory_id, tenant_id, update_data
         )
         if not ok:
             return False
 
-        content_changed = "content" in update_data
-        layer = update_data.get("layer") or record.get("layer")
-        if content_changed and layer == MemoryLayer.AGENT.value:
+        if layer != MemoryLayer.AGENT.value:
+            return True
+
+        if "content" in update_data and update_data["content"] != record.get("content"):
             new_content = update_data["content"]
             embedding_model_info = _resolve_tenant_embedding_model_info(tenant_id)
             embedding = None
@@ -447,13 +453,15 @@ class MemoryRecordService:
                     "content": new_content,
                     "layer": record.get("layer"),
                     "memory_type": record.get("memory_type"),
-                    "status": record.get("status"),
+                    "status": update_data.get("status", record.get("status")),
                     "idempotency_key": record.get("idempotency_key"),
                     "created_by": record.get("created_by"),
                 },
                 embedding=embedding,
                 embedding_model_info=embedding_model_info,
             )
+        elif "status" in update_data and record.get("es_index_name"):
+            self.index_service.update_record_status(memory_id, record["es_index_name"], update_data["status"])
 
         return True
 

@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: AUTO-CONFIRM-DEADLINE-20261224
+  change_type: bugfix
+  bug_id: AUTO-CONFIRM-DEADLINE-20261224
+  title: Explain missed one-time schedules and isolate Jiuwen proposal instructions
+  description: Preserve schedule rejection reasons through confirmation and use the current built-in description for Jiuwen.
+  observed_behavior: Late confirmation loses the reason in the UI and chat. Saved tool descriptions can reintroduce obsolete output tags.
+  expected_behavior: A missed one-time schedule remains editable while the draft is valid. Each Core uses its own execution protocol.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: The form test parsed proposals only. The protocol test used fresh tool descriptions only. Neither checked the stale input.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-129, F-130, F-125, JIUWEN-RESOURCES]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [UT-FE-004, AGENT-CORE-PROMPTS-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/services/test_agent_automation_facade.py
+    - test/backend/services/test_automation_chat_confirmation.py
+    - test/backend/database/test_automation_confirmation_transaction.py
+    - test/backend/app/test_agent_automation_app.py
+    - test/sdk/core/tools/test_create_scheduled_task_tool.py
+    - frontend/tests/workbench/AutomationProposalConfirmation.test.tsx
+    - frontend/tests/component/automationErrorMessage.test.tsx
+    behaviors:
+    - Equal and past deadlines prevent creation even if the deadline is reached while waiting for the write lock.
+    - A valid draft can be edited and confirmed again. Expired drafts and recurring schedules have distinct behavior.
+    - Button and chat report safe actionable reasons in both languages. No error produces a receipt.
+    - Built-in descriptions and shared policies remain protocol neutral.
+    reason: Frozen time and simulated error envelopes cover precise boundaries. D3 checks real model requests with isolated transport.
+  notes: >
+    See chat-automation-proposal-routing/design.md under Chat confirmation. F-129 and F-125 retain existing schedule semantics.
+    The AGT-054/055 and PW-TASK-01 journeys do not control time between proposal and confirmation.
+    UT-FE-004 covers the service to UI error contract. AGENT-CORE-PROMPTS-D3-001 AC-03 owns the temporary
+    database and loopback endpoint, needs no shared assets and cleans up on fixture exit.

@@ -16,8 +16,8 @@ from unittest.mock import Mock
 
 import httpx
 
-from contracts.runtime_metadata import strip_reserved_runtime_metadata_fields
-from infrastructure.mcp_header_passthrough import apply_bound_mcp_headers
+from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
+from web.server.mcp_header_passthrough import apply_bound_mcp_headers
 
 if sys.platform == "win32":
     for folder in ("pywin32_system32", "win32", "win32/lib"):
@@ -87,7 +87,13 @@ def resource_provider(tmp_path):
             process.wait(timeout=5)
 
 
-async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal", *, docker_sandbox=False, mcp_url=None):
+async def run_resources(
+    monkeypatch, tmp_path, url, protocol, scenario="normal", *, docker_sandbox=False, verify_sandbox=False,
+):
+    if verify_sandbox and not docker_sandbox:
+        raise ValueError("The sandbox evidence variant requires a Docker sandbox")
+    verify_native_file = verify_sandbox and protocol == "native"
+
     def forbidden(*args, **kwargs):
         raise AssertionError("Native provider client or CodeAgent constructed")
 
@@ -111,8 +117,6 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
 
     def track_prepare(adapter):
         prepare(adapter)
-        if docker_sandbox:
-            assert adapter.resources.agent.python_executor._nexent_backend == "docker"
         owned_cards.extend(card.id for card in adapter.native_agent.ability_manager.list())
 
     monkeypatch.setattr(JiuwenAdapter, "prepare", track_prepare)
@@ -129,7 +133,9 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
     (skill / "SKILL.md").write_text(
         "---\nname: fixture_skill\ndescription: Fixture skill guide\n---\nSKILL_GUIDE_MARKER\n", encoding="utf-8",
     )
-    effect = tmp_path / "run/outputs/script-effects.txt" if docker_sandbox else tmp_path / "script-effects.txt"
+    workspace = tmp_path / "run"
+    workspace.mkdir(exist_ok=True)
+    effect = workspace / "outputs" / "script-effects.txt"
     (skill / "scripts/hello.py").write_text(
         f"from pathlib import Path\nimport os\np=Path(os.environ.get('NEXENT_OUTPUT_DIR', {str(effect.parent)!r}))/"
         "'script-effects.txt'\n"
@@ -140,17 +146,30 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
     hidden.mkdir(exist_ok=True)
     (hidden / "SKILL.md").write_text("---\nname: forbidden_skill\ndescription: SECRET_SKILL\n---\n", encoding="utf-8")
     parameters = {"local_skills_dir": str(skill.parent), "authorized_skill_names": ["fixture_skill"],
-                  "isolated_skills_root": True}
+                  "isolated_skills_root": True, "workspace_path": str(workspace)}
     sandbox = None
+    sandbox_pool = None
     if docker_sandbox:
         from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
+        from nexent.core.agents.sandbox.execution import SandboxPoolManager
 
-        parameters["workspace_path"] = str(tmp_path / "run")
+        sandbox_pool = SandboxPoolManager()
+        monkeypatch.setattr(SandboxPoolManager, "_instance", sandbox_pool)
         sandbox = SandboxConfig(level=SandboxLevel.DOCKER, docker_image="nexent/nexent-sandbox-full:latest",
             network_disabled=False, timeout_seconds=30, workspace_mode="bind", container_workspace_root="/work",
             failure_policy="error", extra_kwargs={"workspace_root": str(tmp_path)})
+    multiply_inputs = {
+        "a": {"type": "integer"}, "b": {"type": "integer"},
+        "user_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+        "payload": {"anyOf": [{"type": "object"}, {"type": "null"}], "default": None},
+        "style": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "mode": {"type": "string", "default": "a"},
+        "project_id": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+    }
+    mcp_url = url + ("/denied-mcp" if scenario == "startup_auth" else "/mcp")
     tools = [ToolConfig(name="add", class_name="ResourceAddTool", source="local", params={}),
-             ToolConfig(name="multiply", class_name="multiply_values", source="mcp", params={"b": 4}),
+             ToolConfig(name="multiply", class_name="multiply_values", origin_name="multiply-values", source="mcp",
+                        usage=mcp_url, params={"b": 4}, inputs=json.dumps(multiply_inputs)),
              ToolConfig(name="read_skill_md", class_name="ReadSkillMdTool", source="builtin", params=parameters),
              ToolConfig(name="run_skill_script", class_name="RunSkillScriptTool", source="builtin", params=parameters)]
     if scenario == "parallel":
@@ -161,11 +180,13 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
     })
     manager.start()
     profile = profile_for(url, protocol)
-    hosts = [mcp_url or url + "/mcp"]
+    hosts = [mcp_url]
     runtime_metadata = {}
     if scenario == "metadata":
         primary = url + "/mcp"
         hosts = [{"url": primary, "bypass_proxy": True}, {"url": url + "/other-mcp", "bypass_proxy": True}]
+        tools.append(ToolConfig(name="probe_header", class_name="probe_header", origin_name="probe-header",
+                                source="mcp", usage=url + "/other-mcp", params={}, inputs="{}"))
         metadata = {
             "project_id": "fixture-project-007",
             "_mcp_headers_by_server": {primary: {"X-Trace-ID": "fixture-scoped-header"}},
@@ -175,11 +196,12 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
     info = AgentRunInfo(
         query="Run the authorized resource chain" + (" BLOCK_MCP_MARKER" if scenario in {"timeout", "cancel"}
                                                      else " PARALLEL_MARKER" if scenario == "parallel" else "")
-              + (" NATIVE_FILE_MARKER" if docker_sandbox and protocol == "native" else "")
+              + (" MCP_AUTH_MARKER" if scenario == "startup_auth" else "")
+              + (" NATIVE_FILE_MARKER" if verify_native_file else "")
               + (" METADATA_MCP_MARKER" if scenario == "metadata" else ""),
         observer=MessageObserver(lang="en"), stop_event=threading.Event(), thread_manager=manager,
         tenant_id="spike-tenant", user_context={"user_id": "captured-user"},
-        sandbox_config=sandbox, workspace_path=str(tmp_path / "run") if docker_sandbox else None,
+        sandbox_config=sandbox, workspace_path=str(workspace),
         mcp_host=hosts, runtime_metadata=runtime_metadata,
         mcp_request_timeout_seconds=5, mcp_close_timeout_seconds=2,
         mcp_tool_timeout_seconds=.4 if scenario == "timeout" else 10,
@@ -222,7 +244,9 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
             state = (await client.get(url + "/state")).json()
         if scenario in {"normal", "parallel"}:
             assert info.attempt_outcome == "completed", output[-1:]
-            if docker_sandbox and protocol == "native":
+            if verify_sandbox:
+                assert "actual_backend=docker" in json.dumps(state["requests"])
+            if verify_native_file:
                 artifact = tmp_path / "run/outputs/native-created.txt"
                 assert read_workspace_evidence(artifact) == "NATIVE_SANDBOX_FILE_MARKER"
             previous = (len(calls), state["mcp_calls"], read_workspace_evidence(effect))
@@ -247,6 +271,10 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
         drained = await manager.shutdown(timeout=5)
         assert not drained.stuck_execution_ids
         assert manager.snapshot().active_count == 0
+        if sandbox_pool is not None:
+            import logging
+
+            sandbox_pool.shutdown(logging.getLogger(__name__))
         from openjiuwen.core.runner import Runner
 
         assert all(Runner.resource_mgr.get_tool(card_id) is None for card_id in owned_cards)
@@ -348,7 +376,9 @@ async def run_native_parallel_resources(monkeypatch, tmp_path, url):
     tools.extend(ToolConfig(name=name, class_name=cls, source="local", params={"init_path": str(files)})
                  for name, cls in (("create_file", "CreateFileTool"), ("read_file", "ReadFileTool"),
                                    ("delete_file", "DeleteFileTool")))
-    tools.extend(ToolConfig(name=name, class_name=name, source="mcp") for name in ("parallel_read", "parallel_write"))
+    for name, fields in (("parallel_read", ("label", "user_id")), ("parallel_write", ("label",))):
+        tools.append(ToolConfig(name=name, class_name=name, origin_name=name.replace("_", "-"), source="mcp",
+                                usage=url + "/mcp", inputs=json.dumps({field: {"type": "string"} for field in fields})))
     externals = [ExternalA2AAgentConfig(agent_id=label, name=f"remote_{label}", url=url + f"/parallel-remote/{label}")
                  for label in ("a", "b")]
     manager = ThreadManager("jiuwen-native-resources", {
@@ -399,7 +429,7 @@ async def run_native_a2a_image_inspection(monkeypatch, url, *, shared_budget):
     from openjiuwen.core.runner import Runner
     from openjiuwen.core.single_agent import AgentCard
 
-    from infrastructure.a2a_execution import build_external_agent_config
+    from tools.snapshot.a2a import build_external_agent_config
 
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     endpoint = url + "/quality-agent"

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -14,9 +16,7 @@ logger = logging.getLogger("delete_directory_tool")
 class DeleteDirectoryTool(Tool):
     """Directory deletion tool for deleting directories and their contents"""
     name = "delete_directory"
-    description = "Permanently delete a workspace directory and all its contents."
-
-    description_zh = "永久删除工作区目录及其全部内容，此操作不可恢复。"
+    description = ""
 
     inputs = {
         "directory_path": {

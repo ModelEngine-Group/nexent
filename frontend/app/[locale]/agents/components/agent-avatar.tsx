@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { createElement } from "react";
@@ -12,7 +14,7 @@ import { cn } from "@/lib/utils";
 import type { Agent } from "@/types/agentConfig";
 
 interface AgentAvatarProps {
-  agent: Agent;
+  agent: Pick<Agent, "id" | "icon_url">;
   size: number;
   iconSize: number;
   className?: string;

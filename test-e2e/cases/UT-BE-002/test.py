@@ -9,7 +9,7 @@ boundary; assertions describe user-visible policy, not implementation calls.
 
 from __future__ import annotations
 
-import management.services.permission.identity.session as depends_dependencies
+import permission.authentication.session as depends_dependencies
 from types import SimpleNamespace
 
 import pytest
@@ -24,12 +24,11 @@ STAGE = pytest.mark.stage("D1")
 @STAGE
 @pytest.mark.case_id("UT-BE-002")
 def test_permission_rejects_missing_auth_and_cross_tenant(monkeypatch: pytest.MonkeyPatch) -> None:
-    import permissions.depends as depends
-    from permissions.models import CurrentUser
-    from permissions.tenant_scope import resolve_personal_target_tenant
+    import permission.authorization.dependencies as depends
+    from permission.authorization.models import CurrentUser
+    from permission.authorization.tenant_scope import resolve_tenant_scope
 
-    monkeypatch.setattr(depends, "IS_SPEED_MODE", False)
-    monkeypatch.setattr(depends_dependencies, "IS_SPEED_MODE", False)
+    monkeypatch.setattr(depends_dependencies, "_gateway_identity", lambda kind="session": None)
     with pytest.raises(HTTPException) as unauthenticated:
         depends_dependencies.authenticate(None, None)
     assert unauthenticated.value.status_code == 401
@@ -40,7 +39,7 @@ def test_permission_rejects_missing_auth_and_cross_tenant(monkeypatch: pytest.Mo
     assert forbidden.value.status_code == 403
 
     with pytest.raises(HTTPException) as cross_tenant:
-        resolve_personal_target_tenant(CurrentUser("u", "t1", "ADMIN"), "t2")
+        resolve_tenant_scope(CurrentUser("u", "t1", "ADMIN"), "t2")
     assert cross_tenant.value.status_code == 403
 
 

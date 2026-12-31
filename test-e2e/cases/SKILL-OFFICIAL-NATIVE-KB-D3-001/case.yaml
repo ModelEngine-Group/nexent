@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-NATIVE-KB-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Official native knowledge search retains the authorized published or temporary scope on both Cores
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prove that the shared Tool uses the selected local Elasticsearch indices and result limit, including authorization after publication.
+  preconditions:
+  - Disposable PostgreSQL, Redis and Elasticsearch 8 and the pinned Jiuwen runtime are available.
+  - The case owns matching synthetic documents and a controlled request-driving model.
+  test_data:
+    profile: mock
+    package: search-knowledge-base
+    cores: [smolagents, jiuwen]
+  steps:
+  - order: 1
+    action: Install the official ZIP, attempt a cross-tenant selection, then save and publish the permitted selection and change the draft.
+    expected: The cross-tenant save is rejected without creating bindings. Publication pins a different index and limit from the later draft.
+  - order: 2
+    action: Invoke the published Tool and the Workbench Tool with a temporary same-Skill setting and observe the Elasticsearch calls and model input.
+    expected: Each run registers one Tool. Elasticsearch searches only the selected authorized index with the exact corresponding limit, and the model sees only matching results.
+  - order: 3
+    action: Revoke the published index's read permission and run the same published Agent again.
+    expected: Both Cores surface the empty authorized scope without any Elasticsearch query, and draft and published Tool bindings remain unchanged.
+  expected_results:
+  - Published and temporary Workbench search use distinct verified request scopes and result limits on both Cores.
+  - A cross-tenant save and a search after revocation do not grant access or expose restricted document content.
+  forbidden_side_effects:
+  - Searches never reach the draft or cross-tenant index, and Workbench execution does not write either persisted configuration.
+  integration_boundary:
+  - Official ZIP install, Management configuration and publication, native and Workbench sessions, signed AgentOS, actual SDK search and Elasticsearch.
+  observations: [Publication version, Effective indices, Elasticsearch query limit, Model results, Permission denial, Tool and Skill binding state]
+  cleanup: [Delete only owned Elasticsearch indices, drop the owned SQL schema, and close model listeners and workers.]
+  acceptance:
+  - id: AC-NATIVE-SCOPE
+    description: On both Cores, each configuration drives actual search against only its authorized index with the correct result limit.
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

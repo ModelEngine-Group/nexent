@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: KB-GRANT-SELF-REVOKE-20261221
+  change_type: bugfix
+  bug_id: KB-GRANT-SELF-REVOKE-20261221
+  title: 知识库授权变更导致操作者失去权限
+  description: 处理本地知识库自动保存和 AIDP 知识库手动保存后当前用户失去编辑权限的情况。
+  observed_behavior: 非创建者切换私有后保存成功，详情仍可切回用户组，重新读取授权返回 403。AIDP 保存后也会无条件重读详情。
+  expected_behavior: 失去权限前提示，取消保留原授权，授权保存成功后退出详情，失败留在原页。创建者与仍有编辑权限的用户正常保存。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: 详情测试没有区分创建者和依赖组授权的编辑者在保存后的访问能力。
+  feature_contract_changed: false
+  affected_features:
+    existing: [GRANT-SDK]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [GRANT-UI-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/knowledgeDetail.test.tsx
+    - frontend/tests/component/resourceGrant.test.tsx
+    - frontend/tests/component/aidpKnowledgeGrant.test.tsx
+    - test/backend/permissions/test_knowledge_grants.py
+    - test/ext_components/aidp/test_aidp_permission_service.py
+    behaviors:
+    - 编辑者撤销自己的权限前可以取消，保存成功退出详情，失败保留原授权。创建者可重新选择用户组。
+    - AIDP 保存前区分只读和失去访问，授权已保存但元数据失败时也退出，创建者和全部范围用户保留编辑权。
+    reason: 前端组件验证交互和保存边界，复用后端授权测试校验私有资源的访问规则。
+  notes: 保留自动保存和原有授权范围，D4 使用独立测试账号和知识库。

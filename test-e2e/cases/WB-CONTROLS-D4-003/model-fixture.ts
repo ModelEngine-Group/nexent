@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type { Page } from "playwright/test";
+import type { Page, Request } from "playwright/test";
 import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
 
 type Values = Record<string, unknown>;
@@ -88,6 +88,66 @@ export async function prepareReasoningControls(page: Page) {
     agentEffort: "high",
   });
   const snapshots = new Map<number, Snapshot>();
+  const created = new Map<number, { title: string; workbench?: unknown }>();
+  const receipts = new Map<
+    string,
+    { conversation_id: number; run_id: string; title: string; status: string }
+  >();
+  const runHeaders = (
+    request: Request,
+    conversationId: number,
+    title: string,
+  ): Record<string, string> => {
+    const body = request.postDataJSON();
+    if (body.conversation_id)
+      return { conversation_id: String(body.conversation_id) };
+    const key = request.headers()["idempotency-key"];
+    if (!key) throw new Error("Missing first-turn idempotency key");
+    snapshots.set(conversationId, {
+      selected_model_id: body.model_id,
+      model_parameter_preferences: body.model_parameter_preferences ?? {},
+    });
+    created.set(conversationId, { title, workbench: body.workbench });
+    const run_id = conversationId.toString(16).padStart(32, "0");
+    receipts.set(key, {
+      conversation_id: conversationId,
+      run_id,
+      title,
+      status: "admitted",
+    });
+    return {
+      conversation_id: String(conversationId),
+      run_id,
+      "X-Conversation-Title-Managed": "true",
+    };
+  };
+  await page.route("**/api/agent/run/submission", (route) => {
+    const receipt = receipts.get(route.request().headers()["idempotency-key"]);
+    if (!receipt) throw new Error("Unknown first-turn idempotency key");
+    return route.fulfill({ json: receipt });
+  });
+  await page.route(/\/api\/conversation\/12\d\d(?:\?|$)/, (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split("/").at(-1));
+    const row = created.get(id);
+    if (!row) throw new Error("Unknown conversation " + id);
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: [
+          {
+            conversation_id: id,
+            conversation_title: row.title,
+            agent_id: row.workbench ? 1 : 7,
+            first_turn_pending: false,
+            workbench_config: row.workbench ?? null,
+            workbench_config_version: row.workbench ? 1 : 0,
+            chat_mode: "execution",
+            message: [],
+          },
+        ],
+      },
+    });
+  });
   const preferenceWrites: Array<{ path: string; patch: Values }> = [];
   const snapshot = (id: number) => {
     let state = snapshots.get(id);
@@ -155,7 +215,10 @@ export async function prepareReasoningControls(page: Page) {
         }
       }
       if (!modelId) return route.fulfill({ json: { data: saved } });
-      const spec = specification(Number(modelId), true);
+      const spec = specification(
+        Number(modelId),
+        !created.get(Number(conversationId))?.workbench,
+      );
       return route.fulfill({
         json: {
           data: {
@@ -227,10 +290,6 @@ export async function prepareReasoningControls(page: Page) {
     useModels: (ids: number[]) => {
       modelIds = ids;
     },
-    bindNewRun: (conversationId: number, modelId: number, values: Values) => {
-      const saved = snapshot(conversationId);
-      saved.selected_model_id = modelId;
-      saved.model_parameter_preferences[String(modelId)] = values;
-    },
+    runHeaders,
   };
 }

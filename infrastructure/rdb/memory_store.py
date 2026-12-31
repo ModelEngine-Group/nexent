@@ -3,15 +3,17 @@
 
 import json
 import time
+from typing import Literal
 from collections.abc import Callable
 
 from sqlalchemy import select, text
 
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.conversation_state import tenant_membership_matches
 from infrastructure.rdb.memory_record import MemoryRecord
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.tenant_config_record import TenantConfig
 
@@ -131,11 +133,15 @@ def write_agent_memory(
             row.es_index_name = index_name
             row.updated_by = user_id
             return row.memory_id, "UPDATE"
+        lock_memory_timeline(session, tenant_id, user_id, shared=True)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Memory write budget expired")
         row = MemoryRecord(
             tenant_id=tenant_id, user_id=user_id, agent_id=str(agent_id),
             conversation_id=str(conversation_id) if conversation_id is not None else None,
             idempotency_key=key, content=content, es_index_name=index_name, layer="agent", memory_type="short_term",
             status="active", delete_flag="N", created_by=user_id, updated_by=user_id, concept_tags=[],
+            create_time=memory_database_time(),
         )
         session.add(row)
         session.flush()
@@ -163,11 +169,11 @@ def mirror_current_memory(
         return publish(as_dict(row))
 
 
-def read_memory_embedding_model_id(tenant_id: str) -> int | None:
+def read_memory_model_id(tenant_id: str, modality: Literal["embedding", "llm"]) -> int | None:
     with get_db_session() as session:
         value = session.scalar(select(TenantConfig.config_value).where(
             TenantConfig.tenant_id == tenant_id,
-            TenantConfig.config_key == "EMBEDDING_ID",
+            TenantConfig.config_key == MODEL_CONFIG_MAPPING[modality],
             TenantConfig.delete_flag == "N",
         ).order_by(TenantConfig.tenant_config_id.desc()).limit(1))
     try:
@@ -175,3 +181,35 @@ def read_memory_embedding_model_id(tenant_id: str) -> int | None:
     except (TypeError, ValueError):
         return None
     return model_id if model_id > 0 else None
+
+
+def read_memory_embedding_model_id(tenant_id: str) -> int | None:
+    return read_memory_model_id(tenant_id, "embedding")
+
+
+def automatic_memory_allowed(tenant_id: str, user_id: str, agent_id: int, version_no: int) -> bool:
+    with get_db_session() as session:
+        try:
+            _require_scope(session, tenant_id, user_id, agent_id, None)
+            _require_automatic_memory(session, tenant_id, user_id, agent_id, version_no)
+        except MemoryStoreScopeError:
+            return False
+        return True
+
+
+def read_owned_stored_memory(tenant_id: str, user_id: str, agent_id: int, conversation_id: int,
+                             memory_id: int, *, agent_version_no: int | None = None) -> dict | None:
+    """Authorize an active Agent short-term record before provider delivery."""
+    with get_db_session() as session:
+        try:
+            _require_scope(session, tenant_id, user_id, agent_id, conversation_id)
+            _require_automatic_memory(session, tenant_id, user_id, agent_id, agent_version_no)
+        except MemoryStoreScopeError:
+            return None
+        row = session.scalar(select(MemoryRecord).where(
+            MemoryRecord.memory_id == memory_id, MemoryRecord.tenant_id == tenant_id,
+            MemoryRecord.user_id == user_id, MemoryRecord.agent_id == str(agent_id),
+            MemoryRecord.layer == "agent", MemoryRecord.memory_type == "short_term",
+            MemoryRecord.status == "active", MemoryRecord.delete_flag == "N",
+        ))
+        return {**as_dict(row), "conversation_id": str(conversation_id)} if row is not None else None

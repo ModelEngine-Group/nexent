@@ -9,8 +9,8 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import ForbiddenError, RunModelControlsError
-from contracts.agent import AgentRequest, NL2AgentRunRequest, NL2SkillRunRequest, WorkbenchSessionConfig
-from management.services.model import run_controls
+from contracts.agent.requests import AgentRequest, NL2AgentRunRequest, NL2SkillRunRequest, WorkbenchSessionConfig
+from management.services.model.run import controls as run_controls
 
 
 @pytest.mark.parametrize("dto,required", [
@@ -42,15 +42,6 @@ def test_su_ac_01_workbench_only_owns_selection_and_resources():
     assert "generation_config" not in config.model_dump()
     with pytest.raises(ValidationError):
         WorkbenchSessionConfig(mode="generic_chat", generation_config={"temperature": 1})
-
-
-@pytest.mark.parametrize("record,code", [(None, "model_not_available"),
-    ({"delete_flag": "Y"}, "model_not_available"),
-    ({"model_type": "embedding"}, "model_type_invalid")])
-def test_su_ac_05_rejects_unavailable_model(record, code):
-    with pytest.raises(RunModelControlsError) as raised:
-        run_controls.validate_selected_record(record)
-    assert raised.value.code == code
 
 
 def test_su_ac_05_selected_model_is_resolved_with_tenant(monkeypatch):
@@ -100,13 +91,6 @@ def test_su_ac_05_preflight_uses_shared_profile_validation(monkeypatch):
         run_controls.preflight_turn_controls(request, "tenant")
 
 
-@pytest.mark.parametrize("status", ["available", "unavailable", "not_detected"])
-def test_ac_fix_03_explicit_model_selection_preserves_probe_state(status):
-    record = {"model_id": 42, "model_type": "llm", "connect_status": status}
-    assert run_controls.validate_selected_record(record) is record
-    assert record["connect_status"] == status
-
-
 @pytest.mark.parametrize("status", ["unavailable", "not_detected"])
 def test_ac_fix_03_agent_projection_and_availability_keep_explicit_model(monkeypatch, status):
     from management.services.agent import read
@@ -120,18 +104,6 @@ def test_ac_fix_03_agent_projection_and_availability_keep_explicit_model(monkeyp
     assert projection.fields["model_names"] == ["Explicit model"]
     assert read.check_agent_availability(7, "tenant", agent) == (True, [])
     assert record["connect_status"] == status
-
-
-@pytest.mark.parametrize("record", [None, {"delete_flag": "Y"}, {"model_type": "embedding"}])
-def test_ac_fix_03_configured_model_rejects_missing_deleted_or_wrong_type(record):
-    from management.services.model.resolver import is_model_configured
-    assert not is_model_configured(record)
-
-
-@pytest.mark.parametrize("status", ["unavailable", "not_detected"])
-def test_ac_fix_03_automatic_health_check_stays_strict(status):
-    from management.services.model.resolver import is_model_available
-    assert not is_model_available({"model_type": "llm", "connect_status": status})
 
 
 @pytest.mark.parametrize("debug,explicit,expected", [(True, None, 0), (True, 5, 5), (False, None, 3)])

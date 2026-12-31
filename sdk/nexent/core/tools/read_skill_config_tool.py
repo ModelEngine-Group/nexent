@@ -3,7 +3,7 @@
 import logging
 from copy import deepcopy
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import yaml
 
@@ -31,6 +31,7 @@ class ReadSkillConfigTool(Tool):
         config_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
         authorized_skill_names: Optional[list[str]] = None,
         isolated_skills_root: bool = False,
+        prepare_skill: Callable[[str], None] | None = None,
     ):
         """Initialize the tool with local skills directory and agent context.
 
@@ -46,6 +47,7 @@ class ReadSkillConfigTool(Tool):
         self.agent_id = agent_id
         self.tenant_id = tenant_id
         self.version_no = version_no
+        self.prepare_skill = prepare_skill
         if isolated_skills_root and (not local_skills_dir or not tenant_id or authorized_skill_names is None):
             raise ValueError("An isolated skill config tool requires a tenant, root and authorized names")
         self.isolated_skills_root = isolated_skills_root
@@ -72,6 +74,11 @@ class ReadSkillConfigTool(Tool):
 
         if not skill_name:
             return "[Error] skill_name is required"
+        if self.prepare_skill is not None:
+            try:
+                self.prepare_skill(skill_name)
+            except PermissionError as error:
+                return f"[Error] {error}"
 
         if self.isolated_skills_root:
             from nexent.skills.paths import resolve_skill_path

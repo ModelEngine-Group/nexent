@@ -6,7 +6,7 @@ import json
 
 from sqlalchemy import desc, select
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, ConversationNotFoundError
 from infrastructure.rdb.client import get_db_session

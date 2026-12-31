@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-SPA-RUNTIME-CLEANUP-20261210
+  change_type: refactor
+  title: 移除旧前端服务并验证当前 Vite、Nginx 和 Gateway 入口
+  description: Web 静态资源由 Vite 构建，生产入口继续使用 Nginx。测试直接验证当前负责路由、会话和项目配置的组件。
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-184, F-123, F-173, NAV-MENU-VISIBILITY, NEXENT-SERVICE-REPLICAS, OPS-MONITORING-UI]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [UT-FE-AUTO-0440200269363B14]
+    modified: [UT-FE-AUTO-B8AD6F5D0866704A, NAV-MENU-D1-001, API-AUTO-8CFB0598A62F2E58, API-AUTO-FB865AC656B0B645, OPS-MONITORING-UI-D4-001, NEXENT-WEB-CONFIG-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 原前端服务承担的开发代理、生产代理、会话和配置文件处理已分别迁入 Vite、Nginx、Gateway 和 Management。保留相应组件的边界断言。
+    behaviors:
+    - Vite 开发和预览共用代理路径与前缀设置。静态页面清单包含有效的动态路由，并正确识别无效路径。
+    - Gateway 处理认证 Cookie 和上游响应。Management 维护中英文项目配置的旧字段与默认值。
+    test_selectors:
+    - frontend/tests/apiProxyRouting.test.mjs
+    - frontend/tests/staticPages.test.mjs
+    - test/backend/gateway/test_browser_auth.py
+    - test/backend/services/test_web_branding.py
+    - test/backend/app/test_web_branding.py
+  notes: |
+    原 D1 保留用例 ID，在 Management 进程内验证配置工厂、文件系统、上传限制、独立语言回退、保存和损坏修复。D1 前端运行器与产品使用相同的 SPA 模块映射。
+    D3 从候选 Web 镜像发起请求，记录真实 Gateway 收到的原始路径、查询和受控 Management 的回执，观察两层服务分别中断和恢复。另以同一隔离账号比较真实 Web 和 Gateway 业务响应。
+    D2 和 D3 共用 Web 容器及临时服务的启动和清理逻辑。已有多副本 D3 继续保留其独占部署前置条件。运维 D4 使用当前页面标题和截图，并按 #4534 已上线的权限规则从授权租户的 Ops 目录读取 MCP 注册工具，保留历史工具钻取和禁止实时扫描的断言。

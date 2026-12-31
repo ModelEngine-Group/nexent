@@ -205,7 +205,7 @@ journey("CHAT-ACTIVITY-D4-001", async ({ page, contract }) => {
       )!.conversation_title = firstTitle;
       await route.fulfill({ json: { code: 0, data: firstTitle } });
     });
-    await page.route("**/api/conversation/1303", (route) =>
+    await page.route(/\/api\/conversation\/1303(?:\?|$)/, (route) =>
       route.fulfill({
         json: {
           code: 0,

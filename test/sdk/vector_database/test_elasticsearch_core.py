@@ -68,6 +68,12 @@ vector_pkg.base = vector_base_mod
 vector_utils_mod = types.ModuleType("sdk.nexent.vector_database.utils")
 vector_utils_mod.build_weighted_query = lambda query_text, weights: {"query": {"match": {"content": query_text}}}
 vector_utils_mod.format_size = lambda size: f"{size}B"
+_utils_spec = importlib.util.spec_from_file_location("_lexical_test_utils", REPO_ROOT / "sdk/nexent/vector_database/utils.py")
+_lexical_utils = importlib.util.module_from_spec(_utils_spec)
+_utils_spec.loader.exec_module(_lexical_utils)
+vector_utils_mod.HIGHLIGHT_PRE_TAG = _lexical_utils.HIGHLIGHT_PRE_TAG
+vector_utils_mod.HIGHLIGHT_POST_TAG = _lexical_utils.HIGHLIGHT_POST_TAG
+vector_utils_mod.extract_highlight_terms = _lexical_utils.extract_highlight_terms
 sys.modules["sdk.nexent.vector_database.utils"] = vector_utils_mod
 vector_pkg.utils = vector_utils_mod
 
@@ -1103,6 +1109,7 @@ def test_vectorize_documents_large_batch(elasticsearch_core_instance):
     ]
 
     with patch.object(elasticsearch_core_instance.client, 'bulk') as mock_bulk, \
+            patch.object(elasticsearch_core_instance.client.indices, 'put_settings'), \
             patch.object(elasticsearch_core_instance, '_force_refresh_with_retry') as mock_refresh, \
             patch('time.strftime') as mock_strftime, \
             patch('time.time') as mock_time, \
@@ -1261,6 +1268,17 @@ def test_delete_documents_success(elasticsearch_core_instance):
 
         assert result == 5
         mock_delete.assert_called_once()
+
+
+@pytest.mark.parametrize("ignore_missing", [True, False])
+def test_delete_documents_opt_in_treats_missing_projection_as_empty(elasticsearch_core_instance, caplog, ignore_missing):
+    error = exceptions.NotFoundError(404, "not found", {})
+    error.body = {"error": {"type": "index_not_found_exception"}}
+    with patch.object(elasticsearch_core_instance.client, "delete_by_query", side_effect=error):
+        assert elasticsearch_core_instance.delete_documents(
+            "nexent_tag_projection", "synthetic-resource", ignore_missing_index=ignore_missing,
+        ) == 0
+    assert ("Error deleting documents" not in caplog.text) == ignore_missing
 
 
 @pytest.mark.parametrize("refresh", ["wait_for", False])

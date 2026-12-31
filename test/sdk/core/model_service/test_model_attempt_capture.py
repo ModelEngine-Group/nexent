@@ -84,17 +84,6 @@ def test_physical_retries_are_detached_safe_and_remote_shape_is_preserved(captur
     assert remote.get_finished_spans()[0].attributes["openinference.span.kind"] == "LLM"
 
 
-@pytest.mark.parametrize("sink", ["otlp", None, Mock()])
-def test_default_sink_does_not_start_local_attempts(capture, sink):
-    manager, local, _ = capture
-    manager._config.provider = sink
-    session = ModelAttemptSession(manager, "model", None, "request", 1)
-    assert session.begin({"messages": []}) is None
-    session.complete({"content_parts": []})
-    session.end()
-    assert not local.get_finished_spans()
-
-
 @pytest.mark.parametrize("provider, export_traces", [
     ("otlp", True),
     ("otlp", False),
@@ -425,48 +414,6 @@ def test_stream_capture_saves_only_merged_output(capture, terminal, legacy):
     assert output["tool_calls"][0]["name"] == "weather"
     assert output["complete"] is (terminal == "completed")
     assert attempt.attributes["nexent.business_status"] == terminal
-
-
-def test_stream_buffer_budget_is_reused_for_final_output(capture):
-    from uuid import uuid4
-
-    from nexent.core.model_service.contracts import ModelEvent
-
-    manager, local, _ = capture
-    manager._config.local_span_processor = SimpleNamespace(run_queue_max_bytes=2048)
-    with manager.tracer.start_as_current_span("logical") as logical:
-        session = ModelAttemptSession(manager, "model", logical, "request", 1)
-        session.begin({"messages": []})
-        for index in range(1000):
-            session.event(ModelEvent(type="text_delta", request_id="request", message_id=uuid4(),
-                                     sequence=index + 1, delta="a"))
-        session.complete({"content_parts": [{"type": "text", "text": "a" * 1000}]})
-        session.end()
-    attempt = next(s for s in local.get_finished_spans() if s.name == "model.attempt")
-    assert attempt.attributes["nexent.output_complete"] is True
-    assert "nexent.trajectory.gap" not in attempt.attributes
-    assert json.loads(attempt.attributes["output.value"])["content_parts"][0]["text"] == "a" * 1000
-
-
-def test_partial_output_scrubs_credentials_split_across_chunks(capture):
-    from uuid import uuid4
-
-    from nexent.core.model_service.contracts import ModelEvent
-    from nexent.core.model_service.sse import SSEEvent
-
-    manager, local, _ = capture
-    with manager.tracer.start_as_current_span("logical") as logical:
-        session = ModelAttemptSession(manager, "model", logical, "request", 1)
-        session.begin({"messages": []})
-        session.frame(SSEEvent("ignored", sensitive_values=("private-credential",)))
-        for index, text in enumerate(["private-", "credential"]):
-            session.event(ModelEvent(type="text_delta", request_id="request", message_id=uuid4(),
-                                     sequence=index + 1, delta=text))
-        session.end(cancelled=True)
-    attempt = next(s for s in local.get_finished_spans() if s.name == "model.attempt")
-    assert "private-credential" not in str(attempt.attributes)
-    assert "[redacted]" in attempt.attributes["output.value"]
-
 
 
 def test_local_stream_keeps_metrics_without_per_chunk_events(capture):

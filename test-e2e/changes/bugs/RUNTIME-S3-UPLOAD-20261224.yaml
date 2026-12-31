@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: RUNTIME-S3-UPLOAD-20261224
+  change_type: bugfix
+  bug_id: RUNTIME-S3-UPLOAD-20261224
+  title: Restore Runtime workspace file uploads
+  description: Accept the validated upload stream through the Runtime storage adapter.
+  observed_behavior: The upload tool raises AttributeError because its Runtime storage adapter lacks upload_fileobj.
+  expected_behavior: The tool uploads the file bytes under the current run's output prefix and returns the permanent S3 reference.
+  escaped_stage: unknown
+  coverage_gap:
+    type: no_gap
+    description: TFP-D3-001 requires a downloadable report from the deployed upload flow. Prior tool UT supplied a client double that already implemented upload_fileobj and missed the adapter mismatch.
+  feature_contract_changed: false
+  affected_features:
+    existing: [TFP-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [TFP-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/infrastructure/test_run_file_storage.py
+    behaviors:
+      - Upload through the SDK tool and the Runtime adapter, verifying the exact object key, bytes and S3 reference.
+      - Enforce the run output prefix, default bucket and size limit before writing, and preserve the caller's ownership of the stream.
+      - Keep path upload and provider error handling covered by the existing adapter tests.
+    reason: Exercise the actual tool and adapter together with only the external storage provider mocked.
+  notes: >-
+    Baseline docs/Developing/runtime-minio-file-tools/specs/minio-file-tools/spec.md (RUNTIME-MINIO-004 through RUNTIME-MINIO-007).
+    TFP-D3-001 already calls upload_to_s3 in a deployed Runtime, checks the exact report bytes and rejects cross-tenant download.
+    KSM-FILES-D3-001 checks output files on a shared volume and lacks a storage upload assertion.

@@ -44,7 +44,8 @@ def assert_admission_rejection(response, status, code):
     assert response.headers["Content-Type"].startswith("application/json")
     assert response.headers["Retry-After"] == "1"
     body = response.json()
-    assert body["code"] == code and body["retryable"] is True
+    assert body["code"] == code
+    assert body["retryable"] is True
 
 
 def assert_store_rejection(response, code):
@@ -258,7 +259,7 @@ def exercise_public_admission(web_url, northbound_url, identities, api_keys, age
                 northbound.post(NORTHBOUND_RUN, headers=northbound_auth["owner"],
                                 json=northbound_payload(northbound_id, "nb-quota")),
             ):
-                assert_admission_rejection(denied, 429, "RUNTIME_CAPACITY_FULL")
+                assert_admission_rejection(denied, 429, "THREAD_POOL_CAPACITY_FULL")
             assert snapshot(northbound_id) == quota_before
             fault_before = state(recovery_id)
             assert not fault_before["reservations"] and not fault_before["messages"] and not fault_before["event_ids"]
@@ -372,7 +373,7 @@ def exercise_local_lane(url_a, url_b, stable_url, identity, agent, token, *, con
             assert not before["reservations"] and not before["messages"] and not before["event_ids"]
             candidate_payload = payload(candidate, "lane-b", "other_agent_id")
             denied = first.post(RUN_PATH, headers=authorization, json=candidate_payload)
-            assert_admission_rejection(denied, 429, "RUNTIME_CAPACITY_FULL")
+            assert_admission_rejection(denied, 429, "THREAD_POOL_CAPACITY_FULL")
             assert state() == (held, before)
             assert control("probe")["calls_by_tag"] == {"lane-a": 1}
 
@@ -460,7 +461,7 @@ def exercise_agent_backlog(url_a, url_b, stable_url, identity, agent, token, *, 
                 for tag in (queued, overflow):
                     assert_unstarted(before[tag])
 
-                assert_admission_rejection(post(first, overflow), 429, "RUNTIME_CAPACITY_FULL")
+                assert_admission_rejection(post(first, overflow), 429, "THREAD_POOL_CAPACITY_FULL")
                 saturated = capacity("a")
                 assert occupancy(saturated) == (1, 1, 0) and saturated["rejected_count"] == left["rejected_count"] + 1
                 assert states() == before and calls() == {holder: 1}

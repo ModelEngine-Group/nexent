@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from contracts.errors.exceptions import AccountConflictError
-from management.cli import account as cli
+from deploy.common.bootstrap import account as cli
 from management.utils.account_passwords import verify_password
 
 
@@ -23,10 +23,10 @@ def store(mocker):
     session.execute.return_value.scalars.return_value.all.return_value = [SimpleNamespace(user_role="SU", roles=["SU"])]
     mocker.patch("infrastructure.rdb.client.get_db_session", return_value=nullcontext(session))
     lock = mocker.patch("management.db.identity.account.lock_account_keys")
-    lookup = mocker.patch("management.db.identity.account.get_account_by_email", return_value=None)
+    lookup = mocker.patch("infrastructure.rdb.account_lookup.get_account_by_email", return_value=None)
     create = mocker.patch("management.db.identity.account.create_account", return_value={"user_id": "new-su"})
     member = mocker.patch("management.db.identity.user_tenant.insert_user_tenant")
-    configuration = mocker.patch("management.cli.account.load_system_configuration")
+    configuration = mocker.patch("deploy.common.bootstrap.account.load_system_configuration")
     return SimpleNamespace(
         configuration=configuration,
         session=session,

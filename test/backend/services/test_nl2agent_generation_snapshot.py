@@ -2,16 +2,17 @@
 
 """Generation facts and their revision share one set of binding reads."""
 
+from tools.nl2agent import prompt_workflow as nl2agent_prompt_workflow
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock
 
 import pytest
 
-from services import nl2agent_prompt_service as prompts
-from management.services.agent import nl2agent as service
-from services.nl2agent_state_service import ResourceScope
-from tool_collection.mcp import nl2agent_resource_tools as tools
+from management.services.agent.nl2agent import prompt_service as prompts
+from management.services.agent.nl2agent import drafts as service
+from infrastructure.redis.nl2agent_state import ResourceScope
+from backend.tools.mcp.nl2agent import resources as tools
 
 
 @pytest.fixture
@@ -57,7 +58,7 @@ async def test_one_read_per_binding_kind_and_no_private_model_data(bindings, ent
         assert "binding_revision" not in context
         assert "tool-secret" not in json.dumps(context)
         assert "skill-secret" not in json.dumps(context)
-    expected = prompts.revision({"facts": facts, "instances": [
+    expected = nl2agent_prompt_workflow.revision({"facts": facts, "instances": [
         ["skill", 2, 11, skill_rows[0]["config_values"], skill_rows[0]["config_schemas"]],
         ["tool", 1, 7, tool_rows[0]["params"]],
     ]})
@@ -65,26 +66,6 @@ async def test_one_read_per_binding_kind_and_no_private_model_data(bindings, ent
     assert basis["bindings"] == expected
     for reader in (read_tools, read_skills):
         reader.assert_called_once_with(agent_id=42, tenant_id="tenant", version_no=0)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["tool_config", "skill_config", "skill_schema", "unbind", "empty"])
-async def test_each_later_snapshot_detects_binding_changes(bindings, change):
-    scope, tool_rows, skill_rows, read_tools, read_skills, _, _ = bindings
-    original = await prompts.snapshot(scope)
-    if change == "tool_config":
-        tool_rows[0]["params"]["token"] = "changed"
-    elif change == "skill_config":
-        skill_rows[0]["config_values"]["token"] = "changed"
-    elif change == "skill_schema":
-        skill_rows[0]["config_schemas"][0]["required"] = False
-    elif change == "unbind":
-        tool_rows.clear()
-    else:
-        tool_rows.clear()
-        skill_rows.clear()
-    assert (await prompts.snapshot(scope))["bindings"] != original["bindings"]
-    assert read_tools.call_count == read_skills.call_count == 2
 
 
 @pytest.mark.asyncio

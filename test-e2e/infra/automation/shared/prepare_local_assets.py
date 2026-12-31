@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Prepare explicit asset families for local targets; never run test cases."""
 import argparse
 import asyncio
@@ -26,7 +27,7 @@ async def main():
             author = os.environ.get('NEXENT_TEST_MARKET_AUTHOR') or 'tenant_a_dev'
             await prepare_skill(await sign_in(author), role='d4_created', cleanup_identity=author, owner='LOCAL-MARKET-SKILL-PREP')
         elif family == 'automation_task':
-            await prepare_automation_task(await sign_in('tenant_a_user'))
+            await prepare_automation_task(await sign_in('tenant_a_user'), agent_owner=await sign_in('tenant_a_dev'))
         elif family == 'share_assets':
             await prepare_share_assets(identity)
         elif family == 'tag_resources':
@@ -34,16 +35,16 @@ async def main():
             await prepare_tag_resources(identity)
         elif family == 'basic_agent':
             from shared.factories.agent import prepare_basic_agent
-            await prepare_basic_agent(await sign_in('tenant_a_user'))
+            await prepare_basic_agent(await sign_in('tenant_a_dev'))
         elif family == 'tool_agent':
             from shared.factories.mcp import prepare_tool_agent
-            await prepare_tool_agent(await sign_in('tenant_a_user'))
+            await prepare_tool_agent(await sign_in('tenant_a_dev'))
         elif family == 'relationship_agent':
             from shared.factories.agent import prepare_relationship_agent
-            await prepare_relationship_agent(await sign_in('tenant_a_user'))
+            await prepare_relationship_agent(await sign_in('tenant_a_dev'))
         elif family == 'metadata_agent':
             from shared.factories.agent import prepare_metadata_agent
-            await prepare_metadata_agent(await sign_in('tenant_a_user'))
+            await prepare_metadata_agent(await sign_in('tenant_a_dev'))
         elif family=='performance_upload':
             from shared.factories.performance import prepare_upload_target
             await prepare_upload_target(identity)
@@ -52,7 +53,7 @@ async def main():
             await prepare_range_attachment(await sign_in('tenant_a_user'))
         elif family=='skill_agent':
             from shared.factories.skill import prepare_skill_agent
-            await prepare_skill_agent(identity,await sign_in('tenant_a_user'))
+            await prepare_skill_agent(identity,await sign_in('tenant_a_dev'))
         elif family=='agent_listing':
             from shared.factories.repository import prepare_agent_listing
             await prepare_agent_listing(await sign_in('tenant_a_dev'),identity)

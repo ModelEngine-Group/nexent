@@ -13,6 +13,7 @@ export interface TenantApiKey {
   owner_cas_username?: string | null;
   owner_email?: string | null;
   owner_role?: string | null;
+  owner_role_name?: string | null;
   create_time?: string | null;
   last_used_time?: string | null;
   total_usage_count: number;

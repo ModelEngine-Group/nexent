@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Create an owned automation task without executing the AGT-054 test."""
 from datetime import datetime, timedelta, timezone
 from .agent import _draft_agent
@@ -7,13 +8,13 @@ from shared.asset_registry import register_asset
 from shared.http import client, assert_status, MODEL_TIMEOUT
 
 
-async def prepare_automation_task(identity):
+async def prepare_automation_task(identity, *, agent_owner):
     owner='LOCAL-AUTOMATION-PREP'
-    async with _draft_agent(identity, name_prefix='local-scheduler', retain_for_batch=True,
+    async with _draft_agent(agent_owner, name_prefix='local-scheduler', retain_for_batch=True,
                             owner_case_id=owner, registry_role='automation_seed') as (agent_id, _):
         conversation_id=await _create_conversation(identity,'Local automation fixture')
         register_asset('automation','conversation_id',conversation_id,owner_case_id=owner,cleanup={
-            'service':'runtime','identity':'tenant_a_user','method':'DELETE',
+            'service':'runtime','identity':identity.id,'method':'DELETE',
             'path':f'/conversation/{conversation_id}','allowed_statuses':[200,404]})
         async with client('runtime',token=identity.access_token,timeout=MODEL_TIMEOUT) as api:
             proposed=await api.post('/agent/automations/proposals',json={
@@ -32,7 +33,7 @@ async def prepare_automation_task(identity):
             assert_status(confirmed,200)
             task_id=int((confirmed.json().get('data') or {})['task_id'])
             register_asset('automation','seeded_task_id',task_id,owner_case_id=owner,cleanup={
-                'service':'runtime','identity':'tenant_a_user','method':'DELETE',
+                'service':'runtime','identity':identity.id,'method':'DELETE',
                 'path':f'/agent/automations/{task_id}','allowed_statuses':[200,404]})
             paused=await api.post(f'/agent/automations/{task_id}/pause')
             assert_status(paused,200)

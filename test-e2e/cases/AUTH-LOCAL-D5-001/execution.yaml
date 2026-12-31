@@ -22,15 +22,20 @@ acceptance_bindings:
   - test_account_migration_source_snapshot_without_audit_import
   - test_account_migration_database_error_rolls_back_partial_inserts
   - test_account_migration_serializes_online_creation_with_one_writer_lock
-  - test_account_profile_single_sql_upgrade_and_replay
-  - test_account_profile_conflict_rolls_back_single_sql
+  - test_account_profile_full_upgrade_and_replay
+  - test_account_profile_role_conflict_rolls_back_and_email_conflict_is_preserved
   - test_consolidated_schema_provider_identities_and_final_email_conflicts
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
-notes: Isolated PostgreSQL fixture; uses NEXENT_AUTH_TEST_DSN and an authorized Docker
-  daemon for labelled disposable deployment resources. Requires the Docker CLI, Bash
-  and cached nexent/nexent:latest and postgres:15-alpine images. No deployed Supabase
-  is accessed; automatic_upgrade and cleanup helpers own and release their test resources.
+notes: Migration preparation and upgrade verification use the production entrypoint with init.sql and the complete
+  migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
+  or container and releases connections and resources in finally. Data seeds and database fault injection are
+  separate from migration execution; no selected file or merged source section is executed by this Case. Isolated
+  PostgreSQL fixture; uses NEXENT_AUTH_TEST_DSN and an authorized Docker daemon for labelled disposable deployment
+  resources. Requires the Docker CLI, Bash, psql and cached nexent/nexent:latest and postgres:15-alpine images.
+  No deployed Supabase is accessed; automatic_upgrade and cleanup helpers own and release their test resources.
+  Worker images package init.sql and the full migration directory only under /opt/nexent/sql, with account
+  tools under /opt/deploy/sql/tools; they do not inject a checkout-style runner.

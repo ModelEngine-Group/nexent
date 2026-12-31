@@ -28,7 +28,7 @@ export function deploymentCoreSwitch(page: Page, baseUrl: string) {
     const core: AgentCore = phase === "jiuwen" ? "jiuwen" : "smolagents";
     return {
       core,
-      fixtureContainer: "nexent-config",
+      fixtureContainer: "nexent-management",
       fixtureDirectory: "/tmp",
       select: async (requested: AgentCore) => {
         if (requested !== core || await deployedCore() !== core) {

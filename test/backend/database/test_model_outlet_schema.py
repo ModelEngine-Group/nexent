@@ -9,7 +9,7 @@ from sqlalchemy.schema import CreateColumn, SetColumnComment
 
 @pytest.fixture(scope="module")
 def table():
-    from management.db.model.models import ModelRecord
+    from infrastructure.rdb.model_record import ModelRecord
     return ModelRecord.__table__
 
 

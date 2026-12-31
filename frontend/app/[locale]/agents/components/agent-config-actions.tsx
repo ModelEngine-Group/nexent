@@ -7,7 +7,12 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { App, Button, Dropdown, Modal, Tooltip, type MenuProps } from "antd";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   Copy,
   FileOutput,
@@ -15,16 +20,22 @@ import {
   GitBranch,
   MoreHorizontal,
   Network,
-  Share2,
   LineChart,
+  Share2,
+  ClipboardCheck,
+  Send,
+  Settings2,
   Trash2,
 } from "lucide-react";
 
-import A2AServerSettingsPanel from "./a2a/A2AServerSettingsPanel";
+import A2AServerSettingsPanel from "@/components/agent/A2AServerSettingsPanel";
 import AgentCallRelationshipModal from "@/components/agent/AgentCallRelationshipModal";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentInfo } from "@/hooks/agent/useAgentInfo";
+import { TOOLS_QUERY_KEY, fetchToolList } from "@/hooks/agent/useToolList";
 import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
+import { isMcpGrantMissing } from "@/lib/mcpToolGrant";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { a2aClientService } from "@/services/a2aService";
@@ -32,34 +43,60 @@ import {
   deleteAgent,
   exportAgent,
   generateUniqueCopyName,
-  normalizeTags,
   searchAgentInfo,
   updateAgentInfo,
   updateToolConfig,
 } from "@/services/agentConfigService";
 import { useAgentStore } from "@/stores/agentStore";
-import type { Agent } from "@/types/agentConfig";
-import type {
-  AgentRepositoryListingCreatePayload,
-  MyEditableAgentItem,
-} from "@/types/agentRepository";
-import { isCurrentVersionListed } from "@/lib/agentRepositoryMine";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { RESOURCE_REPOSITORY_PERMISSION_ROUTE } from "@/const/resourceRepository";
+import { buildResourceRepositoryHref } from "@/lib/resourceRepositoryRoutes";
+import { getAgentUsageGuideAccess } from "@/lib/agentUsageGuide";
 import { useCreateAgentRepositoryListing } from "@/hooks/agentRepository/useAgentRepositoryListings";
 import { AgentApplyListingModal } from "@/components/agent/AgentApplyListingModal";
+import { AgentUsageGuideModal } from "@/components/agent/AgentUsageGuideModal";
+import type { Agent } from "@/types/agentConfig";
+
+/**
+ * Ids of the tools of MCP services the user holds no grant for. The Agent
+ * detail does not carry that mark; the tool list does. Empty when the list
+ * cannot be read: the server then refuses the binding and the copy fails.
+ */
+async function loadUnbindableToolIds(
+  queryClient: QueryClient
+): Promise<Set<string>> {
+  try {
+    const catalog = await queryClient.fetchQuery({
+      queryKey: TOOLS_QUERY_KEY,
+      queryFn: fetchToolList,
+      staleTime: 60_000,
+    });
+    return new Set(
+      catalog.filter(isMcpGrantMissing).map((tool) => String(tool.id))
+    );
+  } catch (error) {
+    log.warn("Skip the tool grant check because the tool list failed", error);
+    return new Set();
+  }
+}
 
 export default function AgentConfigActions({
-  agent,
   agentId: agentIdProp,
   agentName: agentNameProp,
+  agent,
   readOnly,
   variant = "buttons",
+  onConfigure,
+  onPublish,
   onManageVersions,
 }: {
-  agent?: Agent;
   agentId?: number | null;
   agentName?: string;
+  agent?: Agent;
   readOnly?: boolean;
   variant?: "buttons" | "menu" | "table";
+  onConfigure?: (agentId: number) => void;
+  onPublish?: (agentId: number) => void;
   onManageVersions?: (agentId: number) => void;
 }) {
   const { t } = useTranslation("common");
@@ -72,6 +109,7 @@ export default function AgentConfigActions({
     agentId?: string;
     locale?: string;
   }>();
+  const { canAccessRoute } = useAuthorizationContext();
   const storeAgentId = useAgentStore((state) => state.agentId);
   const agentId = agentIdProp ?? storeAgentId;
   const editedAgent = useAgentStore((state) => state.editedAgent);
@@ -83,45 +121,28 @@ export default function AgentConfigActions({
   const { agentInfo } = useAgentInfo(variant === "buttons" ? agentId : null);
   const [isRelationshipVisible, setIsRelationshipVisible] = useState(false);
   const [isA2ASettingsVisible, setIsA2ASettingsVisible] = useState(false);
-  const [listingTarget, setListingTarget] =
-    useState<MyEditableAgentItem | null>(null);
+  const [repositoryDialog, setRepositoryDialog] = useState<
+    "apply" | "guide" | null
+  >(null);
   const createListing = useCreateAgentRepositoryListing();
-  const listingAgent: MyEditableAgentItem | null =
+  const versionNo = agent?.current_version_no ?? 0;
+  const canAccessRepository = canAccessRoute(
+    RESOURCE_REPOSITORY_PERMISSION_ROUTE
+  );
+  const canApply =
+    canAccessRepository &&
+    !isReadOnly &&
+    versionNo > 0 &&
+    agent?.latest_review?.status !== "pending_review";
+  const repositoryAgent =
     agent && agentId !== null
       ? {
+          ...agent,
           agent_id: agentId,
-          name: agent.display_name || agent.name,
-          description: agent.description,
-          current_version_no: agent.current_version_no,
-          version_label: agent.version_label,
-          icon_url: agent.icon_url,
-          tags: normalizeTags(agent.tags),
-          permission: isReadOnly ? "READ_ONLY" : "EDIT",
+          name: agentName,
           repository_info: agent.repository_info ?? [],
         }
       : null;
-  const canEvaluate = (listingAgent?.current_version_no ?? 0) > 0;
-  const canApplyListing =
-    canEvaluate &&
-    !isReadOnly &&
-    listingAgent !== null &&
-    !isCurrentVersionListed(listingAgent);
-  const submitListing = async (
-    payload: AgentRepositoryListingCreatePayload
-  ) => {
-    if (!listingTarget || createListing.isPending) return;
-    try {
-      await createListing.mutateAsync({
-        agentId: listingTarget.agent_id,
-        versionNo: listingTarget.current_version_no!,
-        payload,
-      });
-      message.success(t("repository.mine.applySuccess"));
-      setListingTarget(null);
-    } catch {
-      message.error(t("repository.mine.applyError"));
-    }
-  };
   const { data: a2aSettingsData, isLoading: isLoadingA2ASettings } = useQuery({
     queryKey: ["a2aServerSettings", agentId],
     queryFn: () => a2aClientService.getServerSettings(agentId!),
@@ -179,9 +200,14 @@ export default function AgentConfigActions({
       }
       const detail = detailResult.data;
       const tools = Array.isArray(detail.tools) ? detail.tools : [];
-      const unavailableTools = tools.filter(
-        (tool: any) => tool && tool.is_available === false
-      );
+      // A tool the user cannot bind to the copy is left out with a warning:
+      // an unavailable one, or one of an MCP service the user holds no grant for.
+      const unbindableIds = await loadUnbindableToolIds(queryClient);
+      const isLeftOut = (tool: any) =>
+        !tool ||
+        tool.is_available === false ||
+        unbindableIds.has(String(tool.id));
+      const unavailableTools = tools.filter(isLeftOut);
       const unavailableToolNames = unavailableTools
         .map(
           (tool: any) =>
@@ -189,7 +215,7 @@ export default function AgentConfigActions({
         )
         .filter((name: string) => Boolean(name));
       const enabledToolIds = tools
-        .filter((tool: any) => tool && tool.is_available !== false)
+        .filter((tool: any) => !isLeftOut(tool))
         .map((tool: any) => Number(tool.id))
         .filter((id: number) => Number.isFinite(id));
       const subAgentIds = (
@@ -249,6 +275,8 @@ export default function AgentConfigActions({
         enabled: detail.enabled,
         business_description: detail.business_description,
         prompt: detail.prompt,
+        greeting_message: detail.greeting_message,
+        example_questions: detail.example_questions,
         business_logic_model_name:
           detail.business_logic_model_name ?? undefined,
         business_logic_model_id: detail.business_logic_model_id ?? undefined,
@@ -268,7 +296,8 @@ export default function AgentConfigActions({
 
       if (!createResult.success || !createResult.data?.agent_id) {
         message.error(
-          getTenantResourceLimitMessage(createResult.error, t) ||
+          getResourceNotVisibleMessage(createResult.error, t) ||
+            getTenantResourceLimitMessage(createResult.error, t) ||
             createResult.message ||
             t("agentConfig.agents.copyFailed")
         );
@@ -277,16 +306,20 @@ export default function AgentConfigActions({
       const newAgentId = Number(createResult.data.agent_id);
 
       for (const tool of tools) {
-        if (!tool || tool.is_available === false) continue;
+        if (isLeftOut(tool)) continue;
         const params =
           tool.initParams?.reduce((acc: Record<string, any>, param: any) => {
             acc[param.name] = param.value;
             return acc;
           }, {}) || {};
-        try {
-          await updateToolConfig(Number(tool.id), newAgentId, params, true);
-        } catch (error) {
-          log.error("Failed to copy tool configuration:", error);
+        const result = await updateToolConfig(
+          Number(tool.id),
+          newAgentId,
+          params,
+          true
+        );
+        if (!result.success) {
+          log.error("Failed to copy tool configuration:", result.error);
           message.error(t("agentConfig.agents.copyFailed"));
           return;
         }
@@ -351,32 +384,80 @@ export default function AgentConfigActions({
 
   const disabled = agentId === null;
   const menuItems: NonNullable<MenuProps["items"]> = [];
-  if (agent) {
-    menuItems.push(
-      {
-        key: "listing",
-        icon: <Share2 className="size-3.5" />,
-        label: t("agentConfig.list.listing"),
-        disabled: !canApplyListing || createListing.isPending,
-        onClick: () => {
-          if (canApplyListing) setListingTarget(listingAgent);
-        },
+  if (onConfigure) {
+    menuItems.push({
+      key: "configure",
+      icon: <Settings2 className="size-3.5" />,
+      label: t("agentConfig.list.configure"),
+      disabled,
+      onClick: () => {
+        if (agentId !== null) onConfigure(agentId);
       },
-      {
+    });
+  }
+  if (onPublish) {
+    menuItems.push({
+      key: "publish",
+      icon: <Send className="size-3.5" />,
+      label: t("agentConfig.list.publish"),
+      disabled: disabled || isReadOnly,
+      onClick: () => {
+        if (agentId !== null) onPublish(agentId);
+      },
+    });
+  }
+  if (onConfigure || onPublish) menuItems.push({ type: "divider" });
+  if (repositoryAgent) {
+    if (canApply) {
+      menuItems.push({
+        key: "applyListing",
+        icon: <Share2 className="size-3.5" />,
+        label: t("agentRepository.mine.menu.apply"),
+        onClick: () => setRepositoryDialog("apply"),
+      });
+    }
+    if (canAccessRepository && repositoryAgent.latest_review) {
+      const reviewId = repositoryAgent.latest_review.review_id;
+      menuItems.push({
+        key: "viewReview",
+        icon: <ClipboardCheck className="size-3.5" />,
+        label: t("resourceCenter.tab.review"),
+        onClick: () =>
+          router.push(
+            buildResourceRepositoryHref(locale || "en", {
+              tab: "review",
+              reviewId,
+            })
+          ),
+      });
+    }
+    if (versionNo > 0 && canAccessRoute("/evaluation")) {
+      menuItems.push({
         key: "evaluate",
         icon: <LineChart className="size-3.5" />,
         label: t("agentRepository.mine.evaluate"),
-        disabled: !canEvaluate,
         onClick: () => {
-          if (canEvaluate && agentId !== null)
-            router.push(
-              `/${locale ?? pathname.split("/")[1]}/evaluation?agent_ids=${encodeURIComponent(JSON.stringify([agentId]))}`
-            );
+          const query = new URLSearchParams({
+            agent_ids: JSON.stringify([repositoryAgent.agent_id]),
+          });
+          router.push(`/${locale || "en"}/evaluation?${query}`);
         },
-      }
-    );
+      });
+    }
+    if (
+      getAgentUsageGuideAccess({
+        currentVersionNo: versionNo,
+        permission: agent?.permission,
+      }).canOpen
+    ) {
+      menuItems.push({
+        key: "usageGuide",
+        icon: <Share2 className="size-3.5" />,
+        label: t("agentRepository.mine.menu.usageGuide"),
+        onClick: () => setRepositoryDialog("guide"),
+      });
+    }
   }
-  if (agent) menuItems.push({ type: "divider" });
   menuItems.push(
     {
       key: "copy",
@@ -444,15 +525,34 @@ export default function AgentConfigActions({
 
   return (
     <>
-      {listingTarget && (
+      {repositoryAgent && repositoryDialog === "apply" && canApply && (
         <AgentApplyListingModal
           open
-          agent={listingTarget}
+          agent={repositoryAgent}
           isSubmitting={createListing.isPending}
-          onClose={() => {
-            if (!createListing.isPending) setListingTarget(null);
+          onClose={() => setRepositoryDialog(null)}
+          onSubmit={async (payload) => {
+            try {
+              await createListing.mutateAsync({
+                agentId: repositoryAgent.agent_id,
+                versionNo,
+                payload,
+              });
+              message.success(t("repository.mine.applySuccess"));
+              setRepositoryDialog(null);
+            } catch {
+              message.error(t("repository.mine.applyError"));
+            }
           }}
-          onSubmit={submitListing}
+        />
+      )}
+      {repositoryAgent && repositoryDialog === "guide" && (
+        <AgentUsageGuideModal
+          open
+          agent={repositoryAgent}
+          locale={locale || "en"}
+          canAccessApiKeys={canAccessRoute("/users")}
+          onClose={() => setRepositoryDialog(null)}
         />
       )}
       {variant === "table" ? (

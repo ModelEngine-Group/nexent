@@ -12,7 +12,7 @@ import sys
 from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
-from backend.http.logging import HybridRotatingFileHandler
+from web.logging import HybridRotatingFileHandler
 from contracts.constants.environment import (
     AGENT_WORKSPACE_ROOT,
     CONTAINER_SKILLS_PATH,
@@ -68,7 +68,7 @@ def configured_roots():
 
 
 def workspace(roots, token, role):
-    from runtime.workspace import create_run_workspace
+    from runtime.execution.workspace_paths import create_run_workspace
 
     path = Path(create_run_workspace(token, token_run_id(token, role), workspace_root=roots["workspace"]))
     if path != path.resolve():
@@ -130,10 +130,10 @@ def read_settings(roots, token):
 
 
 def verify_management_settings(token):
-    from management.services.memory.providers.plugins import PluginLoader
+    from plugins.memory.loader import PluginLoader
     from management.services.skill.local_config import SkillConfigPaths
-    from management.services.skill.params import _parse_skill_params_from_config_bytes
-    from management.services.skill.yaml_cache import skill_yaml_cache
+    from tools.skill.configuration import _parse_skill_params_from_config_bytes
+    from tools.skill.cache import skill_yaml_cache
 
     roots = {"skills": Path(CONTAINER_SKILLS_PATH), "plugins": Path(MEMORY_PROVIDER_PLUGINS_DIR)}
     receipt = read_settings(roots, token)

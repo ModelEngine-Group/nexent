@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-STATISTICS-PERF-20261223
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-STATISTICS-PERF-20261223
+  title: 后台统计复用已保存的模型首 Token 耗时样本
+  description: 摘要写入时保存有效样本，历史缺失记录按批次补齐。保持原有快照读取方式和精确分位数，对没有变化的范围跳过重算。
+  affected_features:
+    existing: []
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001]
+    modified: [CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 投影保留有效样本、零值与重复值，缺失和空数组分开，过期不计入 TTFT。
+    - 历史补齐有界且重试安全，数据库按样本聚合，租户与全局随输入变化刷新，记录耗时与结果。
+    test_selectors:
+    - test/backend/services/trajectory/test_summary_projection.py
+    - test/backend/services/trajectory/test_summary_lifecycle.py
+    - test/backend/services/trajectory/test_statistics_refresh.py
+    - test/backend/utils/test_trajectory_environment.py
+    reason: 在已有摘要、后台刷新、快照发布测试补边界，真实 Redis 和 PostgreSQL 由通知 D3 验证。
+  notes: >-
+    TRJ-RULE-002/003/006. Ops uses the existing D3 private channel, schema, temporary archive and worker cleanup.
+    The unchanged D2 verifies snapshot reads. The existing load Case remains blocked. Local SPEC draft
+    chat-trajectory-statistics-performance because the sibling document checkout is unavailable.

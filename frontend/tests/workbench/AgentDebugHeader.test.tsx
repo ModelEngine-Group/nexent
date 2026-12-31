@@ -44,6 +44,8 @@ function SourcesProbe({
 
 const fixture = vi.hoisted(() => ({
   locale: "zh" as "zh" | "en",
+  supportsPlanning: true,
+  agentCore: "smolagents",
   agentId: 42 as number | null,
   editedAgent: {
     name: "Internal name",
@@ -51,6 +53,7 @@ const fixture = vi.hoisted(() => ({
     model_ids: [3],
   } as AgentDraft | null,
   runtime: {
+    threads: { getState: () => ({ mainThreadId: "main" }) },
     thread: {
       cancelRun: vi.fn(),
       reset: vi.fn(),
@@ -77,6 +80,12 @@ vi.mock("@assistant-ui/react", () => ({
   useLocalRuntime: () => fixture.runtime,
   useAui: () => ({}),
   useAuiState: () => false,
+}));
+vi.mock("@/components/providers/deploymentProvider", () => ({
+  useDeployment: () => ({
+    agentCore: fixture.agentCore,
+    supportsPlanning: fixture.supportsPlanning,
+  }),
 }));
 vi.mock("@/hooks/useConfig", () => ({ useConfig: () => ({}) }));
 vi.mock("@/app/newchat/adapter/attachment-adapter", () => ({
@@ -162,6 +171,8 @@ vi.mock("@/app/agents/[agentId]/components/debug/compare-panel", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.locale = "zh";
+  fixture.agentCore = "smolagents";
+  fixture.supportsPlanning = true;
   fixture.agentId = 42;
   fixture.editedAgent = {
     name: "Internal name",
@@ -205,28 +216,25 @@ function ControlledPanel() {
   );
 }
 
-it("switches ordinary debug mode both ways and updates the runtime planning flag", () => {
-  render(<ControlledPanel />);
-  const mode = screen.getByTestId("single-chat-mode");
-  const toggle = screen.getByRole("button", { name: "Switch single mode" });
-  expect(mode).toHaveTextContent("execution");
+it("automatically permits planning only for a confirmed supported deployment without starting a run", () => {
+  const view = render(<ControlledPanel />);
+  expect(screen.getByTestId("single-chat-mode")).toHaveTextContent("planning");
   expect(fixture.runtime.thread.composer.setRunConfig).toHaveBeenLastCalledWith(
     {
-      custom: { agentId: 42, enablePlan: false, modelId: "3" },
+      custom: expect.objectContaining({
+        agentId: 42,
+        enablePlan: true,
+        modelId: "3",
+        planStore: expect.any(Object),
+      }),
     }
   );
-  fireEvent.click(toggle);
-  expect(mode).toHaveTextContent("planning");
+  fixture.supportsPlanning = false;
+  view.rerender(<ControlledPanel />);
+  expect(screen.getByTestId("single-chat-mode")).toHaveTextContent("execution");
   expect(fixture.runtime.thread.composer.setRunConfig).toHaveBeenLastCalledWith(
     {
-      custom: { agentId: 42, enablePlan: true, modelId: "3" },
-    }
-  );
-  fireEvent.click(toggle);
-  expect(mode).toHaveTextContent("execution");
-  expect(fixture.runtime.thread.composer.setRunConfig).toHaveBeenLastCalledWith(
-    {
-      custom: { agentId: 42, enablePlan: false, modelId: "3" },
+      custom: expect.objectContaining({ enablePlan: false }),
     }
   );
   expect(fixture.runtime.thread.reset).not.toHaveBeenCalled();
@@ -234,16 +242,14 @@ it("switches ordinary debug mode both ways and updates the runtime planning flag
   expect(remoteChatModelAdapter.run).not.toHaveBeenCalled();
 });
 
-it("shares the mode across ordinary and compare views without clearing unsent text", () => {
+it("preserves automatic planning and unsent text across ordinary and compare views", () => {
   render(<ControlledPanel />);
   const draft = screen.getByRole("textbox", { name: "Single draft" });
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
-  fireEvent.click(screen.getByRole("button", { name: "Switch single mode" }));
   fireEvent.click(screen.getByRole("button", { name: "切换对比模式" }));
   expect(screen.getByTestId("compare-chat-mode")).toHaveTextContent("planning");
-  fireEvent.click(screen.getByRole("button", { name: "Switch compare mode" }));
   fireEvent.click(screen.getByRole("button", { name: "切换对比模式" }));
-  expect(screen.getByTestId("single-chat-mode")).toHaveTextContent("execution");
+  expect(screen.getByTestId("single-chat-mode")).toHaveTextContent("planning");
   expect(draft).toBeVisible();
   expect(draft).toHaveValue("Keep this draft");
   expect(fixture.runtime.thread.reset).not.toHaveBeenCalled();
@@ -479,3 +485,23 @@ it("renders the empty state without active header controls when no agent is sele
     screen.getByText(zh["systemPrompt.nonEditing.subtitle"])
   ).toBeInTheDocument();
 });
+
+it.each(["smolagents", "jiuwen"])(
+  "permits automatic planning in both debug views on %s",
+  (core) => {
+    fixture.agentCore = core;
+    render(<ControlledPanel />);
+    expect(screen.getByTestId("single-chat-mode")).toHaveTextContent(
+      "planning"
+    );
+    expect(screen.getByTestId("compare-chat-mode")).toHaveTextContent(
+      "planning"
+    );
+    expect(
+      fixture.runtime.thread.composer.setRunConfig
+    ).toHaveBeenLastCalledWith({
+      custom: expect.objectContaining({ enablePlan: true }),
+    });
+    expect(remoteChatModelAdapter.run).not.toHaveBeenCalled();
+  }
+);

@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-DOCKER-BACKUP-INSPECT-20261223
+  change_type: bugfix
+  bug_id: DEPLOY-DOCKER-BACKUP-INSPECT-20261223
+  title: Check the running Management container independently during Docker backup
+  description: Recheck the Management container selected during upgrade discovery and isolate standalone backup probes.
+  observed_behavior: A missing nexent-management emitted a blank line before the running legacy nexent-config result, stopping stage 2 on v2.9.0.
+  expected_behavior: A running legacy or current container permits backup. A stopped or missing selected container blocks copying and migration.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: Docker fixtures returned true for every running-state query, even when only the legacy container existed.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [DEPLOY-UPGRADE-D5-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Exercise legacy Docker CLI output and ensure that failed probes cannot supply a running state.
+    - Verify the upgrade checks only the discovered container before copying selected data.
+    reason: The existing manual upgrade case covers live backup. The exact stdout and exit status combinations require controlled Docker fixtures.
+    test_selectors:
+    - test/backend/deploy/test_selective_backup.py
+    - test/backend/deploy/test_online_upgrade.py
+  notes: Reuse nexent-doc/docs/Developing/deploy-unified-upgrade/design.md AC-01 and F-173-RULE-15. The additional deployment regression in test/deploy/test_docker_online_upgrade.py covers the wrapper. The Docker inspection fix leaves Helm and the backup layout unchanged.

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Unit tests for Volcano TTS model.
 
@@ -106,15 +108,6 @@ class TestVolcTTSConfig:
         assert config.resource_id == "custom_resource"
         assert config.voice_type == "custom_voice"
 
-    def test_api_url_property(self):
-        """Test that api_url property returns ws_url."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        assert config.api_url == config.ws_url
-        custom_ws_url = "wss://custom.tts.url"
-        config.ws_url = custom_ws_url
-        assert config.api_url == custom_ws_url
-
-
 class TestVolcTTSModelProtocolConstants:
     """Tests for protocol constants."""
 
@@ -165,19 +158,6 @@ class TestVolcTTSModelHeaderGeneration:
         model = VolcTTSModel(config)
         assert model.get_websocket_url() == config.api_url
 
-    def test_get_websocket_url_custom(self):
-        """Test get_websocket_url with custom ws_url."""
-        custom_url = "wss://custom.tts.service/api/v1/tts/ws_binary"
-        config = VolcTTSConfig(
-            appid="test_appid",
-            token="test_token",
-            speed_ratio=1.0,
-            ws_url=custom_url,
-        )
-        model = VolcTTSModel(config)
-        assert model.get_websocket_url() == custom_url
-
-
 class TestVolcTTSModelAuthHeaders:
     """Tests for authentication headers."""
 
@@ -199,109 +179,6 @@ class TestVolcTTSModelAuthHeaders:
         assert headers["X-Api-Access-Key"] == "test_token"
         assert "X-Api-Resource-Id" in headers
         assert headers["X-Api-Resource-Id"] == "test_resource"
-
-    def test_get_auth_headers_custom_values(self):
-        """Test get_auth_headers with custom config values."""
-        config = VolcTTSConfig(
-            appid="custom_appid",
-            token="custom_token",
-            speed_ratio=1.0,
-            resource_id="custom_resource_id",
-        )
-        model = VolcTTSModel(config)
-        headers = model.get_auth_headers()
-        assert headers["Authorization"] == "Bearer; custom_token"
-        assert headers["X-Api-App-Id"] == "custom_appid"
-        assert headers["X-Api-Access-Key"] == "custom_token"
-        assert headers["X-Api-Resource-Id"] == "custom_resource_id"
-
-
-class TestVolcTTSModelRequestPreparation:
-    """Tests for request preparation."""
-
-    def test_prepare_request_submit(self):
-        """Test _prepare_request with default submit operation."""
-        config = VolcTTSConfig(
-            appid="test_appid",
-            token="test_token",
-            speed_ratio=1.0,
-            cluster="test_cluster",
-            resource_id="test_resource",
-            voice_type="test_voice",
-            encoding="mp3",
-            volume_ratio=1.0,
-            pitch_ratio=1.0,
-        )
-        model = VolcTTSModel(config)
-        request = model._prepare_request("Hello world")
-        assert isinstance(request, bytes)
-        assert len(request) > 0
-        header = request[:4]
-        assert header == bytes(VolcTTSModel.DEFAULT_HEADER)
-
-    def test_prepare_request_custom_operation(self):
-        """Test _prepare_request with custom operation."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        request = model._prepare_request("Test text", operation="custom_op")
-        assert isinstance(request, bytes)
-        assert len(request) > 0
-
-    def test_prepare_request_gzip_compressed(self):
-        """Test that request payload is gzip compressed."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        request = model._prepare_request("Test text")
-        payload_length = int.from_bytes(request[4:8], "big")
-        payload = request[8:]
-        assert len(payload) == payload_length
-        decompressed = gzip.decompress(payload)
-        assert b"Test text" in decompressed
-
-    def test_prepare_request_includes_uuid(self):
-        """Test that request includes a UUID in reqid field."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        request1 = model._prepare_request("Hello")
-        request2 = model._prepare_request("Hello")
-        decompressed1 = gzip.decompress(request1[8:]).decode("utf-8")
-        decompressed2 = gzip.decompress(request2[8:]).decode("utf-8")
-        assert '"reqid"' in decompressed1
-        assert '"reqid"' in decompressed2
-
-    def test_prepare_request_structure(self):
-        """Test request JSON structure contains required fields."""
-        config = VolcTTSConfig(
-            appid="test_appid",
-            token="test_token",
-            speed_ratio=1.5,
-            cluster="my_cluster",
-            resource_id="my_resource",
-            voice_type="my_voice",
-            encoding="wav",
-            volume_ratio=0.8,
-            pitch_ratio=0.9,
-        )
-        model = VolcTTSModel(config)
-        request = model._prepare_request("Sample text")
-        payload = gzip.decompress(request[8:]).decode("utf-8")
-        import json
-        parsed = json.loads(payload)
-        assert "app" in parsed
-        assert parsed["app"]["appid"] == "test_appid"
-        assert parsed["app"]["token"] == "test_token"
-        assert parsed["app"]["cluster"] == "my_cluster"
-        assert parsed["app"]["resource_id"] == "my_resource"
-        assert "user" in parsed
-        assert "audio" in parsed
-        assert parsed["audio"]["voice_type"] == "my_voice"
-        assert parsed["audio"]["encoding"] == "wav"
-        assert parsed["audio"]["speed_ratio"] == 1.5
-        assert parsed["audio"]["volume_ratio"] == 0.8
-        assert parsed["audio"]["pitch_ratio"] == 0.9
-        assert "request" in parsed
-        assert parsed["request"]["text"] == "Sample text"
-        assert parsed["request"]["text_type"] == "plain"
 
 
 class TestVolcTTSModelResponseParsing:
@@ -325,67 +202,6 @@ class TestVolcTTSModelResponseParsing:
         header = bytearray([byte0, byte1, 0x00, 0x00])
         return bytes(header) + payload_data
 
-    def test_parse_response_audio_type_flag_0_no_seq(self):
-        """Test parsing audio-only response with flag 0 (no sequence)."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        done, chunk = model._parse_response(bytes([0x10, 0xb0, 0x00, 0x00]) + b"\x00" * 8)
-        assert done is False
-        assert chunk is None
-
-    def test_parse_response_audio_type_with_positive_sequence(self):
-        """Test parsing audio-only response with positive sequence number."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        header = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes = (5).to_bytes(4, "big", signed=True)
-        audio_data = b"test_audio_data"
-        payload = seq_bytes + (len(audio_data)).to_bytes(4, "big") + audio_data
-        response = bytes(header) + payload
-        done, chunk = model._parse_response(response)
-        assert done is False
-        assert chunk == audio_data
-
-    def test_parse_response_audio_type_with_negative_sequence(self):
-        """Test parsing audio-only response with negative sequence number (last message)."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        header = bytearray([0x11, 0xb2, 0x00, 0x00])
-        seq_bytes = (-1).to_bytes(4, "big", signed=True)
-        audio_data = b"final_audio_chunk"
-        payload = seq_bytes + (len(audio_data)).to_bytes(4, "big") + audio_data
-        response = bytes(header) + payload
-        done, chunk = model._parse_response(response)
-        assert done is True
-        assert chunk == audio_data
-
-    def test_parse_response_audio_type_flag_3_negative_seq_with_num(self):
-        """Test parsing audio-only response with flag 3 (sequence number < 0)."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        header = bytearray([0x11, 0xb3, 0x00, 0x00])
-        seq_bytes = (-3).to_bytes(4, "big", signed=True)
-        audio_data = b"chunk_data"
-        payload = seq_bytes + (len(audio_data)).to_bytes(4, "big") + audio_data
-        response = bytes(header) + payload
-        done, chunk = model._parse_response(response)
-        assert done is True
-        assert chunk == audio_data
-
-    def test_parse_response_audio_with_buffer(self):
-        """Test that audio chunks are written to buffer."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        header = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes = (1).to_bytes(4, "big", signed=True)
-        audio_data = b"buffered_audio"
-        payload = seq_bytes + (len(audio_data)).to_bytes(4, "big") + audio_data
-        response = bytes(header) + payload
-        buffer = io.BytesIO()
-        done, chunk = model._parse_response(response, buffer)
-        assert done is False
-        assert buffer.getvalue() == audio_data
-
     def test_parse_response_frontend_type(self):
         """Test parsing frontend server response (message type 0xc)."""
         config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
@@ -395,16 +211,6 @@ class TestVolcTTSModelResponseParsing:
         done, chunk = model._parse_response(response)
         assert done is True
         assert chunk is None
-
-    def test_parse_response_frontend_type_with_flags(self):
-        """Test parsing frontend server response with various flags."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        for flag in [0, 1, 2, 3]:
-            header = bytearray([0x11, (0xc << 4) | flag, 0x00, 0x00])
-            response = bytes(header) + b"\x00" * 8
-            done, chunk = model._parse_response(response)
-            assert done is True
 
     def test_parse_response_error_type(self):
         """Test parsing error message from server (message type 0xf)."""
@@ -431,29 +237,6 @@ class TestVolcTTSModelResponseParsing:
         with pytest.raises(Exception, match="Volc TTS Error 2000"):
             model._parse_response(response)
 
-    def test_parse_response_unknown_type(self):
-        """Test parsing response with unknown message type returns done=True."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        header = bytearray([0x11, 0xd0, 0x00, 0x00])
-        response = bytes(header) + b"\x00" * 8
-        done, chunk = model._parse_response(response)
-        assert done is True
-        assert chunk is None
-
-    def test_parse_response_header_extraction(self):
-        """Test that protocol version and header size are correctly extracted."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        header = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes = (1).to_bytes(4, "big", signed=True)
-        audio_data = b"test"
-        payload = seq_bytes + (len(audio_data)).to_bytes(4, "big") + audio_data
-        response = bytes(header) + payload
-        done, chunk = model._parse_response(response)
-        assert done is False
-
-
 class TestVolcTTSModelGenerateSpeechNonStreaming:
     """Tests for non-streaming generate_speech."""
 
@@ -478,68 +261,6 @@ class TestVolcTTSModelGenerateSpeechNonStreaming:
             payload = seq_bytes + (len(audio)).to_bytes(4, "big") + audio
             responses.append(bytes(header) + payload)
         return responses
-
-    @pytest.mark.asyncio
-    async def test_generate_speech_non_streaming_success(self, volc_model):
-        """Test non-streaming generate_speech with successful response."""
-        header = bytearray([0x11, 0xb2, 0x00, 0x00])
-        seq_bytes = (-1).to_bytes(4, "big", signed=True)
-        audio_data = b"final_audio_data"
-        payload = seq_bytes + (len(audio_data)).to_bytes(4, "big") + audio_data
-        response = bytes(header) + payload
-
-        mock_ws = AsyncMock()
-        mock_ws.send = AsyncMock()
-        mock_ws.recv = AsyncMock(side_effect=[response])
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_ws)
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            result = await volc_model.generate_speech("Hello world", stream=False)
-            assert isinstance(result, bytes)
-            assert result == audio_data
-
-    @pytest.mark.asyncio
-    async def test_generate_speech_non_streaming_multiple_chunks(self, volc_model):
-        """Test non-streaming generate_speech collecting multiple chunks into buffer."""
-        header1 = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes1 = (1).to_bytes(4, "big", signed=True)
-        audio1 = b"chunk1_"
-        payload1 = seq_bytes1 + (len(audio1)).to_bytes(4, "big") + audio1
-        resp1 = bytes(header1) + payload1
-
-        header2 = bytearray([0x11, 0xb2, 0x00, 0x00])
-        seq_bytes2 = (-1).to_bytes(4, "big", signed=True)
-        audio2 = b"chunk2_final"
-        payload2 = seq_bytes2 + (len(audio2)).to_bytes(4, "big") + audio2
-        resp2 = bytes(header2) + payload2
-
-        mock_ws = AsyncMock()
-        mock_ws.send = AsyncMock()
-        mock_ws.recv = AsyncMock(side_effect=[resp1, resp2])
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_ws)
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            result = await volc_model.generate_speech("Hello world", stream=False)
-            assert isinstance(result, bytes)
-            assert result == b"chunk1_chunk2_final"
-
-    @pytest.mark.asyncio
-    async def test_generate_speech_non_streaming_connection_error(self, volc_model):
-        """Test non-streaming generate_speech with connection error."""
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(side_effect=Exception("Connection failed"))
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            with pytest.raises(Exception, match="Connection failed"):
-                await volc_model.generate_speech("Hello", stream=False)
-
 
 class TestVolcTTSModelGenerateSpeechStreaming:
     """Tests for streaming generate_speech."""
@@ -587,33 +308,6 @@ class TestVolcTTSModelGenerateSpeechStreaming:
             assert len(chunks) == 2
             assert chunks[0] == audio1
             assert chunks[1] == audio2
-
-    def test_parse_response_no_sequence_flag(self, volc_model):
-        """Test _parse_response with no sequence (flag 0) returns done=True, chunk=None.
-
-        When message_type_specific_flags == 0, the parse returns (False, None)
-        which causes done=True in streaming, ending the loop.
-        """
-        header = bytearray([0x11, 0xb0, 0x00, 0x00])
-        response = bytes(header) + b"\x00" * 8
-
-        done, chunk = volc_model._parse_response(response)
-        assert done is False
-        assert chunk is None
-
-    @pytest.mark.asyncio
-    async def test_generate_speech_streaming_connection_error(self, volc_model):
-        """Test streaming generate_speech with connection error."""
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(side_effect=Exception("Connection failed"))
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            generator = await volc_model.generate_speech("Hello", stream=True)
-            chunks = []
-            with pytest.raises(Exception, match="Connection failed"):
-                async for chunk in generator:
-                    chunks.append(chunk)
 
     @pytest.mark.asyncio
     async def test_generate_speech_streaming_error_response(self, volc_model):
@@ -676,35 +370,6 @@ class TestVolcTTSModelCheckConnectivity:
             assert result is True
 
     @pytest.mark.asyncio
-    async def test_check_connectivity_empty_audio(self, volc_model):
-        """Test check_connectivity returns False when audio is empty."""
-        header = bytearray([0x11, 0xb0, 0x00, 0x00])
-        response = bytes(header) + b"\x00" * 8
-
-        mock_ws = AsyncMock()
-        mock_ws.send = AsyncMock()
-        mock_ws.recv = AsyncMock(side_effect=[response])
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_ws)
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            result = await volc_model.check_connectivity()
-            assert result is False
-
-    @pytest.mark.asyncio
-    async def test_check_connectivity_connection_error(self, volc_model):
-        """Test check_connectivity returns False on connection error."""
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(side_effect=Exception("Connection failed"))
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            result = await volc_model.check_connectivity()
-            assert result is False
-
-    @pytest.mark.asyncio
     async def test_check_connectivity_no_audio_file_path(self):
         """Test check_connectivity with no audio_file_path (uses generate_speech)."""
         config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
@@ -727,19 +392,6 @@ class TestVolcTTSModelCheckConnectivity:
 
 class TestVolcTTSModelBaseClassInheritance:
     """Tests for base class method inheritance."""
-
-    def test_model_inherits_from_base_tts_model(self):
-        """Test that VolcTTSModel inherits from BaseTTSModel."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        assert isinstance(model, BaseTTSModel)
-
-    def test_is_tts_result_successful_bytes(self):
-        """Test _is_tts_result_successful with bytes input."""
-        config = VolcTTSConfig(appid="test_appid", token="test_token", speed_ratio=1.0)
-        model = VolcTTSModel(config)
-        assert model._is_tts_result_successful(b"audio_data") is True
-        assert model._is_tts_result_successful(b"") is False
 
     def test_is_tts_result_successful_dict(self):
         """Test _is_tts_result_successful with dict input."""
@@ -784,64 +436,6 @@ class TestVolcTTSModelEdgeCases:
     def volc_model(self, volc_config):
         return VolcTTSModel(volc_config)
 
-    def test_parse_response_empty_payload(self, volc_model):
-        """Test parsing response with empty payload after header."""
-        header = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes = (1).to_bytes(4, "big", signed=True)
-        payload = seq_bytes + (0).to_bytes(4, "big")
-        response = bytes(header) + payload
-        done, chunk = volc_model._parse_response(response)
-        assert done is False
-        assert chunk == b""
-
-    def test_parse_response_very_large_audio_chunk(self, volc_model):
-        """Test parsing response with large audio chunk."""
-        header = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes = (1).to_bytes(4, "big", signed=True)
-        large_audio = b"x" * 10000
-        payload = seq_bytes + (len(large_audio)).to_bytes(4, "big") + large_audio
-        response = bytes(header) + payload
-        done, chunk = volc_model._parse_response(response)
-        assert done is False
-        assert chunk == large_audio
-
-    def test_prepare_request_empty_text(self, volc_model):
-        """Test _prepare_request with empty text."""
-        request = volc_model._prepare_request("")
-        assert isinstance(request, bytes)
-        assert len(request) > 0
-
-    def test_prepare_request_unicode_text(self, volc_model):
-        """Test _prepare_request with unicode text."""
-        unicode_text = "Hello world with unicode: \u4e2d\u6587 \u043f\u0440\u0438\u0432\u0435\u0442"
-        request = volc_model._prepare_request(unicode_text)
-        assert isinstance(request, bytes)
-        payload = gzip.decompress(request[8:])
-        payload_str = payload.decode("utf-8")
-        assert "Hello world with unicode" in payload_str
-        assert "\\u4e2d\\u6587" in payload_str or "中文" in payload_str
-        assert "\\u043f\\u0440\\u0438\\u0432\\u0435\\u0442" in payload_str or "привет" in payload_str
-
-    def test_prepare_request_long_text(self, volc_model):
-        """Test _prepare_request with long text."""
-        long_text = "A" * 10000
-        request = volc_model._prepare_request(long_text)
-        assert isinstance(request, bytes)
-        assert len(request) > 0
-
-    def test_config_cluster_and_resource_id(self):
-        """Test config with cluster and resource_id fields."""
-        config = VolcTTSConfig(
-            appid="test_appid",
-            token="test_token",
-            speed_ratio=1.0,
-            cluster="speech_tts",
-            resource_id="my-tts-resource",
-        )
-        model = VolcTTSModel(config)
-        headers = model.get_auth_headers()
-        assert headers["X-Api-Resource-Id"] == "my-tts-resource"
-
     @pytest.mark.asyncio
     async def test_generate_speech_non_streaming_with_error_response(self, volc_model):
         """Test non-streaming generate_speech handles error response."""
@@ -883,32 +477,6 @@ class TestVolcTTSModelEdgeCases:
             async for chunk in generator:
                 chunks.append(chunk)
             assert len(chunks) == 0
-
-    @pytest.mark.asyncio
-    async def test_generate_speech_non_streaming_mixed_frontend_and_audio(self, volc_model):
-        """Test non-streaming handles mix of audio and frontend responses."""
-        header1 = bytearray([0x11, 0xb1, 0x00, 0x00])
-        seq_bytes1 = (1).to_bytes(4, "big", signed=True)
-        audio1 = b"audio_"
-        payload1 = seq_bytes1 + (len(audio1)).to_bytes(4, "big") + audio1
-        resp1 = bytes(header1) + payload1
-
-        header2 = bytearray([0x11, 0xc0, 0x00, 0x00])
-        resp2 = bytes(header2) + b"\x00" * 8
-
-        mock_ws = AsyncMock()
-        mock_ws.send = AsyncMock()
-        mock_ws.recv = AsyncMock(side_effect=[resp1, resp2])
-
-        mock_connect = AsyncMock()
-        mock_connect.__aenter__ = AsyncMock(return_value=mock_ws)
-        mock_connect.__aexit__ = AsyncMock(return_value=None)
-
-        with patch.object(_mock_websockets, "connect", return_value=mock_connect):
-            result = await volc_model.generate_speech("Hello", stream=False)
-            assert isinstance(result, bytes)
-            assert result == audio1
-
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

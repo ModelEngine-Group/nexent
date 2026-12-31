@@ -2,14 +2,15 @@
 
 """Read-only shared identity and Workbench version selection."""
 
+from nexent.core.agents.prompt import selection as prompt_catalog
 from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.agent import SystemAgentRef
+from contracts.agent.requests import SystemAgentRef
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchAgentError
-from management.services.agent import system as module
+from management.services.agent.system import provider as module
 
 
 def test_workbench_uses_current_pointer_even_from_an_older_release(monkeypatch):
@@ -70,4 +71,4 @@ def test_empty_tenant_rejected_before_lookup(monkeypatch, tenant):
     ("USER", '{"zh":"中文","en":"English"}', '{"zh":"中文","en":"English"}'),
 ])
 def test_localized_frozen_workbench_prompt(origin, prompt, expected):
-    assert module.localized_system_prompt({"agent_origin": origin, "prompt": prompt}, "en") == expected
+    assert prompt_catalog.localized_system_prompt({"agent_origin": origin, "prompt": prompt}, "en") == expected

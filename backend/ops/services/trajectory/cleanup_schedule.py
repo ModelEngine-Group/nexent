@@ -3,8 +3,10 @@
 
 import logging
 
+from permission.authorization.roles import is_super_admin
 from contracts.constants import environment as config
-from contracts.trajectory import CleanupPolicy
+from nexent.monitor.trajectory.policy import MAX_TRAJECTORY_CLEANUP_DAYS
+from nexent.monitor.trajectory.policy import CleanupPolicy
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.db.trajectory.cleanup_schedule import CleanupScheduleRepository
 
@@ -22,7 +24,7 @@ def read_policies():
 def _policy(tenant_id, policy):
     value = policy if policy is not None else {
         "enabled": config.TRAJECTORY_CLEANUP_ENABLED,
-        "retention_days": min(config.TRAJECTORY_RETENTION_DAYS, 30),
+        "retention_days": min(config.TRAJECTORY_RETENTION_DAYS, MAX_TRAJECTORY_CLEANUP_DAYS),
     }
     return {
         "tenant_id": tenant_id,
@@ -33,7 +35,7 @@ def _policy(tenant_id, policy):
 
 
 def _scope(actor, tenant_id, all_tenants):
-    if all_tenants and actor.role != "SU":
+    if all_tenants and not is_super_admin(actor.role):
         raise QueryError("administrator_required", 403)
     if all_tenants and tenant_id is not None:
         raise QueryError("invalid_parameters")

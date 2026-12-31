@@ -4,12 +4,12 @@
 from pathlib import Path
 
 
-def test_main_builder_copies_sdk_implementation_before_installation():
+def test_main_images_install_sdk_implementation_from_role_sources():
     root = Path(__file__).resolve().parents[3]
     source = (root / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
-    builder = source.split(" AS builder", 1)[1].split("FROM base AS final", 1)[0]
-    installation = builder.index('"/opt/sdk[performance]"')
-    copies = [line.split() for line in builder[:installation].splitlines() if line.startswith("COPY ")]
-    assert any(parts[1].rstrip("/") == "sdk" and parts[2].rstrip("/") == "/opt/sdk" for parts in copies), (
-        "The main image must copy the SDK implementation before building its installed package"
-    )
+    sources = source.split("FROM base AS sdk-source\n", 1)[1].split("\nFROM ", 1)[0]
+    assert "COPY sdk /opt/sdk" in sources.splitlines()
+    for role, sdk_source in (("management", "sdk-source"), ("runtime", "runtime-sdk-source")):
+        stage = source.split(f" AS {role}\n", 1)[1].split("\nFROM ", 1)[0]
+        assert f"from={sdk_source},source=/opt/sdk,target=/opt/sdk," in stage
+        assert "uv pip install --no-deps --link-mode copy /opt/sdk" in stage
