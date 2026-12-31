@@ -497,3 +497,14 @@ def test_repository_exposes_list_and_detail_without_tag_statistics(resource):
     assert registry.match("GET", path).target == "management"
     assert registry.match("GET", f"{path}/7").target == "management"
     assert not any(route.method == "GET" and route.path == f"{path}/tags" for route in registry.routes)
+
+
+def test_local_skill_delete_is_session_only_and_method_scoped():
+    registry = default_registry()
+    path = "/api/repository/skill/local/130"
+    route = registry.match("DELETE", path)
+    assert route is not None
+    assert (route.target, route.credential_kinds) == ("management", ("session",))
+    for method in ("GET", "POST", "PUT", "PATCH"):
+        assert registry.match(method, path) is None
+    assert registry.match("DELETE", path + "/extra") is None

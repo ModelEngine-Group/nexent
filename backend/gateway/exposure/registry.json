@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-809-rows",
+  "revision": "generated-810-rows",
   "routes": [
     {
       "method": "GET",
@@ -5677,6 +5677,17 @@
       "target": "management",
       "source": "backend/management/api/skill/repository.py",
       "route_id": "route-ba8ed13e897b3f2e",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/repository/skill/local/{skill_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/skill/repository.py",
+      "route_id": "route-dc27b83efcfb8f14",
       "credential_kinds": [
         "session"
       ]

@@ -1,0 +1,45 @@
+schema_version: '1.0'
+stage: D2
+module: RESOURCE-CENTER
+case:
+  case_id: RESOURCE-CENTER-MANAGE-D2-002
+  feature_id: RESOURCE-CENTER-MANAGE
+  requirement_ids: [RESOURCE-CENTER-REQ-20261031]
+  business_rule_ids: [RESOURCE-CENTER-MANAGE-RULE-013]
+  title: Delete local Skills through the session Gateway
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify the My Skills DELETE route reaches Management and respects agent references.
+  preconditions:
+    - A disposable PostgreSQL database can run the full migration chain.
+  test_data:
+    profile: mock
+    skills: [unlisted, listed, referenced]
+  steps:
+    - order: 1
+      action: Attempt deletion without a session and then as owner of a referenced Skill.
+      expected: The Gateway rejects the first request with 401 and Management rejects the second with 400.
+    - order: 2
+      action: Delete both unreferenced local Skills as owner and read their stored state.
+      expected: Both return 200 with success true and both rows are soft deleted.
+  expected_results:
+    - Anonymous and referenced deletions are rejected with 401 and 400 respectively.
+    - Both local targets are deleted successfully regardless of listing status.
+  forbidden_side_effects:
+    - No change to the referenced Skill or the published snapshot.
+  contract:
+    protocol: HTTP JSON
+    method: DELETE
+    endpoint: /api/repository/skill/local/{skill_id}
+    request_expectations: [Local Skill ID with session authentication]
+    response_expectations: [200 on success, 401 without a session, 400 when referenced]
+  execution:
+    profiles: [{name: mock, required_services: [http-fixture]}]
+  acceptance:
+    - id: AC-01
+      description: Delete only the two unreferenced local targets through the Gateway.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
