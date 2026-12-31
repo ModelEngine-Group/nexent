@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.file import management as api, ticket
+from management.api.file import delivery, management as api, ticket
 from management.services.file.source import authorization as sources
 from management.services.knowledge_base.file import reader
 from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
@@ -90,8 +90,8 @@ def files(monkeypatch):
     monkeypatch.setattr(api, "list_files_impl", inventory)
     monkeypatch.setattr(api, "resolve_preview_file", prepare)
     monkeypatch.setattr(api, "open_preview", stream)
-    monkeypatch.setattr(api, "open_download", download)
-    monkeypatch.setattr(api, "read_download", read)
+    monkeypatch.setattr(delivery, "open_download", download)
+    monkeypatch.setattr(delivery, "read_download", read)
     app = FastAPI()
     app.include_router(api.file_management_config_router, prefix="/api")
     with TestClient(app) as client:

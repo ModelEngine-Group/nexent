@@ -1117,6 +1117,23 @@ class TestGetFileUrlImpl:
         assert open_object_ticket(parse_qs(link.query)["presigned_url"][0], secret="synthetic") == "test/file.txt"
 
     @pytest.mark.asyncio
+    async def test_source_url_requires_a_valid_bound_ticket(self, mocker):
+        from urllib.parse import parse_qs, urlsplit
+
+        from contracts.constants import environment
+        from contracts.file.tickets import InvalidObjectTicket, open_object_ticket
+
+        mocker.patch.object(environment, "JWT_SECRET", "synthetic")
+        key = "knowledge_base/report.txt"
+        binding = ("reader", "tenant", 1, 2)
+        link = urlsplit((await get_file_url_impl(key, 60, binding=binding))["url"])
+        assert link.path == "/api/file/download/" + key
+        ticket = parse_qs(link.query)["ticket"][0]
+        assert open_object_ticket(ticket, secret="synthetic", binding=binding) == key
+        with pytest.raises(InvalidObjectTicket):
+            await get_file_url_impl(key, 0, binding=binding)
+
+    @pytest.mark.asyncio
     async def test_get_file_url_fails_closed_without_signing_key(self, mocker):
         from contracts.constants import environment
 

@@ -13,7 +13,7 @@ from nexent.storage.models import ObjectRef, OperationContext
 
 from contracts.constants import environment
 from contracts.errors.exceptions import NotFoundException
-from contracts.file.tickets import InvalidObjectTicket, SourceBinding, issue_download_url, open_object_ticket
+from contracts.file.tickets import InvalidObjectTicket, SourceBinding, open_object_ticket
 from management.api.file.http import (
     ObjectStreamingResponse,
     _parse_range_header,
@@ -34,14 +34,6 @@ async def redeem_source_ticket(ticket, download, object_name, binding: SourceBin
     response = await download_authorized_object_response(object_name, request)
     response.headers["Cache-Control"] = "private, no-store"
     return response
-
-
-def source_download_info(object_name, expires, binding: SourceBinding, *, northbound=False):
-    try:
-        url = issue_download_url(object_name, expires, binding=binding, northbound=northbound)
-    except InvalidObjectTicket:
-        raise HTTPException(HTTPStatus.BAD_REQUEST, "Invalid file link request") from None
-    return {"success": True, "object_name": object_name, "expires_in": expires, "url": url}
 
 
 def _stat_download(key):

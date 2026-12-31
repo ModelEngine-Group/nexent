@@ -12,6 +12,7 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import ManagementReadBusyError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from management.api.file import delivery
 from management.api.northbound import routes as northbound
 from nexent.storage.errors import DeadlineExceeded
 
@@ -28,8 +29,8 @@ def api(mocker):
     async def chunks():
         yield b"owned"
 
-    read = mocker.patch.object(northbound, 'open_download', new_callable=AsyncMock, return_value=(chunks(), 'text/plain'))
-    mocker.patch.object(northbound, 'read_download', new_callable=AsyncMock, return_value=(b'owned', 'text/plain'))
+    read = mocker.patch.object(delivery, 'open_download', new_callable=AsyncMock, return_value=(chunks(), 'text/plain'))
+    mocker.patch.object(delivery, 'read_download', new_callable=AsyncMock, return_value=(b'owned', 'text/plain'))
     app = FastAPI()
     app.include_router(northbound.router)
     with TestClient(app) as client:
@@ -43,7 +44,7 @@ def test_stream_keeps_content_disposition_cache_and_etag(api):
     assert response.headers['etag'] == '"knowledge_base/source.txt"'
     assert response.headers['cache-control'] == 'private, no-store'
     assert 'source.txt' in response.headers['content-disposition']
-    permission.assert_awaited_once_with(['knowledge_base/source.txt'], 'publisher', ASSET_OWNER_TENANT_ID)
+    permission.assert_awaited_once_with(['knowledge_base/source.txt'], 'publisher', ASSET_OWNER_TENANT_ID, unavailable=None)
     assert read.await_args.args[0] == 'knowledge_base/source.txt'
 
 
@@ -91,7 +92,7 @@ def test_northbound_source_redirect_rechecks_current_owner(api, monkeypatch):
 
     async def deliver(key, request):
         stream, media_type = await read(key, request)
-        return northbound.ObjectStreamingResponse(stream, media_type=media_type)
+        return delivery.ObjectStreamingResponse(stream, media_type=media_type)
 
     monkeypatch.setattr(ticket, "download_authorized_object_response", deliver)
 

@@ -252,7 +252,33 @@ def test_reader_fails_closed_on_role_loss_and_storage_failure(deletion, source_r
     monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda *args, **kwargs: set())
     assert source_reads("knowledge_base/one") == {}
     monkeypatch.setattr(deletion.r.service, "knowledge", Mock(side_effect=Unavailable()))
-    assert source_reads("knowledge_base/one") == {}
+    with pytest.raises(Unavailable):
+        source_reads("knowledge_base/one")
+
+
+def test_source_batch_preserves_grants_from_healthy_knowledge_bases(deletion, source_reads, monkeypatch):
+    from management.services.file.source import authorization
+
+    with deletion.engine.begin() as conn:
+        conn.execute(deletion.table.insert(), {
+            "storage_object_id": 2, "tenant_id": "tenant-a", "knowledge_id": 2, "index_name": "offline",
+            "bucket_name": "owned", "object_name": "knowledge_base/two", "raw_bytes": 3,
+            "status": "COMMITTED", "version": 1, "created_by": "other", "delete_flag": "N",
+        })
+    lookup = deletion.r.service.knowledge
+
+    def knowledge(index, *args, **kwargs):
+        if index == "offline":
+            raise Unavailable()
+        return lookup(index, *args, **kwargs)
+
+    monkeypatch.setattr(deletion.r.service, "knowledge", knowledge)
+    unavailable = set()
+    one, two = "knowledge_base/one", "knowledge_base/two"
+    assert authorization._source_read_bindings([one, two], deletion.r.actor, unavailable=unavailable) == {
+        one: ("user-a", "tenant-a", 1, 1),
+    }
+    assert unavailable == {two}
 
 
 @pytest.mark.asyncio

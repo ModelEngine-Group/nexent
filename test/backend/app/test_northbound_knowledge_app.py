@@ -211,10 +211,11 @@ northbound_app_module._get_northbound_context = AsyncMock()
 sys.modules["permission.authentication.northbound"] = northbound_app_module
 northbound_app_module.get_northbound_context = northbound_app_module._get_northbound_context
 
-from management.api.file.http import ObjectStreamingResponse
+from management.api.file.http import ObjectStreamingResponse, _build_object_etag
 
 file_management_app_module = types.ModuleType("management.api.file.http")
 file_management_app_module.ObjectStreamingResponse = ObjectStreamingResponse
+file_management_app_module._build_object_etag = _build_object_etag
 file_management_app_module.build_storage_proxy_url = MagicMock()
 file_management_app_module.build_content_disposition_header = MagicMock(
     return_value='attachment; filename="file.txt"'
@@ -247,7 +248,8 @@ REGULAR_CTX = NorthboundContext(
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setattr("management.services.file.access.check_file_access", file_mgmt_module.check_file_access)
     app = FastAPI()
     app.include_router(router)
     return TestClient(app)
@@ -823,7 +825,7 @@ class TestUploadAndDownload:
 
     def test_download_base64_encodes_file_content(self, client, mock_northbound_context, monkeypatch):
         mock_northbound_context.return_value = ASSET_CTX
-        monkeypatch.setattr("management.api.northbound.routes.read_download",
+        monkeypatch.setattr("management.api.file.delivery.read_download",
                             AsyncMock(return_value=(b"hello", "text/plain")))
 
         response = client.get(
@@ -840,7 +842,7 @@ class TestUploadAndDownload:
         async def chunks():
             yield b"hello"
 
-        monkeypatch.setattr("management.api.northbound.routes.open_download",
+        monkeypatch.setattr("management.api.file.delivery.open_download",
                             AsyncMock(return_value=(chunks(), "text/plain")))
 
         response = client.get(

@@ -45,6 +45,7 @@ from contracts.constants.constants import (
     VALID_SUMMARY_FREQUENCIES,
 )
 from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError, ValidationError
+from contracts.file.tickets import is_knowledge_source
 from contracts.knowledge.scope import (
     ChunkCreateRequest,
     ChunkUpdateRequest,
@@ -916,7 +917,7 @@ async def get_index_chunks(
         # The chunk reader checks the knowledge grant and never returns the original file.
         if (
             path_or_url is not None
-            and not path_or_url.startswith("knowledge_base/")
+            and not is_knowledge_source(path_or_url)
             and not check_file_access(path_or_url, user_id, tenant_id)
         ):
             raise HTTPException(

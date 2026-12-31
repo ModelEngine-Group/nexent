@@ -11,6 +11,7 @@ from nexent.storage.models import Comparison, Junction, OperationContext, PageRe
 
 from agentos.identity import ServicePrincipal
 from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
+from contracts.file.tickets import SourceBinding, is_knowledge_source
 from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
 from management.services.knowledge_base.source.reference import resolve_storage_reference
 
@@ -64,7 +65,7 @@ def check_file_access(
     Returns:
         True if access is allowed, False otherwise
     """
-    if not user_id or object_name.startswith("knowledge_base/"):
+    if not user_id or is_knowledge_source(object_name):
         return False
 
     normalized_permission = str(required_permission or "READ").upper()
@@ -97,6 +98,22 @@ def check_file_access(
         return True
 
     return False
+
+
+async def read_file_grants(names, user_id, tenant_id, *, unavailable=None) -> dict[str, SourceBinding | None]:
+    """Omit denied keys. Authorized ordinary files need no source ticket binding."""
+    from management.services.file.source.authorization import source_read_bindings
+
+    grants = {}
+    sources = []
+    for name in dict.fromkeys(names):
+        if is_knowledge_source(name):
+            sources.append(name)
+        elif check_file_access(name, user_id, tenant_id):
+            grants[name] = None
+    if sources:
+        grants.update(await source_read_bindings(sources, user_id, tenant_id, unavailable=unavailable))
+    return grants
 
 
 def check_file_access_batch(

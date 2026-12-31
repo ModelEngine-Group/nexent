@@ -26,6 +26,7 @@ change:
     decision: strengthen
     test_selectors:
       - test/backend/services/test_file_management_service.py::TestCheckFileAccess
+      - test/backend/services/test_file_management_service.py::TestGetFileUrlImpl
       - test/backend/services/test_storage_object_deletion.py
       - test/backend/app/test_file_management_app.py
       - test/backend/app/test_vectordatabase_app.py::test_retained_chunks_use_live_kb_access_after_source_removal
@@ -35,6 +36,7 @@ change:
     behaviors:
       - Resolve only active unambiguous source ownership and enforce current read versus edit permissions.
       - Reject stale or unbound knowledge links and preserve ordinary attachment delivery.
+      - Distinguish a failed permission lookup from denied access while preserving other batch results.
       - Preserve knowledge-authorized chunk filtering when a source file is no longer retained.
     reason: Service and ticket tests cover scope and error paths separately from the HTTP contract.
   notes: >-

@@ -1,11 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from management.api.file.http import ObjectStreamingResponse
-from management.services.file.download import open_download, read_download
-
-
 """Northbound chat, knowledge and A2A HTTP routes."""
 
-import base64
 import hashlib
 import json
 import logging
@@ -28,7 +23,6 @@ from fastapi import (
 from fastapi import Path as PathParam
 from fastapi.responses import (
     JSONResponse,
-    RedirectResponse,
     Response,
     StreamingResponse,
 )
@@ -65,9 +59,10 @@ from contracts.errors.exceptions import (
     ValidationError,
     tenant_resource_limit_error_payload,
 )
+from contracts.file.tickets import is_knowledge_source
 from contracts.integration.a2a import JSONRPCRequest
 from contracts.knowledge.scope import HybridSearchRequest, KnowledgeBaseGrantRequest
-from management.api.file.http import build_content_disposition_header
+from management.api.file import delivery
 from management.api.system.agentos_request import conversation_http_error
 from management.services.a2a.service import (
     A2AServerServiceError,
@@ -79,7 +74,6 @@ from management.services.a2a.service import (
 )
 from management.services.file.service import (
     check_file_access,
-    get_file_url_impl,
     upload_files_impl,
 )
 from management.services.knowledge_base.service import (
@@ -1018,7 +1012,7 @@ async def get_index_chunks(
         # The chunk reader checks the knowledge grant and never returns the original file.
         if (
             path_or_url is not None
-            and not path_or_url.startswith("knowledge_base/")
+            and not is_knowledge_source(path_or_url)
             and not check_file_access(path_or_url, ctx.user_id, ctx.tenant_id)
         ):
             raise HTTPException(
@@ -1223,77 +1217,10 @@ async def get_storage_file(
     try:
         ctx = await _require_asset_owner_context(request)
 
-        binding = None
-        if object_name.startswith("knowledge_base/"):
-            from management.services.file.source.authorization import source_read_bindings
-
-            grants = await source_read_bindings([object_name], ctx.user_id, ctx.tenant_id)
-            binding = grants.get(object_name)
-            allowed = binding is not None
-        else:
-            allowed = check_file_access(object_name, ctx.user_id, ctx.tenant_id)
-        if not allowed:
-            logger.warning(
-                "[get_storage_file] Access denied: user_id=%s",
-                ctx.user_id,
-            )
-            raise HTTPException(
-                status_code=HTTPStatus.FORBIDDEN,
-                detail="You don't have permission to access this file",
-            )
-
-        if ticket is not None:
-            from management.api.file.ticket import redeem_source_ticket
-
-            return await redeem_source_ticket(ticket, download, object_name, binding, request)
-
-        logger.info(
-            "[get_storage_file] download=%s",
-            download,
+        return await delivery.download_file_response(
+            request, object_name, ctx.user_id, ctx.tenant_id,
+            download=download, expires=expires, filename=filename, ticket=ticket, northbound=True,
         )
-        if download not in ("stream", "base64"):
-            if binding is not None:
-                from management.api.file.ticket import source_download_info
-
-                result = source_download_info(object_name, expires, binding, northbound=True)
-            else:
-                result = await get_file_url_impl(object_name=object_name, expires=expires)
-            if download == "redirect":
-                return RedirectResponse(url=result["url"], headers={"Cache-Control": "private, no-store"})
-            return result
-        if download == "stream":
-            download_filename = filename
-            if not download_filename:
-                download_filename = object_name.split("/")[-1] if "/" in object_name else object_name
-
-            content_disposition = build_content_disposition_header(download_filename)
-
-            etag = f'"{object_name}"'
-            stream, content_type = await open_download(object_name, request)
-            return ObjectStreamingResponse(
-                stream,
-                media_type=content_type,
-                headers={
-                    "Content-Disposition": content_disposition,
-                    "Cache-Control": "private, no-store",
-                    "ETag": etag,
-                },
-            )
-        if download == "base64":
-            file_data, content_type = await read_download(object_name, request)
-            data = file_data
-
-            base64_content = base64.b64encode(data).decode("utf-8")
-            return JSONResponse(
-                status_code=HTTPStatus.OK,
-                headers={"Cache-Control": "private, no-store"},
-                content={
-                    "success": True,
-                    "base64": base64_content,
-                    "content_type": content_type,
-                    "object_name": object_name,
-                },
-            )
     except LimitExceededError as e:
         logger.error(
             "%s: %s",

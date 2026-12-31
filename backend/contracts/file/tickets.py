@@ -41,14 +41,14 @@ def _signature(encoded: str, secret: str) -> str:
     return _encode(hmac.digest(key, encoded.encode('ascii'), 'sha256'))
 
 
+def is_knowledge_source(key: str) -> bool:
+    return key.startswith("knowledge_base/")
+
+
 def _scope(key: str, binding: SourceBinding | None) -> list:
-    if key.startswith("knowledge_base/"):
-        if binding is None:
-            raise InvalidObjectTicket()
-        return [list(binding)]
-    if binding is not None:
+    if is_knowledge_source(key) != (binding is not None):
         raise InvalidObjectTicket()
-    return []
+    return [list(binding)] if binding is not None else []
 
 
 def issue_object_ticket(
