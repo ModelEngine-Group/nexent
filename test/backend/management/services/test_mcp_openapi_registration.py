@@ -8,11 +8,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import requests
-from sqlalchemy import create_engine
+from sqlalchemy import JSON, create_engine
 from sqlalchemy.orm import sessionmaker
 
-from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal, McpNameConflictError, McpValidationError
+from contracts.errors.exceptions import (
+    MCPConnectionError, MCPNameIllegal, McpNameConflictError, McpNotFoundError, McpValidationError,
+)
 from infrastructure.rdb.base import SCHEMA
+from management.db.mcp import remote
 from management.db.tool import outer_api
 from management.services.mcp import openapi, registration, service
 
@@ -205,8 +208,10 @@ def test_edit_rejection_restores_original_registration_and_skips_record_and_gran
 
 
 def test_metadata_and_reordered_json_skip_registration(services, editor):
-    editor(config_json=dict(reversed(list(VALID.items()))))
+    editor(config_json=dict(reversed(list(VALID.items()))), server_url=None, custom_headers=None)
     services.save.assert_called_once()
+    assert services.save.call_args.kwargs["server_url"] == services.record["mcp_server"]
+    assert services.save.call_args.kwargs["custom_headers"] == services.record["custom_headers"]
     services.post.assert_not_called()
     services.try_lock.assert_not_called()
 
@@ -278,6 +283,53 @@ def test_missing_edit_acknowledgement_restores_headers_and_reconciles(services, 
     assert outer_api.query_services_by_tenant("tenant") == before
     assert services.post.call_count == 2
     services.save.assert_not_called()
+
+
+@pytest.fixture
+def persisted_editor(services, editor, monkeypatch):
+    # SQLite has no PostgreSQL text array type. Store tags as JSON in the test database.
+    monkeypatch.setattr(remote.McpRecord.__table__.c.tags, "type", JSON())
+    monkeypatch.setattr(remote, "get_db_session", outer_api.get_db_session)
+    with remote.get_db_session() as session:
+        remote.McpRecord.__table__.create(session.get_bind())
+        session.add(remote.McpRecord(tenant_id="tenant", **services.record))
+    services.save.side_effect = remote.update_mcp_record_manage_fields_by_id
+    services.post.return_value.json.return_value = {"data": {"target_registered": True}}
+    return editor
+
+
+@pytest.mark.parametrize("change, error", [
+    ({"mcp_server": "https://concurrent.invalid"}, McpNameConflictError),
+    ({"delete_flag": "Y"}, McpNotFoundError),
+])
+def test_stale_edit_restores_registration_before_replacing_grants(services, persisted_editor, mocker, change, error):
+    before = outer_api.query_services_by_tenant("tenant")
+    replace = mocker.patch.object(remote, "replace_mcp_grant")
+    with remote.get_db_session() as session:
+        session.query(remote.McpRecord).filter_by(mcp_id=21).update(change)
+
+    with pytest.raises(error):
+        persisted_editor(new_name="renamed", grant={"scope": "groups", "items": []})
+
+    assert outer_api.query_services_by_tenant("tenant") == before
+    assert services.post.call_count == 2
+    replace.assert_not_called()
+    with remote.get_db_session() as session:
+        row = session.get(remote.McpRecord, 21)
+        assert row.mcp_name == "demo"
+        assert all(getattr(row, key) == value for key, value in change.items())
+
+
+def test_registered_edit_persists_definition_without_resetting_service(services, persisted_editor):
+    updated = {**VALID, "info": {"title": "Updated", "version": "2"}}
+    assert persisted_editor(config_json=updated) is True
+
+    with remote.get_db_session() as session:
+        row = session.get(remote.McpRecord, 21)
+        assert row.config_json == updated
+        assert row.registry_json == services.record["registry_json"]
+        assert row.enabled is False
+    assert outer_api.query_service_by_name("demo", "tenant")["openapi_json"]["info"] == updated["info"]
 
 
 def test_rename_retains_tool_ids_and_only_retires_removed_operations(services):
