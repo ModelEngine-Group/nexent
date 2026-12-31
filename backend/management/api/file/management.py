@@ -12,6 +12,7 @@ from http import HTTPStatus
 from typing import Annotated, List, Literal, Optional
 from urllib.parse import unquote, urlparse
 import httpx
+from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.errors import StorageError
 from contracts.errors.exceptions import ManagementReadBusyError
@@ -37,6 +38,15 @@ logger = logging.getLogger("file_management_app")
 
 
 file_management_config_router = APIRouter(prefix="/file")
+
+
+async def _can_read_file(object_name: str, user_id: str, tenant_id: str) -> bool:
+    if not object_name.startswith("knowledge_base/"):
+        return check_file_access(object_name, user_id, tenant_id)
+    return await run_blocking(
+        "knowledge-source-read", check_file_access, object_name, user_id, tenant_id,
+        lane="data-process", owner="management.file",
+    )
 
 
 @file_management_config_router.options("/{full_path:path}")
@@ -215,7 +225,7 @@ async def get_storage_file(
     Get information, download link, or file stream for a single file.
 
     Access control:
-    - knowledge_base/*: All authenticated users can access
+    - knowledge_base/*: Requires read permission on the owning knowledge base
     - attachments/{user_id}/*: Only the owner (user_id) can access
 
     - **object_name**: File object name
@@ -228,8 +238,7 @@ async def get_storage_file(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
 
-        if not check_file_access(object_name, user_id, tenant_id):
-            logger.warning(f"[get_storage_file] Access denied: object_name={object_name}, user_id={user_id}")
+        if not await _can_read_file(object_name, user_id, tenant_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this file"
             )
@@ -301,7 +310,7 @@ async def get_storage_files(
 
     Access control:
     - Returns only files the user has permission to access:
-      - knowledge_base/*: All authenticated users can access
+      - knowledge_base/*: Requires read permission on the owning knowledge base
       - attachments/{user_id}/*: Only the owner's files
 
     - **prefix**: File prefix filter (optional)
@@ -315,7 +324,7 @@ async def get_storage_files(
         files = await list_files_impl(prefix, limit)
 
         if user_id:
-            filtered_files = [f for f in files if f.get("key") and check_file_access(f.get("key"), user_id, tenant_id)]
+            filtered_files = [f for f in files if f.get("key") and await _can_read_file(f["key"], user_id, tenant_id)]
         else:
             filtered_files = []
 
@@ -478,7 +487,7 @@ async def get_storage_file_batch_urls(
     Batch get download URLs for multiple files (JSON request).
 
     Access control:
-    - knowledge_base/*: All authenticated users can access
+    - knowledge_base/*: Requires read permission on the owning knowledge base
     - attachments/{user_id}/*: Only the owner (user_id) can access
 
     - **request_data**: JSON request body containing object_names list
@@ -498,7 +507,7 @@ async def get_storage_file_batch_urls(
         results = []
 
         for object_name in object_names:
-            if not check_file_access(object_name, user_id, tenant_id):
+            if not await _can_read_file(object_name, user_id, tenant_id):
                 results.append({"object_name": object_name, "success": False, "error": "Access denied"})
                 continue
 
@@ -542,7 +551,7 @@ async def preview_file(
     Preview file inline in browser.
 
     Access control:
-    - knowledge_base/*: All authenticated users can access
+    - knowledge_base/*: Requires read permission on the owning knowledge base
     - attachments/{user_id}/*: Only the owner (user_id) can access
     - attachments/asset_owner/{user_id}/*: ASSET_OWNER virtual tenant and owner only
 
@@ -555,8 +564,7 @@ async def preview_file(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
 
-        if not check_file_access(object_name, user_id, tenant_id):
-            logger.warning(f"[preview_file] Access denied: object_name={object_name}, user_id={user_id}")
+        if not await _can_read_file(object_name, user_id, tenant_id):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this file"
             )

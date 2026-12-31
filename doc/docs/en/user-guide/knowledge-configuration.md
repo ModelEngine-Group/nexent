@@ -34,6 +34,7 @@ To rename a knowledge base, hover over its name at the top of the details page a
 ### Choose a document copy policy and storage quota
 
 - **Preserve document copy** lets you preview the original online. **Keep chunks only** saves space but disables original file previews for those documents. After creation, you can change **Retain document copies** on the right of the details page. The change applies only to documents processed afterward.
+- Nexent checks your current access to the knowledge base before previewing an original or issuing a download link. Contact the knowledge base administrator if access was revoked or the file cannot be matched to its source.
 - **Storage quota** accepts GB or MB. Leave it blank for no separate limit on this knowledge base. Private knowledge bases enforce this limit, and 0 blocks uploads. Shared knowledge bases display it for reference.
 - Regular users can check their personal knowledge base usage at the bottom of the catalog. Personal or tenant limits may still apply even if the card shows **Unlimited**. Reaching a limit does not delete existing content. See [Knowledge base capacity and quotas](./resource-management#_4-4-knowledge-base-capacity-and-quotas).
 

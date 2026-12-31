@@ -1170,13 +1170,13 @@ class TestCheckFileAccess:
         assert check_file_access("attachments/user123/file.txt", "") is False
         assert check_file_access("any/path.txt", None) is False
 
-    def test_check_file_access_knowledge_base_allows_access(self):
-        """All authenticated users can access knowledge_base files"""
+    def test_check_file_access_knowledge_base_requires_tenant(self):
+        """A user ID alone does not authorize knowledge files"""
         from management.services.file.service import check_file_access
 
-        assert check_file_access("knowledge_base/file.txt", "user123") is True
-        assert check_file_access("knowledge_base/subfolder/doc.pdf", "user456") is True
-        assert check_file_access("knowledge_base/", "any_user") is True
+        assert check_file_access("knowledge_base/file.txt", "user123") is False
+        assert check_file_access("knowledge_base/subfolder/doc.pdf", "user456") is False
+        assert check_file_access("knowledge_base/", "any_user") is False
 
     def test_check_file_access_knowledge_base_write_requires_managed_service(self):
         from management.services.file.service import check_file_access
@@ -1189,7 +1189,8 @@ class TestCheckFileAccess:
         ) is False
 
     @pytest.mark.parametrize("permission", ["READ", "READ_ONLY", None])
-    def test_check_file_access_knowledge_base_reads_keep_compatibility(self, permission):
+    def test_check_file_access_knowledge_base_reads_require_grant(self, permission, mocker):
+        mocker.patch("management.services.file.access._can_read_knowledge_source", return_value=False)
         from management.services.file.service import check_file_access
 
         assert check_file_access(
@@ -1197,7 +1198,7 @@ class TestCheckFileAccess:
             "user123",
             "tenant-a",
             required_permission=permission,
-        ) is True
+        ) is False
 
     def test_check_file_access_asset_owner_write_requires_managed_service(self):
         from contracts.constants.constants import ASSET_OWNER_TENANT_ID
@@ -1676,7 +1677,7 @@ class TestCheckFileAccessBatch:
         ]
         result = check_file_access_batch(object_names, "user123")
 
-        assert result["knowledge_base/file.txt"] is True
+        assert result["knowledge_base/file.txt"] is False
         assert result["attachments/user123/doc.pdf"] is True
         assert result["attachments/other/doc.pdf"] is False
         assert result["private/file.txt"] is False

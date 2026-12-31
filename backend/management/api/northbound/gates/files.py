@@ -39,7 +39,7 @@ def _partner_file_access(object_name: str, user_id: str, tenant_id: str) -> bool
     """Per-category resource authorization for partner (API-key) callers.
 
     The internal browser read policy keeps some categories readable by any
-    authenticated user (KB sources, shared rendering images, bare attachment
+    authenticated user (shared rendering images, bare attachment
     keys). That compatibility rule must not extend to partner keys: a key
     from one tenant must never read another tenant's assets. KB objects
     therefore resolve to an active ledger row owned by the caller's tenant
