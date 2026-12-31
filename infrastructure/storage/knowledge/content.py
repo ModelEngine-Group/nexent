@@ -7,7 +7,6 @@ from agentos.knowledge.protocol import (
     KnowledgeLegacyImageRequest,
     ObjectReference,
 )
-from contracts.constants import environment
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import ObjectRef, Revision, StorageScope
 from nexent.storage.objects import read_verified_object
@@ -17,6 +16,7 @@ from infrastructure.object_storage.composition import (
     _configured_environment,
 )
 from infrastructure.object_storage.port import ObjectBinding, S3ObjectStore
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 
 def _read(actor, reference, *, role, prefix, context):
@@ -44,7 +44,7 @@ def _read(actor, reference, *, role, prefix, context):
             objects,
             ObjectRef(reference.space, reference.key, Revision(reference.version)),
             sha256=reference.sha256,
-            limit=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES,
+            limit=get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024,
             context=context,
         )
     finally:

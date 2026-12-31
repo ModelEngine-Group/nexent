@@ -7,13 +7,24 @@ from unittest.mock import Mock
 
 import pytest
 from agentos.knowledge.protocol import CleanseArtifact
+from management.services.file.cleanse import projection
 from management.services.file.cleanse.executor import CleanseExecutor
 from nexent.storage.errors import DeadlineExceeded
 from nexent.storage.models import OperationContext
 
+from test.backend.configuration.helpers import system_config_snapshot
 from test.backend.services.test_file_cleanse_objects import Store, source
 from test.backend.services.test_knowledge_cleanse_jobs import knowledge_request
 from test.backend.services.test_run_cleanse_service import request as run_request
+
+
+@pytest.fixture(autouse=True)
+def _configuration(mocker):
+    return mocker.patch.object(
+        projection,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(),
+    )
 
 
 def test_executor_preserves_structure_and_pinned_version():
@@ -39,6 +50,57 @@ def test_executor_preserves_structure_and_pinned_version():
     core.file_structure.assert_called_once_with(
         file_data=b"source", filename="source.txt"
     )
+
+
+@pytest.mark.parametrize("max_bytes", [0, -1, True])
+def test_executor_rejects_invalid_size_limit(max_bytes):
+    with pytest.raises(ValueError, match="size limit"):
+        CleanseExecutor(
+            runtime=Mock(),
+            objects=Mock(),
+            parser_version="parser-v1",
+            max_bytes=max_bytes,
+        )
+
+
+def test_executor_explicit_size_limit_skips_snapshot(_configuration):
+    store = Store()
+    parser = SimpleNamespace(
+        ensure_initialized=Mock(),
+        file_structure=Mock(return_value=([{"content": "parsed"}], [])),
+    )
+    request = knowledge_request(source=source())
+    row = {
+        "parser_version": "v1",
+        "scope_kind": "knowledge",
+        "knowledge_id": request.knowledge_id,
+        "file_id": request.file_id,
+        "file_version": request.file_version,
+        "job_id": "c" * 32,
+        "request_payload": request.model_dump(mode="json"),
+    }
+    context = OperationContext("test", monotonic() + 5)
+    too_small = CleanseExecutor(
+        runtime=parser,
+        objects=store,
+        parser_version="v1",
+        max_bytes=5,
+    )
+
+    with pytest.raises(ValueError, match="Invalid source revision or size"):
+        too_small(row, request, context=context)
+    assert not store.writes
+
+    exact = CleanseExecutor(
+        runtime=parser,
+        objects=store,
+        parser_version="v1",
+        max_bytes=len(b"source"),
+    )
+    result = exact(row, request, context=context)
+
+    assert "/artifacts/" in result.key
+    _configuration.assert_not_called()
 
 
 def test_wrong_version_does_not_initialize_or_read_objects():

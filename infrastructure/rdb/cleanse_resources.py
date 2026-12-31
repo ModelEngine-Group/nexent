@@ -2,7 +2,7 @@
 """Read-only, credential-free resource catalogs for Management cleansing authorization."""
 
 from nexent.storage.errors import ScopeDenied
-from sqlalchemy import select
+from sqlalchemy import literal, or_, select
 
 from infrastructure.rdb.account_record import (
     TenantGroupInfo,
@@ -72,10 +72,7 @@ INTEGER_FIELDS = {
 }
 
 
-def bind_cleanse_resources(scope, engine):
-    if not scope.namespaces <= set(TABLES):
-        raise ScopeDenied()
-    tables = {name: table for name, table in TABLES.items() if name in scope.namespaces}
+def _dataset_definitions(tables):
     definitions = []
     for name, table in tables.items():
         fields = tuple(
@@ -110,6 +107,105 @@ def bind_cleanse_resources(scope, engine):
                 active_field=None if name == "knowledge_file_history" else "delete_flag",
             )
         )
+    return definitions
+
+
+def _identity_tenant_match(column, tenant_id):
+    return or_(column == tenant_id, column == "", column.is_(None))
+
+
+def bind_identity_resources(scope, engine, *, groups=False):
+    """Bind a user's own active identity rows, including legacy tenantless rows."""
+    if not scope.actor_id:
+        raise ScopeDenied()
+    namespaces = {"cleanse_memberships", "cleanse_accounts"}
+    if groups:
+        namespaces |= {"cleanse_group_memberships", "cleanse_groups"}
+    if not namespaces <= set(TABLES):
+        raise ScopeDenied()
+    members = TABLES["cleanse_memberships"]
+    accounts = TABLES["cleanse_accounts"]
+    membership_rows = (
+        select(
+            members.c.user_tenant_id,
+            members.c.user_id,
+            members.c.tenant_id,
+            members.c.delete_flag,
+            literal(scope.tenant_id).label("scope_tenant_id"),
+        )
+        .where(
+            members.c.user_id == scope.actor_id,
+            _identity_tenant_match(members.c.tenant_id, scope.tenant_id),
+        )
+        .subquery("identity_memberships")
+    )
+    account_rows = (
+        select(
+            accounts.c.account_id,
+            accounts.c.tenant_id,
+            accounts.c.user_id,
+            accounts.c.user_roles,
+            accounts.c.delete_flag,
+            literal(scope.tenant_id).label("scope_tenant_id"),
+        )
+        .where(
+            accounts.c.user_id == scope.actor_id,
+            _identity_tenant_match(accounts.c.tenant_id, scope.tenant_id),
+        )
+        .subquery("identity_accounts")
+    )
+    definitions = [
+        DatasetDefinition(
+            "cleanse_memberships",
+            "user_tenant_id",
+            (
+                FieldDefinition("user_tenant_id", "integer"),
+                FieldDefinition("user_id", "string"),
+                FieldDefinition("tenant_id", "string", nullable=True),
+                FieldDefinition("delete_flag", "string"),
+                FieldDefinition("scope_tenant_id", "string"),
+            ),
+            frozenset({"management"}),
+            tenant_field="scope_tenant_id",
+            active_field="delete_flag",
+        ),
+        DatasetDefinition(
+            "cleanse_accounts",
+            "account_id",
+            (
+                FieldDefinition("account_id", "integer"),
+                FieldDefinition("tenant_id", "string", nullable=True),
+                FieldDefinition("user_id", "string"),
+                FieldDefinition("user_roles", "array"),
+                FieldDefinition("delete_flag", "string"),
+                FieldDefinition("scope_tenant_id", "string"),
+            ),
+            frozenset({"management"}),
+            tenant_field="scope_tenant_id",
+            active_field="delete_flag",
+        ),
+    ]
+    tables = {
+        "cleanse_memberships": membership_rows,
+        "cleanse_accounts": account_rows,
+    }
+    if groups:
+        group_tables = {
+            name: TABLES[name]
+            for name in ("cleanse_group_memberships", "cleanse_groups")
+        }
+        definitions.extend(_dataset_definitions(group_tables))
+        tables.update(group_tables)
+    return SQLRecordStore(
+        scope, DatasetCatalog(tuple(definitions)), tables, engine, revision_fields={}
+    )
+
+
+def bind_cleanse_resources(scope, engine):
+    if not scope.namespaces <= set(TABLES):
+        raise ScopeDenied()
+    tables = {name: table for name, table in TABLES.items() if name in scope.namespaces}
+    definitions = _dataset_definitions(tables)
     return SQLRecordStore(
         scope, DatasetCatalog(tuple(definitions)), tables, engine, revision_fields={},
         audit_mappings={name: RecordAudit('create_time','update_time','created_by','updated_by',

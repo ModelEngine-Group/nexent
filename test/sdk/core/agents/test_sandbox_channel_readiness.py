@@ -157,6 +157,21 @@ def test_missing_kernel_can_be_replaced(recoverable_lease, monkeypatch):
     lease._create_kernel.assert_called_once()
 
 
+def test_exhausted_channel_readiness_raises_dedicated_sandbox_error(lease, monkeypatch):
+    from nexent.core.agents.sandbox_contracts import SandboxExecutionChannelError
+
+    failure = WebSocketBadStatusException('missing kernel', status_code=404)
+    connect = MagicMock(side_effect=failure)
+    monkeypatch.setattr('websocket.create_connection', connect)
+
+    with pytest.raises(SandboxExecutionChannelError, match='readiness failed') as raised:
+        lease.run_code_raise_errors("print('OK')")
+
+    assert connect.call_count == 3
+    assert isinstance(raised.value.__cause__, WebSocketBadStatusException)
+    assert lease._unhealthy
+
+
 def test_cancel_during_connection_failure_stops_recovery(recoverable_lease, monkeypatch):
     lease = recoverable_lease
     def connect(*args, **kwargs):

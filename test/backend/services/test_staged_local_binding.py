@@ -2,15 +2,19 @@
 """Only a reserved target can consume staged bytes through the existing uploader."""
 
 import io
+from contextlib import contextmanager
 from tempfile import SpooledTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
 from contracts.file.upload import UploadFilesResult
 from management.services.file import staged_local_binding as module
 from nexent.storage.errors import OutcomeUnknown
 
+from test.backend.configuration.helpers import system_config_snapshot
 from test.backend.services.test_local_source_staging import context
 
 
@@ -83,3 +87,49 @@ async def test_unknown_upload_does_not_confirm_or_replay(monkeypatch):
             uploader=uploader,
         )
     assert uploader.await_count == 1 and not finish.called and stream.closed
+
+
+def test_prepare_binding_uses_refreshed_snapshot_limit(mocker):
+    actor = SimpleNamespace(user_id="u", tenant_id="t")
+    authorization = Mock()
+    authorization._one.return_value = {"knowledge_id": 1}
+    mocker.patch.object(
+        module, "KnowledgeFileAuthorization", return_value=authorization
+    )
+    records = Mock()
+
+    @contextmanager
+    def staging_port(tenant, user, *, context):
+        assert (tenant, user) == ("t", "u")
+        yield records
+
+    mocker.patch.object(module, "local_source_staging_port", staging_port)
+    journal = Mock()
+    journal.find.return_value = {
+        "state": "READY",
+        "file_size": 1024 * 1024 + 1,
+    }
+    journal.bind.return_value = {"stage_id": "a" * 32}
+    mocker.patch.object(module, "LocalSourceStaging", return_value=journal)
+    configuration = mocker.patch.object(
+        module,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=1),
+    )
+    details = {"path_or_url": "/owned/a.txt"}
+
+    with pytest.raises(AppException) as error:
+        module.prepare_staged_binding(
+            Mock(), details, actor, "kb", context()
+        )
+    assert error.value.error_code == ErrorCode.FILE_TOO_LARGE
+    journal.bind.assert_not_called()
+
+    configuration.return_value = system_config_snapshot(
+        MAX_KNOWLEDGE_FILE_SIZE_MB=2
+    )
+    assert (
+        module.prepare_staged_binding(Mock(), details, actor, "kb", context())
+        == journal.bind.return_value
+    )
+    journal.bind.assert_called_once()

@@ -7,7 +7,7 @@ from typing import Any
 
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 
-from contracts.errors.exceptions import RunModelControlsError
+from contracts.errors.exceptions import ModelNotConfiguredError, RunModelControlsError
 from contracts.model.selection import validate_selected_record
 from tools.snapshot.generation import overlay_root_model
 from infrastructure.rdb.model_records import get_model_by_model_id
@@ -34,9 +34,7 @@ def validate_agent_model_selection(request, tenant_id: str, lookup: Callable[...
     if request.entrypoint != "workbench" and not request.is_debug and request.agent_id:
         configured = _agent_record_for_run(request, tenant_id, lookup).get("model_ids") or []
         if configured and selected_id not in configured:
-            from contracts.errors.exceptions import ForbiddenError
-
-            raise ForbiddenError("The selected model is not configured for this Agent")
+            raise ModelNotConfiguredError()
 
 
 def preflight_agent_turn_controls(request, tenant_id: str, lookup: Callable[..., dict]) -> None:

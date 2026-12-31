@@ -42,7 +42,7 @@ from nexent.core.agents.resources.tool_user_context import (
     apply_model_visible_tool_schemas_to_context_items,
 )
 from nexent.core.agents.resources.workspace import cleanup_run_workspace
-from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
+from nexent.core.agents.sandbox_contracts import SandboxExecutionChannelError, SandboxWorkspaceError
 from nexent.core.model_errors import ModelInvocationTerminalError
 from nexent.core.models.openai_llm import OpenAIModel
 from nexent.core.tools import *
@@ -947,6 +947,18 @@ class NexentAgent(AgentResources):
                         agent_name=self.agent.agent_name, process_type=ProcessType.ERROR,
                         content="Sandbox workspace initialization failed. Check output directory permissions.",
                         error_code="sandbox_workspace_failed", retryable=False,
+                    )
+                    raise
+                except SandboxExecutionChannelError:
+                    observer.add_message(
+                        agent_name=self.agent.agent_name, process_type=ProcessType.ERROR,
+                        content=(
+                            "沙箱执行环境启动失败，请检查沙箱运行配置或宿主机兼容性。"
+                            if getattr(observer, "lang", "en") == "zh"
+                            else "Sandbox execution environment failed to start. "
+                            "Check the sandbox runtime configuration and host compatibility."
+                        ),
+                        error_code="sandbox_channel_failed", retryable=False,
                     )
                     raise
                 except ModelInvocationTerminalError as e:

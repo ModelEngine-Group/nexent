@@ -16,7 +16,7 @@ from contracts.constants.constants import (
     ASSET_OWNER_TENANT_ID,
     MODEL_CONFIG_MAPPING,
 )
-from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES, UPLOAD_FOLDER
+from contracts.constants.environment import UPLOAD_FOLDER
 from contracts.file.tickets import InvalidObjectTicket, issue_download_url
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (

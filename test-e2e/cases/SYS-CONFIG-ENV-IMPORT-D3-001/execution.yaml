@@ -91,7 +91,7 @@ notes: Migration preparation and upgrade verification use the production entrypo
   an isolated PostgreSQL database supplied through the configured isolated PostgreSQL service. The module fixture
   owns a UUID database and applies the real migration chain through deploy/common/run-sql-migrations.sh. The
   v2.9.0 upgrade case copies the exact v2.9.0 tag migration set as a complete historical tree, runs the real
-  migration runner, invokes the real import CLI (python -m backend.management.cli.import_env_system_config),
+  migration runner, invokes the real import CLI (python -m deploy.common.bootstrap.import_env_system_config),
   then upgrades with the full real migration runner; the legacy .env case runs the real deployment_source_root_env
   preparation before invoking the same CLI. The deploy-publication case extracts the real docker deploy.sh
   publish_shared_workbench function, runs real deployment env preparation, the real launcher, real import CLI

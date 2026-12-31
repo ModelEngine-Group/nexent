@@ -59,6 +59,7 @@ change:
     - test/sdk/core/tools/sql_tools/test_mysql_tool.py
     - test/sdk/core/tools/sql_tools/test_postgres_tool.py
     - frontend/tests/component/toolDescription.test.tsx
+    - frontend/tests/component/mcpServiceRefresh.test.tsx
     - frontend/tests/component/ToolErrorStatus.test.tsx
     - frontend/tests/component/sandboxExecution.test.tsx
   notes: D1-D5 归属：组件契约（回落、扫描、鉴权、提示词、前端编辑）由 UT/组件测试充分证明，不新增 D1；迁移部署边界由 MCP-TOOL-DESCRIPTION-MIGRATION-D5-001 证明，自包含（anchors false、families []），在唯一命名、--network none、--tmpfs 的一次性 PostgreSQL 容器中执行真实迁移 SQL，覆盖无长度 VARCHAR 列、022 固定 34 个 owner 种子、已有 description/locale 保留、旧表删除不迁移、重复执行幂等与 xmin 不变，并在第二个一次性容器中执行 init.sql 与全部版本迁移后按当前内置工具目录校验资源租户有效 local 行及去空白后的中英文描述，finally 仅停止本次容器。旧 Feature MCP-TOOL-DISPLAY-TEXT 与旧 Case MCP-DISPLAY-TEXT-MIGRATION-D5-001 标记 retired，不保留执行绑定，不复用旧 Case ID。

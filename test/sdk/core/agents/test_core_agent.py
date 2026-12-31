@@ -2186,6 +2186,27 @@ class TestRunStreamRealExecution:
         agent.python_executor.assert_called_once()
         assert step.execution_failed
 
+    def test_sandbox_channel_failure_keeps_sandbox_error_not_mcp_bad_url(self, caplog):
+        """A 404 handshake leaf under SandboxExecutionChannelError is not MCP bad_url."""
+        from nexent.consts.mcp_errors import classify_mcp_failure
+        from nexent.core.agents.sandbox_contracts import SandboxExecutionChannelError
+        from websocket import WebSocketBadStatusException
+
+        agent, step, _ = self._create_cmsr_007_step_agent("<code>print(1)</code>")
+        failure = SandboxExecutionChannelError("Sandbox kernel channel readiness failed before code submission")
+        failure.__cause__ = WebSocketBadStatusException("Handshake status 404 Not Found", status_code=404)
+        agent.python_executor = MagicMock(side_effect=failure)
+
+        with pytest.raises(SandboxExecutionChannelError) as raised:
+            list(agent._step_stream(step))
+
+        assert raised.value is failure
+        assert classify_mcp_failure(raised.value)[0] is None
+        assert not [
+            record for record in caplog.records
+            if "event=mcp_code_execution_failure" in record.getMessage()
+        ]
+
     def test_cmsr_008_disabled_code_normalization_error_stays_in_legacy_flow(self, monkeypatch):
         """UT-SDK-CMSR-008-003: later parse errors still become ordinary legacy step errors."""
         module = core_agent_module

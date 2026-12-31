@@ -40,6 +40,16 @@ from test.backend.services.test_knowledge_cleanse_service import (
 )
 from test.backend.services.test_run_cleanse_service import api as api  # noqa: PLC0414
 from test.backend.services.test_run_cleanse_service import request
+from test.backend.configuration.helpers import system_config_snapshot
+
+
+@pytest.fixture(autouse=True)
+def _configuration(mocker):
+    return mocker.patch.object(
+        run_cleanse_service,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(),
+    )
 
 
 @pytest.fixture
@@ -134,6 +144,19 @@ def test_release_verifies_images_before_deleting_and_remains_idempotent(complete
         ).status
         == "released"
     )
+
+
+def test_release_uses_refreshed_snapshot_limit(completed, mocker):
+    service, reference, *_ = completed
+    run_cleanse_service.get_config_snapshot.return_value = system_config_snapshot(
+        MAX_KNOWLEDGE_FILE_SIZE_MB=2
+    )
+    release_artifacts = mocker.patch.object(
+        run_cleanse_service, "release_artifacts", return_value=True
+    )
+
+    assert release(service, reference).released is True
+    assert release_artifacts.call_args.kwargs["limit"] == 2 * 1024 * 1024
 
 
 @pytest.mark.parametrize("failure", ["corrupt", "unknown", "unconfirmed"])

@@ -250,11 +250,16 @@ def classify_mcp_failure(error: BaseException) -> tuple[str | None, BaseExceptio
     timeout. When no category matches but
     a real (non-cancellation) leaf exists, returns ``(None, leaf)`` so callers
     can still surface the underlying cause; ``(None, None)`` means no usable
-    leaf was found, e.g. a taskgroup that only carries a cancellation.
+    leaf was found, e.g. a taskgroup that only carries a cancellation. Errors
+    explicitly owned by a non-MCP transport (``_nexent_mcp_excluded``) stop
+    classification so a sandbox handshake failure is never reported as an MCP
+    server failure.
     """
     representative: BaseException | None = None
     true_leaf: BaseException | None = None
     for leaf in iter_leaf_exceptions(error):
+        if getattr(leaf, "_nexent_mcp_excluded", False):
+            return None, leaf
         category = _classify_leaf_exception(leaf)
         if category is not None:
             return category, leaf

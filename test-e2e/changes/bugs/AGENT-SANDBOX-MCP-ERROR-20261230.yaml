@@ -1,0 +1,58 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-SANDBOX-MCP-ERROR-20261230
+  change_type: bugfix
+  bug_id: AGENT-SANDBOX-MCP-ERROR-20261230
+  title: Keep sandbox channel failures out of MCP failure classification
+  description: >-
+    A sandbox kernel channel handshake failure must surface as a sandbox execution
+    error instead of being classified as an invalid MCP server address.
+  observed_behavior: >-
+    On a host where the task kernel cannot start, the sandbox WebSocket handshake
+    returns 404. Runtime re-wrapped it as a generic RuntimeError and the code
+    execution failure handler passed the chain to classify_mcp_failure, whose
+    message fallback matched "404 not found" and rendered the localized
+    "MCP 服务地址无效（HTTP 404）" message even though the configured MCP servers
+    were healthy and the failing tool was a local sandbox tool.
+  expected_behavior: >-
+    Sandbox kernel channel readiness failures keep their sandbox identity, are
+    reported with a sandbox execution error code, and are never classified as MCP
+    bad_url by the code execution, step-level or Agent failure diagnostics.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      Classifier unit tests asserted that generic 404 text maps to bad_url without
+      covering sandbox-owned transport exceptions, and no test ran the code execution
+      error handler with a WebSocket 404 cause.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-171]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+      - Exhausted sandbox kernel channel readiness raises a dedicated sandbox error type and keeps the WebSocket 404 as its cause.
+      - The shared MCP classifier returns no category for sandbox-owned transport failures, even when the cause text contains 404 Not Found.
+      - The code execution error handler re-raises the sandbox channel error without emitting MCP failure events or friendly MCP text, while existing generic MCP connection failures still classify.
+    reason: >-
+      The defect lives in SDK exception ownership and classification; focused unit
+      tests reproduce it without a cluster, and the existing MCP failure suites
+      protect the retained classification behavior.
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_channel_readiness.py::test_exhausted_channel_readiness_raises_dedicated_sandbox_error
+      - test/sdk/core/agents/test_sandbox_channel_readiness.py
+      - test/sdk/core/consts/test_mcp_errors.py::test_sandbox_transport_failure_is_never_classified_as_mcp
+      - test/sdk/core/consts/test_mcp_errors.py
+      - test/sdk/core/agents/test_core_agent.py::TestRunStreamRealExecution::test_sandbox_channel_failure_keeps_sandbox_error_not_mcp_bad_url
+      - test/sdk/core/agents/test_core_agent.py
+  notes: >-
+    No route, payload or classification rule for real MCP failures changes; the
+    only new rule is that sandbox-owned transport errors opt out of MCP classification.

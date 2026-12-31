@@ -354,9 +354,238 @@ async def _tag_projection_probe():
     return captured["enabled"], len(retry_attempts)
 
 
+def _knowledge_quota_probe():
+    from contracts.errors.exceptions import AppException
+    from infrastructure.system_configuration.runtime import get_config_snapshot
+    from management.services.knowledge_base.catalog_policy import (
+        enforce_catalog_creation,
+    )
+
+    snapshot = get_config_snapshot()
+    actor = SimpleNamespace(user_id="user-1", tenant_id="tenant-1")
+
+    class Records:
+        def __init__(self, counts, roles=("USER",)):
+            self.counts = list(counts)
+            self.roles = roles
+
+        def count(self, *args, **kwargs):
+            return self.counts.pop(0) if self.counts else 0
+
+        def query(self, *args, **kwargs):
+            return SimpleNamespace(items=({"user_roles": list(self.roles)},))
+
+    def enforced_limit(counts, roles=("USER",)):
+        try:
+            enforce_catalog_creation(Records(counts, roles), actor, "probe-kb", None)
+        except AppException as error:
+            return error.details.get("limit")
+        return None
+
+    tenant_limit = snapshot.get("MAX_KNOWLEDGE_BASES_PER_TENANT")
+    user_limit = snapshot.get("MAX_KNOWLEDGE_BASES_PER_USER")
+    privileged_limit = snapshot.get("MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER")
+    return {
+        "knowledge_base_tenant_limit": enforced_limit([tenant_limit]),
+        "knowledge_base_user_limit": enforced_limit([0, user_limit]),
+        "knowledge_base_privileged_limit": enforced_limit(
+            [0, privileged_limit], ("DEV",)
+        ),
+        "knowledge_base_creation_below_limits_allowed": enforced_limit(
+            [tenant_limit - 1, user_limit - 1, 0]
+        )
+        is None,
+    }
+
+
+async def _knowledge_upload_limit_probe():
+    from contracts.errors.exceptions import AppException
+    from infrastructure.system_configuration.runtime import get_config_snapshot
+    from management.services.file import service as file_service
+
+    limit_mb = get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB")
+    file_size = limit_mb * 1024 * 1024 + 1
+
+    class SizedFile:
+        def tell(self):
+            return file_size
+
+        def seek(self, *args):
+            return 0
+
+    try:
+        await file_service._validate_knowledge_file_sizes(
+            [SimpleNamespace(filename="probe.bin", file=SizedFile())]
+        )
+    except AppException as error:
+        return error.details.get("limit_mb"), error.details.get("limit_bytes")
+    return None, None
+
+
+def _knowledge_file_limit_probe():
+    import io
+    from contextlib import contextmanager as _contextmanager
+
+    from agentos.knowledge.protocol import KnowledgeContentGrant, ObjectReference
+    from contracts.errors.codes import ErrorCode
+    from contracts.errors.exceptions import AppException
+    from infrastructure.storage.knowledge import content
+    from infrastructure.system_configuration.runtime import get_config_snapshot
+    from management.services.file import staged_local_binding
+    from management.services.file.cleanse import projection
+    from management.services.knowledge_base.source.inspection import (
+        KnowledgeSourceInspector,
+    )
+
+    context = SimpleNamespace(remaining=lambda: None)
+    reference = ObjectReference(
+        space="files",
+        key="tenant-1/probe.bin",
+        version="1",
+        sha256="a" * 64,
+    )
+    inspector_limit = KnowledgeSourceInspector(bucket="probe").max_bytes
+
+    captured = {}
+
+    class Storage:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def close(self):
+            captured["closed"] = True
+
+    def read_verified(objects, ref, *, sha256, limit, context):
+        captured["limit"] = limit
+        return b"probe"
+
+    grant = KnowledgeContentGrant(
+        knowledge_id=1,
+        file_id="b" * 32,
+        file_version=1,
+        object_ref=reference,
+        filename="probe.bin",
+    )
+    with (
+        patch.object(
+            content,
+            "_configured_environment",
+            return_value=SimpleNamespace(MINIO_DEFAULT_BUCKET="probe"),
+        ),
+        patch.object(content, "S3ObjectStore", Storage),
+        patch.object(content, "read_verified_object", read_verified),
+    ):
+        content.read_knowledge_content(
+            SimpleNamespace(tenant_id="tenant-1", user_id="user-1"),
+            grant,
+            context=context,
+            role="runtime",
+        )
+
+    class SizedStream:
+        def __init__(self, size):
+            self.remaining = size
+
+        def read(self, count=-1):
+            if count < 0:
+                count = self.remaining
+            count = min(count, self.remaining)
+            self.remaining -= count
+            return b"x" * count
+
+    class Objects:
+        def __init__(self, size):
+            self.size = size
+
+        def stat(self, ref, context=None):
+            return SimpleNamespace(
+                ref=SimpleNamespace(version=reference.version),
+                size=self.size,
+            )
+
+        @_contextmanager
+        def open_read(self, ref, context=None):
+            yield SizedStream(self.size)
+
+    def cleanse_outcome(size):
+        with patch.object(
+            projection,
+            "prepare_artifact",
+            side_effect=RuntimeError("size accepted"),
+        ):
+            try:
+                projection.cleanse_object(
+                    reference,
+                    "probe.bin",
+                    "v1",
+                    parser=None,
+                    objects=Objects(size),
+                    context=context,
+                )
+            except ValueError:
+                return "rejected"
+            except RuntimeError as error:
+                if str(error) == "size accepted":
+                    return "accepted"
+        return "unexpected"
+
+    actor = SimpleNamespace(user_id="user-1", tenant_id="tenant-1")
+
+    def staged_outcome(size):
+        authorization = MagicMock()
+        authorization._one.return_value = {"knowledge_id": 1}
+        journal = MagicMock()
+        journal.find.return_value = {"state": "READY", "file_size": size}
+        journal.bind.return_value = "bound"
+
+        @_contextmanager
+        def staging_port(*args, **kwargs):
+            yield MagicMock()
+
+        with (
+            patch.object(
+                staged_local_binding,
+                "KnowledgeFileAuthorization",
+                return_value=authorization,
+            ),
+            patch.object(
+                staged_local_binding, "local_source_staging_port", staging_port
+            ),
+            patch.object(
+                staged_local_binding, "LocalSourceStaging", return_value=journal
+            ),
+        ):
+            try:
+                result = staged_local_binding.prepare_staged_binding(
+                    SimpleNamespace(),
+                    {"path_or_url": "/probe/doc.bin"},
+                    actor,
+                    "probe-kb",
+                    context,
+                )
+            except AppException as error:
+                if error.error_code == ErrorCode.FILE_TOO_LARGE:
+                    return "rejected"
+                return "unexpected"
+        return "accepted" if result == "bound" else "unexpected"
+
+    limit_bytes = get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
+    return {
+        "knowledge_source_inspector_max_bytes": inspector_limit,
+        "knowledge_content_read_limit_bytes": captured.get("limit"),
+        "knowledge_content_read_closed": bool(captured.get("closed")),
+        "knowledge_cleanse_above_limit": cleanse_outcome(limit_bytes + 1),
+        "knowledge_staged_binding_at_limit": staged_outcome(limit_bytes),
+        "knowledge_staged_binding_above_limit": staged_outcome(limit_bytes + 1),
+    }
+
+
 async def _config_probe():
     from contracts.errors.exceptions import AppException, TenantResourceLimitError
     from management.api.evaluation import set as evaluation_set
+    from management.services.file.cleanse.execution import (
+        _knowledge_file_limit_bytes as cleanse_dispatch_limit,
+    )
     from management.services.a2a.http_client import A2AHttpClient
     from management.db.identity import user_tenant
 
@@ -397,6 +626,12 @@ async def _config_probe():
         tag_document_projection_enabled,
         tag_projection_retry_attempted,
     ) = await _tag_projection_probe()
+    (
+        knowledge_file_limit_mb,
+        knowledge_file_limit_bytes,
+    ) = await _knowledge_upload_limit_probe()
+    knowledge_quota = _knowledge_quota_probe()
+    knowledge_file_limit = _knowledge_file_limit_probe()
     return {
         "tenant_limit": tenant_limit,
         "limit_mb": upload.get("limit_mb"),
@@ -427,6 +662,11 @@ async def _config_probe():
         "memory_token_budget": pipeline._budget.token_budget,
         "mmr_selected_ids": _mmr_probe(pipeline),
         "a2a_timeout_seconds": A2AHttpClient().timeout.total,
+        "knowledge_file_limit_mb": knowledge_file_limit_mb,
+        "knowledge_file_limit_bytes": knowledge_file_limit_bytes,
+        "knowledge_cleanse_dispatch_limit_bytes": cleanse_dispatch_limit(),
+        **knowledge_quota,
+        **knowledge_file_limit,
     }
 
 
@@ -470,6 +710,7 @@ async def _runtime_probe():
     from runtime.agentos.automation import completion as automation_completion
     from runtime.agentos.memory import preparation as memory_preparation
     from runtime.agentos.northbound import preparation as northbound_preparation
+    from runtime.knowledge_base.ingestion.worker import KnowledgeUploadWorker
 
     parallel_config = build_parallel_executor_tool_config(
         get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
@@ -500,6 +741,12 @@ async def _runtime_probe():
         await northbound_preparation.runtime_state_service.release_idempotency_async(
             key
         )
+    knowledge_artifact_bytes, knowledge_source_bytes = KnowledgeUploadWorker(
+        None, None
+    )._size_limits()
+    explicit_artifact_bytes, explicit_source_bytes = KnowledgeUploadWorker(
+        None, None, max_artifact_bytes=123, max_source_bytes=456
+    )._size_limits()
     return {
         "parallel_timeout_seconds": parallel_tool.default_timeout_seconds,
         "automation_default_timeout_seconds": automation_completion._timeout_seconds(
@@ -513,6 +760,12 @@ async def _runtime_probe():
         "mmr_duplicate_threshold": pipeline._mmr.mmr_duplicate_threshold,
         "memory_token_budget": pipeline._budget.token_budget,
         "mmr_selected_ids": _mmr_probe(pipeline),
+        "knowledge_upload_artifact_limit_bytes": knowledge_artifact_bytes,
+        "knowledge_upload_source_limit_bytes": knowledge_source_bytes,
+        "knowledge_upload_explicit_limits": [
+            explicit_artifact_bytes,
+            explicit_source_bytes,
+        ],
     }
 
 

@@ -158,3 +158,36 @@ def test_unknown_provider_is_not_authorized_as_local_collection(quota_metadata):
     s.update('cleanse_knowledge', knowledge_sources='unknown')
     with pytest.raises(ScopeDenied):
         s.invoke([1])
+
+
+@pytest.mark.parametrize("role", ["SU", "ASSET_OWNER"])
+def test_tenantless_privileged_identity_authorizes_usage_metadata(
+    quota_metadata, mocker, role
+):
+    s = quota_metadata
+    mocker.patch.object(metadata, "record_engine", return_value=s.engine)
+    s.update("cleanse_memberships", tenant_id="")
+    s.update("cleanse_accounts", tenant_id="", user_roles=[role])
+    grant = authorize_collection_metadata(
+        KnowledgeCollectionsAuthorization(knowledge_ids=[2], view="usage"),
+        s.actor,
+        context=context(),
+        ports=metadata.collection_metadata_ports,
+    ).knowledge_bases[0]
+    assert grant.resource_tenant_id == "tenant-b" and grant.embedding_model_id is None
+
+
+def test_tenantless_ordinary_identity_is_refused_for_usage_metadata(
+    quota_metadata, mocker
+):
+    s = quota_metadata
+    mocker.patch.object(metadata, "record_engine", return_value=s.engine)
+    s.update("cleanse_memberships", tenant_id="")
+    s.update("cleanse_accounts", tenant_id="")
+    with pytest.raises(ScopeDenied):
+        authorize_collection_metadata(
+            KnowledgeCollectionsAuthorization(knowledge_ids=[2], view="usage"),
+            s.actor,
+            context=context(),
+            ports=metadata.collection_metadata_ports,
+        )

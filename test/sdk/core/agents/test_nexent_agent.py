@@ -1959,6 +1959,45 @@ def test_cmsr_004_terminal_model_error_emits_one_safe_error(
     )
 
 
+@pytest.mark.parametrize(
+    ("lang", "expected_content"),
+    [
+        (
+            "en",
+            "Sandbox execution environment failed to start. "
+            "Check the sandbox runtime configuration and host compatibility.",
+        ),
+        (
+            "zh",
+            "沙箱执行环境启动失败，请检查沙箱运行配置或宿主机兼容性。",
+        ),
+    ],
+)
+def test_sandbox_execution_channel_error_emits_sandbox_error_event(
+    nexent_agent_instance, mock_core_agent, lang, expected_content
+):
+    from nexent.core.agents.sandbox_contracts import SandboxExecutionChannelError
+
+    nexent_agent_instance.agent = mock_core_agent
+    mock_core_agent.observer.lang = lang
+    failure = SandboxExecutionChannelError(
+        "Sandbox kernel channel readiness failed before code submission"
+    )
+    mock_core_agent.run.side_effect = failure
+
+    with pytest.raises(SandboxExecutionChannelError) as exc_info:
+        nexent_agent_instance.agent_run_with_observer("test query")
+
+    assert exc_info.value is failure
+    mock_core_agent.observer.add_message.assert_called_once_with(
+        agent_name="test_agent",
+        process_type=ProcessType.ERROR,
+        content=expected_content,
+        error_code="sandbox_channel_failed",
+        retryable=False,
+    )
+
+
 def test_agent_run_with_observer_rethrows_mcp_timeout(nexent_agent_instance, mock_core_agent):
     """MCP timeouts bypass the generic Agent error event and retry wrapper."""
     nexent_agent_instance.agent = mock_core_agent

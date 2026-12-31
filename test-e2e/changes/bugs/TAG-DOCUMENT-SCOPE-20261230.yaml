@@ -1,0 +1,55 @@
+schema_version: '1.0'
+change:
+  change_id: TAG-DOCUMENT-SCOPE-20261230
+  change_type: bugfix
+  bug_id: TAG-DOCUMENT-SCOPE-20261230
+  title: Fail closed when document tag resolution hits a storage scope denial
+  description: >-
+    Document tag assignment reads must return the shared resource-not-found result
+    when knowledge file authorization raises a storage scope denial instead of
+    surfacing an internal server error.
+  observed_behavior: >-
+    A same-tenant USER without access to the parent knowledge base called
+    GET /tag-libraries/documents/assignments?document_id=...&provider=local&knowledge_base_id=...
+    and received HTTP 500 because DocumentTagResourceAdapter.resolve did not catch
+    nexent.storage.errors.ScopeDenied raised by the knowledge file listing path.
+  expected_behavior: >-
+    Document tag reads and writes fail closed with HTTP 404 Resource not found for
+    same-tenant non-members, cross-tenant callers and unknown documents alike, without
+    revealing whether the document or its knowledge base exists.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      The tag resource adapter unit tests covered LookupError, PermissionError and
+      ValueError but not the storage-layer ScopeDenied raised by knowledge file
+      authorization, and the API matrix exercised the allowed caller only.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-177]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-AUTO-3DDBA5C9A0148698]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+      - A document tag resource lookup that raises storage ScopeDenied while resolving read permission, edit permission or the document returns the shared not-found result.
+      - Authorized document resolution still returns the canonical document identity and its read/edit capabilities.
+    reason: >-
+      The adapter is the fail-closed boundary between tag assignment and knowledge
+      document authorization, so unit coverage reproduces the 500 regression without
+      external services; the existing D2 case continues to own the six-resource API
+      fail-closed matrix and the page-level journey stays unchanged.
+    test_selectors:
+      - test/backend/services/test_tag_resource_adapters.py::test_document_storage_scope_denied_is_not_found
+      - test/backend/services/test_tag_resource_adapters.py
+      - test/backend/services/test_tag_assignment_authorization.py
+      - test/backend/app/test_tag_assignment_app.py
+  notes: >-
+    The fix adds ScopeDenied to the existing fail-closed exception handling in
+    DocumentTagResourceAdapter.resolve; routes, payloads and permission policy stay unchanged.

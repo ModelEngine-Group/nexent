@@ -30,6 +30,11 @@ from nexent.storage.models import (
 from tools.knowledge.search import knowledge_search_revision
 from infrastructure.object_storage.composition import bind_source_objects
 from infrastructure.storage.files.source_inspection import source_inspection_ports
+from infrastructure.system_configuration.runtime import (
+    ConfigurationNotReadyError,
+    get_config_snapshot,
+    load_system_configuration,
+)
 
 
 def _scope(port, actor):
@@ -56,11 +61,20 @@ def _legacy_s3_key(row, bucket):
 class KnowledgeSourceInspector:
     def __init__(self, *, bucket=None, max_bytes=None, ports=source_inspection_ports, objects=bind_source_objects, cancellation_scope=None):
         self.bucket = environment.MINIO_DEFAULT_BUCKET if bucket is None else bucket
-        self.max_bytes = environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES if max_bytes is None else max_bytes
+        self.max_bytes = self._default_max_bytes() if max_bytes is None else max_bytes
         if not self.bucket or type(self.max_bytes) is not int or self.max_bytes <= 0:
             raise InvalidInput()
         self.ports, self.objects = ports, objects
         self.cancellation_scope = cancellation_scope
+
+    @staticmethod
+    def _default_max_bytes():
+        try:
+            snapshot = get_config_snapshot()
+        except ConfigurationNotReadyError:
+            load_system_configuration()
+            snapshot = get_config_snapshot()
+        return snapshot.get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
 
     def _ledger(self, records, row, context):
         key = _legacy_s3_key(row, self.bucket) or row['object_name']

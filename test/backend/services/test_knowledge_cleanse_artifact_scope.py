@@ -17,6 +17,16 @@ from test.backend.services.test_file_cleanse_objects import Store, source
 from test.backend.services.test_knowledge_cleanse_jobs import knowledge_request
 
 
+@pytest.fixture(autouse=True)
+def _configuration(monkeypatch):
+    from management.services.file.cleanse import projection
+    from test.backend.configuration.helpers import system_config_snapshot
+
+    monkeypatch.setattr(
+        projection, "get_config_snapshot", lambda: system_config_snapshot()
+    )
+
+
 def admitted(request, job='c' * 32):
     return {'scope_kind': 'knowledge', 'parser_version': 'v1', 'job_id': job,
             'request_payload': request.model_dump(mode='json'),

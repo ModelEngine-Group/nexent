@@ -171,19 +171,18 @@ async def test_failed_lifespan_task_stays_failed_without_restart(cycle, caplog):
     assert "private-secret" not in caplog.text
 
 
-def test_default_worker_reuses_existing_limits_and_model_authority(mocker):
+def test_default_worker_reuses_model_authority_without_caching_size_limits(mocker):
     from contracts.constants import environment
     from runtime.knowledge_base import composition as knowledge
 
     service = SimpleNamespace(client=Mock(), models=Mock())
     mocker.patch.object(knowledge, "default_service", return_value=service)
-    mocker.patch.object(environment, "MAX_KNOWLEDGE_FILE_SIZE_BYTES", 12345)
     mocker.patch.object(environment, "MAX_TIMEOUT", 3600)
     workers = dispatch.default_workers()
     worker = workers["upload"]
     assert worker.client is service.client and worker.models is service.models
     assert worker.operation_seconds == 3600
-    assert worker.max_artifact_bytes == worker.max_source_bytes == 12345
+    assert worker.max_artifact_bytes is None and worker.max_source_bytes is None
     assert workers["delete"].client is service.client
     assert workers["delete"].operation_seconds == 3600
 

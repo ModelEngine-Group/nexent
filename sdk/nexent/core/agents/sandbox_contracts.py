@@ -44,6 +44,13 @@ class SandboxWorkspaceError(RuntimeError):
     """Workspace preflight failed before the agent could execute any code."""
 
 
+class SandboxExecutionChannelError(RuntimeError):
+    """Sandbox kernel channel readiness failed before code submission."""
+
+    # This transport belongs to the sandbox, never to a configured MCP server.
+    _nexent_mcp_excluded = True
+
+
 class SandboxGenerationChangedError(RuntimeError):
     """A borrowed connection no longer represents its original container."""
 

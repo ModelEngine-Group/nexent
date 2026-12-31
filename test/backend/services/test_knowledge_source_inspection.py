@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 import sqlalchemy as sa
 from contracts.knowledge.maintenance import INSPECTION_FILES, INSPECTION_LEDGER
+from management.services.knowledge_base.source import inspection as inspection_module
 from management.services.knowledge_base.source.inspection import (
     KnowledgeSourceInspector,
 )
@@ -19,6 +20,8 @@ from nexent.storage.models import ObjectMetadata, ObjectRef, Revision, StorageSc
 from agentos.identity import ServicePrincipal
 from infrastructure.rdb import cleanse_resources
 from infrastructure.rdb import source_inspection as mapping
+from infrastructure.system_configuration.runtime import ConfigurationNotReadyError
+from test.backend.configuration.helpers import system_config_snapshot
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414
 )
@@ -277,6 +280,41 @@ def test_report_cannot_remove_unfinished_migration_checks(inspection):
     data['pending_checks'] = ()
     with pytest.raises(ValidationError): type(report).model_validate(data)
 
+
+def test_default_limit_reads_live_snapshot(mocker):
+    mocker.patch.object(
+        inspection_module,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2),
+    )
+    loader = mocker.patch.object(inspection_module, "load_system_configuration")
+
+    inspector = KnowledgeSourceInspector(
+        bucket="bucket", ports=Mock(), objects=Mock()
+    )
+
+    assert inspector.max_bytes == 2 * 1024 * 1024
+    loader.assert_not_called()
+
+
+def test_default_limit_loads_snapshot_for_standalone_cli(mocker):
+    getter = mocker.patch.object(
+        inspection_module,
+        "get_config_snapshot",
+        side_effect=[
+            ConfigurationNotReadyError(),
+            system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=3),
+        ],
+    )
+    loader = mocker.patch.object(inspection_module, "load_system_configuration")
+
+    inspector = KnowledgeSourceInspector(
+        bucket="bucket", ports=Mock(), objects=Mock()
+    )
+
+    assert inspector.max_bytes == 3 * 1024 * 1024
+    loader.assert_called_once_with()
+    assert getter.call_count == 2
 
 
 @pytest.mark.parametrize(("revision", "publisher", "sha", "expected"), [

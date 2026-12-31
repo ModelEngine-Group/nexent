@@ -16,6 +16,7 @@ from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import OperationContext
 
 from agentos.identity import ServicePrincipal
+from test.backend.configuration.helpers import system_config_snapshot
 
 
 @pytest.mark.parametrize("changed", [False, True])
@@ -84,6 +85,11 @@ def test_legacy_attachment_pins_and_rechecks_exact_image(fault, monkeypatch, moc
     lookup = mocker.patch.object(legacy_image, "read_native_legacy_image", return_value=(f"s3://{bucket}/{key}", "a.pdf"))
     pin = mocker.patch.object(legacy_image, "pin_object_image", return_value=ObjectReference(
         space="files", key=key, version="etag:one", sha256="a" * 64))
+    mocker.patch.object(
+        legacy_image,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2),
+    )
     read = mocker.patch.object(legacy_image, "read_legacy_attachment", return_value=b"image")
     if fault in {"bucket", "outside"}:
         with pytest.raises(ScopeDenied):
@@ -93,6 +99,7 @@ def test_legacy_attachment_pins_and_rechecks_exact_image(fault, monkeypatch, moc
         return
     request = legacy_image.pin_legacy_image(locator, actor, context=context)
     assert request.image_ref == pin.return_value
+    assert pin.call_args.kwargs["max_bytes"] == 2 * 1024 * 1024
     if fault == "changed_chunk":
         lookup.side_effect = Conflict()
         with pytest.raises(Conflict):

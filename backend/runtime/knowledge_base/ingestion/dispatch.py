@@ -127,8 +127,6 @@ def default_workers():
     service = default_service()
     return {"upload": KnowledgeUploadWorker(
         service.client, service.models,
-        max_artifact_bytes=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES,
-        max_source_bytes=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES,
         operation_seconds=environment.MAX_TIMEOUT,
     ), "delete": KnowledgeDeleteWorker(service.client, operation_seconds=environment.MAX_TIMEOUT)}
 

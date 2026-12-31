@@ -7,11 +7,9 @@ from types import SimpleNamespace
 import pytest
 from management.services.knowledge_base.quota.read import TenantQuotaReader
 from nexent.storage.errors import ScopeDenied
-from nexent.storage.models import StorageScope
 
 from infrastructure.storage.quota import tenant as module
 from agentos.identity import ServicePrincipal
-from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context
 
@@ -28,18 +26,7 @@ def quota(resources, mocker):  # noqa: F811
     @contextmanager
     def ports(principal, *, context):
         assert principal == actor
-        identity = bind_cleanse_resources(
-            StorageScope(
-                "management",
-                actor.tenant_id,
-                actor.user_id,
-                {
-                    "cleanse_memberships",
-                    "cleanse_accounts",
-                },
-            ),
-            engine,
-        )
+        identity = module.bind_quota_identity(actor, engine)
         handles = [identity]
 
         def records(tenant):

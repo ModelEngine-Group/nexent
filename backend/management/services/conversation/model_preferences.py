@@ -129,7 +129,7 @@ def read_model_preference_view(conversation_id, outlet_id, user_id, tenant_id):
 
 def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None, agent_overrides=None):
     """Validate first-turn drafts with the same frozen rules as preference PATCH."""
-    from contracts.errors.exceptions import ForbiddenError
+    from contracts.errors.exceptions import ModelNotConfiguredError
     from infrastructure.rdb.outlets import get_resolved_model_record
     from management.services.model.run.controls import validate_selected_model
     from nexent.core.model_service.registry import model_service_references
@@ -141,7 +141,7 @@ def validate_model_preferences(preferences, tenant_id, *, allowed_model_ids=None
             raise ModelOutletValidationError("CONVERSATION_PREFERENCES_INVALID")
         outlet_id = int(key)
         if allowed_model_ids and outlet_id not in allowed_model_ids:
-            raise ForbiddenError("The selected model is not configured for this Agent")
+            raise ModelNotConfiguredError()
         validate_selected_model(outlet_id, tenant_id)
         profile = get_resolved_model_record(outlet_id, tenant_id, registered_references=model_service_references())
         if profile is None or profile.identity.model_type != "llm":

@@ -21,6 +21,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
     ForbiddenError,
+    ModelNotConfiguredError,
     RunModelControlsError,
     RuntimeMetadataVersionConflict,
     ValidationError,
@@ -297,6 +298,8 @@ async def stage_conversation_turn(
                          user_turn, **creation)
     except Exception as exc:
         await reject_unstaged_turn(payload, user_id, tenant_id)
+        if isinstance(exc, ModelNotConfiguredError):
+            raise ConversationRunError(status_code=403, detail=str(exc)) from exc
         if isinstance(exc, (AdmissionScopeError, ForbiddenError)):
             raise _not_owned() from exc
         if isinstance(exc, store.PreparedTurnConflict):

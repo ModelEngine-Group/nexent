@@ -24,6 +24,7 @@ from management.services.tag.resources import (
     ToolTagResourceAdapter,
     _encode_document_resource_id,
 )
+from nexent.storage.errors import ScopeDenied
 from permission.authorization.grants import GrantAction
 from test.common.agent_grants import AgentGrants
 from test.common.skill_grants import SkillGrants
@@ -364,6 +365,21 @@ def test_document_source_must_prove_the_exact_tenant_scoped_identity(document):
 def test_document_source_lookup_failure_is_not_found():
     adapter = DocumentTagResourceAdapter(
         document_dependencies(resolve_document=MagicMock(side_effect=LookupError))
+    )
+
+    result = asyncio.run(adapter.resolve(document_reference(), caller()))
+
+    assert result == ResolvedTagResource.not_found()
+
+
+@pytest.mark.parametrize(
+    "dependency",
+    ["resolve_document_permission", "require_document_edit_permission", "resolve_document"],
+)
+def test_document_storage_scope_denied_is_not_found(dependency):
+    """A same-tenant caller outside the document scope must fail closed as not found."""
+    adapter = DocumentTagResourceAdapter(
+        document_dependencies(**{dependency: MagicMock(side_effect=ScopeDenied)})
     )
 
     result = asyncio.run(adapter.resolve(document_reference(), caller()))

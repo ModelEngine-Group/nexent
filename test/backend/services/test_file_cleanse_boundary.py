@@ -17,6 +17,16 @@ from nexent.storage.models import ObjectRef, OperationContext, Revision
 from management.services.file.processing.conversion import convert_office_to_pdf
 
 
+@pytest.fixture(autouse=True)
+def _configuration(monkeypatch):
+    from management.services.file.cleanse import projection
+    from test.backend.configuration.helpers import system_config_snapshot
+
+    monkeypatch.setattr(
+        projection, "get_config_snapshot", lambda: system_config_snapshot()
+    )
+
+
 def test_cleansing_uses_structure_only_and_checks_source(mocker):
     source = ObjectReference(
         space="knowledge",

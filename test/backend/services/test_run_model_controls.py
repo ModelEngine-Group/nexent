@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from pydantic import ValidationError
 
-from contracts.errors.exceptions import ForbiddenError, RunModelControlsError
+from contracts.errors.exceptions import ForbiddenError, ModelNotConfiguredError, RunModelControlsError
 from contracts.agent.requests import AgentRequest, NL2AgentRunRequest, NL2SkillRunRequest, WorkbenchSessionConfig
 from management.services.model.run import controls as run_controls
 
@@ -72,8 +72,11 @@ def test_native_selection_preserves_agent_version_and_tenant(mocker, version_no,
     if version_no is None:
         published.assert_called_once_with(42, "tenant")
     else:
-        with pytest.raises(ForbiddenError):
+        with pytest.raises(ModelNotConfiguredError) as denied:
             run_controls.validate_agent_model_selection(request, "tenant", Mock(return_value={"model_ids": [8]}))
+        assert isinstance(denied.value, ForbiddenError)
+        assert not isinstance(denied.value, RunModelControlsError)
+        assert str(denied.value) == "The selected model is not configured for this Agent"
 
 
 def test_su_ac_05_preflight_uses_shared_profile_validation(monkeypatch):

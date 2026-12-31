@@ -37,6 +37,8 @@ from runtime.knowledge_base.ports.resources import (
     knowledge_runtime_ports,
 )
 
+from infrastructure.system_configuration.runtime import get_config_snapshot
+
 logger = logging.getLogger(__name__)
 
 
@@ -94,8 +96,8 @@ class KnowledgeUploadWorker:
         authorization_client,
         models,
         *,
-        max_artifact_bytes,
-        max_source_bytes,
+        max_artifact_bytes=None,
+        max_source_bytes=None,
         jobs=knowledge_jobs,
         ports=knowledge_execution_ports,
         native_ports=knowledge_native_execution_ports,
@@ -105,7 +107,7 @@ class KnowledgeUploadWorker:
             type(operation_seconds) not in {int, float}
             or not 0 < operation_seconds <= 3600
             or any(
-                type(value) is not int or value <= 0
+                value is not None and (type(value) is not int or value <= 0)
                 for value in (max_artifact_bytes, max_source_bytes)
             )
         ):
@@ -122,6 +124,15 @@ class KnowledgeUploadWorker:
             max_source_bytes,
         )
         self.operation_seconds = operation_seconds
+
+    def _size_limits(self):
+        if self.max_artifact_bytes is not None and self.max_source_bytes is not None:
+            return self.max_artifact_bytes, self.max_source_bytes
+        limit = get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
+        return (
+            self.max_artifact_bytes if self.max_artifact_bytes is not None else limit,
+            self.max_source_bytes if self.max_source_bytes is not None else limit,
+        )
 
     async def _blocking(self, action, *args, **kwargs):
         return await run_blocking(
@@ -222,12 +233,13 @@ class KnowledgeUploadWorker:
                                                processed_chunks=processed_chunks, total_chunks=total_chunks, context=context):
                             raise OperationCancelled(operation_id=context.operation_id)
 
+                    max_artifact_bytes, max_source_bytes = self._size_limits()
                     ingestor = KnowledgeIngestor(
                         objects,
                         vectors,
                         self.models,
-                        max_artifact_bytes=self.max_artifact_bytes,
-                        max_source_bytes=self.max_source_bytes,
+                        max_artifact_bytes=max_artifact_bytes,
+                        max_source_bytes=max_source_bytes,
                         image_objects=partial(bind_knowledge_image_objects, actor, grant),
                     )
                     await self._blocking(

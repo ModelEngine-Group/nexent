@@ -4,7 +4,6 @@
 from uuid import uuid4
 
 from contracts.constants.constants import CONFIG_SERVICE_NAME
-from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES
 from contracts.knowledge.ingestion import INGESTION_DATASET
 from starlette.datastructures import UploadFile
 from management.services.file.local_source_staging import LocalSourceStaging
@@ -19,6 +18,7 @@ from nexent.storage.models import FieldPatch, Revision, WriteOutcome
 from management.services.file.processing.local_source import open_staged_local_source
 from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
 from infrastructure.storage.files.local_source_staging import local_source_staging_port
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 
 def prepare_staged_binding(resources, details, actor, index_name, context):
@@ -37,7 +37,8 @@ def prepare_staged_binding(resources, details, actor, index_name, context):
             raise OutcomeUnknown(operation_id=context.operation_id)
         if row["state"] != "READY":
             raise Conflict()
-        if row["file_size"] > MAX_KNOWLEDGE_FILE_SIZE_BYTES:
+        limit_bytes = get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
+        if row["file_size"] > limit_bytes:
             from contracts.errors.codes import ErrorCode
             from contracts.errors.exceptions import AppException
 

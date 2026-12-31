@@ -12,6 +12,8 @@ from agentos.knowledge.protocol import (
 )
 from nexent.storage.models import ObjectRef, OperationContext, Revision
 
+from infrastructure.system_configuration.runtime import get_config_snapshot
+
 
 def prepare_artifact(
     file_content: bytes,
@@ -104,17 +106,29 @@ def _object_reference(metadata):
 
 
 def cleanse_object(
-    source, filename, parser_version, *, parser, objects, context, run=None, extract_images=False
+    source,
+    filename,
+    parser_version,
+    *,
+    parser,
+    objects,
+    context,
+    run=None,
+    extract_images=False,
+    max_bytes=None,
 ):
     """Read an immutable source and publish the cross-service artifact by reference."""
-    from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES
-
     prefix = cleanse_output_prefix(run)
     ref = ObjectRef(source.space, source.key, Revision(source.version))
     metadata = objects.stat(ref, context=context)
+    limit_bytes = (
+        max_bytes
+        if max_bytes is not None
+        else get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
+    )
     if (
         metadata.ref.version != ref.version
-        or not 0 <= metadata.size <= MAX_KNOWLEDGE_FILE_SIZE_BYTES
+        or not 0 <= metadata.size <= limit_bytes
     ):
         raise ValueError("Invalid source revision or size")
     content = io.BytesIO()

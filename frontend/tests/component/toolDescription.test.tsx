@@ -16,6 +16,7 @@ vi.mock("@/services/agentConfigService", () => ({
 }));
 
 import { getToolDescriptionLocale, resolveToolDescription } from "@/lib/utils";
+import { resolveRepositoryMcpTools } from "@/lib/repositoryMcpDetail";
 import { InlineTextEdit } from "@/components/common/InlineTextEdit";
 import McpToolListModal from "@/components/mcp/McpToolListModal";
 import { trajectoryNodeName } from "@/app/observability/components/TrajectoryPresentation";
@@ -97,6 +98,55 @@ describe("resolveToolDescription", () => {
   it("maps the active locale key", () => {
     expect(getToolDescriptionLocale("zh-CN")).toBe("zh");
     expect(getToolDescriptionLocale("en-US")).toBe("en");
+  });
+});
+
+describe("resolveRepositoryMcpTools", () => {
+  it("retains localized descriptions from registry snapshots", () => {
+    const tools = resolveRepositoryMcpTools({
+      registryJson: {
+        tools: [
+          {
+            name: "order_lookup",
+            description: "Protocol order lookup",
+            description_zh: "人工中文订单查询",
+            description_en: "Edited English order lookup",
+          },
+          {
+            name: "localized_only",
+            description: null,
+            description_zh: "只有中文",
+            description_en: null,
+          },
+          { name: "legacy", description: "Legacy protocol description" },
+        ],
+      },
+      packages: [],
+      remotes: [],
+    });
+
+    expect(tools).toEqual([
+      {
+        name: "order_lookup",
+        description: "Protocol order lookup",
+        description_zh: "人工中文订单查询",
+        description_en: "Edited English order lookup",
+      },
+      {
+        name: "localized_only",
+        description: "",
+        description_zh: "只有中文",
+      },
+      {
+        name: "legacy",
+        description: "Legacy protocol description",
+      },
+    ]);
+    expect(resolveToolDescription(tools[0], "zh")).toBe("人工中文订单查询");
+    expect(resolveToolDescription(tools[0], "en")).toBe(
+      "Edited English order lookup"
+    );
+    expect(resolveToolDescription(tools[1], "zh")).toBe("只有中文");
   });
 });
 
@@ -373,6 +423,34 @@ describe("McpToolListModal description editing", () => {
       description: "新描述",
     });
     await waitFor(() => expect(screen.getByText("新描述")).toBeInTheDocument());
+  });
+
+  it("cancels only the description draft on Escape without closing the modal", () => {
+    const onCancel = vi.fn();
+    render(
+      <McpToolListModal
+        open
+        onCancel={onCancel}
+        loading={false}
+        tools={[editableTool]}
+        serverName="svc"
+      />,
+      { wrapper }
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "mcpConfig.toolsList.column.description",
+      })
+    );
+    const input = screen.getByLabelText(
+      "mcpConfig.toolsList.column.description"
+    );
+    fireEvent.change(input, { target: { value: "草稿" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("search")).toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });
 

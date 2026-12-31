@@ -37,6 +37,10 @@ _MESSAGES = {
     "PermissionError": ("无权访问所需的文件或服务。", "Access to a required file or service was denied."),
     "FileNotFoundError": ("找不到执行所需的文件。", "A required file was not found."),
     "ModuleNotFoundError": ("执行环境缺少依赖模块。", "A required module is missing."),
+    "SandboxExecutionChannelError": (
+        "沙箱执行环境启动失败，请检查沙箱运行配置或宿主机兼容性。",
+        "Sandbox execution environment failed to start. Check the sandbox runtime configuration and host compatibility.",
+    ),
     "JIUWEN_CONFIGURATION_INVALID": (
         "Jiuwen 智能体配置无效或不受支持。",
         "The Jiuwen Agent configuration is invalid or unsupported.",

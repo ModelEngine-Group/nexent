@@ -25,6 +25,7 @@ from contracts.errors.exceptions import (
     AgentNotFoundError,
     AppException,
     ForbiddenError,
+    ModelNotConfiguredError,
     RunModelControlsError,
     RuntimeMetadataVersionConflict,
     SnapshotCompilationError,
@@ -143,6 +144,8 @@ def first_turn_error_code(exc) -> str | None:
 
 
 def _preparation_error(exc):
+    if isinstance(exc, ModelNotConfiguredError):
+        return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, (AdmissionScopeError, ForbiddenError)):
         return _not_owned()
     if isinstance(exc, PreparedTurnConflict):
@@ -207,7 +210,7 @@ def _validate_explicit_preferences(preferences, tenant_id, *, agent=None):
             raise RunModelControlsError("model_controls_invalid")
         outlet_id = int(key)
         if allowed and outlet_id not in allowed:
-            raise ForbiddenError("The selected model is not configured for this Agent")
+            raise ModelNotConfiguredError()
         validate_selected_record(get_model_by_model_id(outlet_id, tenant_id))
         profile = get_resolved_model_record(outlet_id, tenant_id, registered_references=references)
         if profile is None or profile.identity.model_type != "llm" or values.keys() & OUTLET_TOKEN_LIMIT_KEYS:

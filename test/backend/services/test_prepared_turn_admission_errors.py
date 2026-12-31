@@ -19,6 +19,7 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
     ForbiddenError,
+    ModelNotConfiguredError,
     RunModelControlsError,
     ValidationError,
     WorkbenchConfigVersionConflict,
@@ -180,6 +181,21 @@ async def test_preparation_rejects_claim_before_runtime_admission(flow, mocker, 
         assert exc.value.detail == "invalid scope"
     reject.assert_called_once()
     assert reject.call_args.kwargs == {"conversation_id": None, "journal_available": False}
+    runtime.start_prepared_run.assert_not_awaited()
+
+
+async def test_model_not_configured_keeps_forbidden_scope_detail(flow, mocker):
+    _, compile_snapshot, runtime, _ = flow
+    compile_snapshot.side_effect = ModelNotConfiguredError()
+    reject = mocker.patch.object(prepared_turn, "set_conversation_admission")
+    request = AgentRequest.model_validate(PAYLOAD.request)
+
+    with pytest.raises(ConversationRunError) as exc:
+        await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
+
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "The selected model is not configured for this Agent"
+    reject.assert_called_once()
     runtime.start_prepared_run.assert_not_awaited()
 
 

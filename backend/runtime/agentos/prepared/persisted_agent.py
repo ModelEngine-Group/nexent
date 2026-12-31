@@ -19,6 +19,7 @@ from contracts.constants.environment import NEXENT_AGENT_CORE, NEXENT_SANDBOX_DE
 from contracts.conversation.messages import HistoryItem
 from contracts.errors.exceptions import (
     ForbiddenError,
+    ModelNotConfiguredError,
     RunModelControlsError,
     ValidationError,
     WorkbenchError,
@@ -310,7 +311,7 @@ def compile_native_conversation_snapshot(
         validate_selected_record(preparation.read_model(model_id))
         configured = root_info.get("model_ids") or []
         if not debug and configured and model_id not in configured:
-            raise ForbiddenError("The selected model is not configured for this Agent")
+            raise ModelNotConfiguredError()
     root, models, overrides, versions = preparation.compile_tree(
         agent_id, version, root_info=root_info, knowledge_scope=knowledge_context,
         model_id=model_id, model_parameter_preferences=preferences, interactive=interactive,
