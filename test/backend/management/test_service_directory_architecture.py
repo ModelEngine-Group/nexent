@@ -295,6 +295,7 @@ MIGRATED_MODULES = {
     'mcp/access.py',
     'mcp/common.py',
     'mcp/containers.py',
+    'mcp/errors.py',
     'mcp/health.py',
     'mcp/openapi.py',
     'mcp/provisioning.py',
