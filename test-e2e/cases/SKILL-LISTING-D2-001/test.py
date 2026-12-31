@@ -6,6 +6,7 @@ import pytest
 
 from shared.factories.skill import _create_skill, _delete_skill
 from shared.http import assert_status, client
+from shared.repository_reviews import approve_listing, pending_review, withdraw_submission
 
 
 async def _listings(api, skill_id, **filters):
@@ -32,11 +33,13 @@ async def test_skill_listing_reuse_and_retirement(tenant_a_admin, first_transiti
         try:
             submitted = await api.post(f"/repository/skill/{skill_id}", json={"content": "first submission"})
             assert_status(submitted, 200)
-            listing_id = submitted.json()["skill_repository_id"]
-            assert submitted.json()["status"] == "pending_review"
+            first = submitted.json()
+            listing_id = None
             if first_transition == "take_down":
-                await _transition(api, listing_id, "shared")
-            await _transition(api, listing_id, "not_shared")
+                listing_id = await approve_listing(api, first, "skill", skill_id)
+                await _transition(api, listing_id, "not_shared")
+            else:
+                await withdraw_submission(api, first, "skill", skill_id)
             assert await _listings(api, skill_id, status="shared") == []
 
             description = "updated source skill description"
@@ -44,11 +47,14 @@ async def test_skill_listing_reuse_and_retirement(tenant_a_admin, first_transiti
             assert_status(edited, 200)
             resubmitted = await api.post(f"/repository/skill/{skill_id}", json={"content": "updated submission"})
             assert_status(resubmitted, 200)
-            assert resubmitted.json()["skill_repository_id"] == listing_id
-            assert resubmitted.json()["content"] == "updated submission"
-            assert resubmitted.json()["description"] == description
-            assert resubmitted.json()["status"] == "pending_review"
-            await _transition(api, listing_id, "shared")
+            second = resubmitted.json()
+            assert second["review_id"] != first["review_id"]
+            assert second["submit_description"] == "updated submission"
+            assert second["description"] == description
+            published_id = await approve_listing(api, second, "skill", skill_id)
+            if listing_id is not None:
+                assert published_id == listing_id
+            listing_id = published_id
             visible = await _listings(api, skill_id, status="shared")
             assert [item["skill_repository_id"] for item in visible] == [listing_id]
             assert visible[0]["description"] == description
@@ -86,17 +92,14 @@ async def test_deleted_pending_skill_cannot_be_approved(tenant_a_admin):
         try:
             submitted = await api.post(f"/repository/skill/{skill_id}")
             assert_status(submitted, 200)
-            listing_id = submitted.json()["skill_repository_id"]
-            pending = await _listings(api, skill_id, status="pending_review")
-            assert [item["skill_repository_id"] for item in pending] == [listing_id]
-
+            review_id = await pending_review(api, submitted.json(), "skill", skill_id)
+            assert await _listings(api, skill_id, status="pending_review") == []
             await _delete_skill(tenant_a_admin, name)
             source_deleted = True
-            pending = await _listings(api, skill_id, status="pending_review")
-            approval = await api.patch(f"/repository/skill/{listing_id}/status", json={"status": "shared"})
+            approval = await api.post(f"/reviews/{review_id}/decision", json={"decision": "approve"})
+            assert_status(approval, 409)
+            assert "SOURCE_UNAVAILABLE" in approval.text
             shared = await _listings(api, skill_id, status="shared")
-            assert pending == []
-            assert_status(approval, 400)
             assert shared == []
         finally:
             try:

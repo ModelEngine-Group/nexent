@@ -16,10 +16,10 @@ MANAGEMENT = ROOT / "backend/management/services/model"
 RUNTIME = ROOT / "backend/runtime/model"
 MODULES = {
     **{f"management.services.model.{name}": MANAGEMENT / f"{name}.py" for name in (
-        "management", "adapter", "resolver", "capacity", "reasoning", "names", "invocation", "commands",
+        "management", "provider", "registry", "health", "probe", "resolver", "capacity", "reasoning", "commands",
     )},
     **{f"runtime.model.{name}": RUNTIME / f"{name}.py" for name in (
-        "registry", "provider", "health", "probe",
+        "health", "probe", "profile_probe", "inference",
     )},
 }
 OLD_SUFFIXES = {
@@ -54,7 +54,9 @@ def test_msrf_d1_001():
     """MSRF-D1-001: enforce ownership, size and acyclic dependencies."""
     for path in MODULES.values():
         assert path.is_file(), path
-    for name in ("provider", "health", "probe"):
+    for name in ("registry", "provider"):
+        assert not (RUNTIME / f"{name}.py").exists()
+    for name in ("adapter", "names", "invocation"):
         assert not (MANAGEMENT / f"{name}.py").exists()
     assert not list((ROOT / "backend/services").glob("model_*_service.py"))
     assert not list((ROOT / "backend/services/providers").glob("*.py"))
@@ -124,7 +126,7 @@ def test_msrf_d1_001():
         "nexent.core.model_service.compatibility.model_names":
             ROOT / "sdk/nexent/core/model_service/compatibility/model_names.py",
     }
-    for path in (MANAGEMENT / "names.py", *name_modules.values()):
+    for path in name_modules.values():
         for node in ast.walk(_tree(path)):
             if isinstance(node, ast.ImportFrom):
                 assert node.module in name_modules or node.module.split(".")[0] in sys.stdlib_module_names, path

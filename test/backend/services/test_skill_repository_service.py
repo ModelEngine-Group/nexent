@@ -977,7 +977,8 @@ def test_cross_tenant_mode_hides_other_tenant_skill_review_detail(monkeypatch):
         srs.get_skill_repository_listing_detail_impl(1, "tenant-1")
 
 
-def test_repository_list_applies_authorized_tag_filter_to_visible_skills(monkeypatch):
+@pytest.mark.parametrize("status", [None, "pending_review", "not_shared", "rejected"])
+def test_repository_list_applies_authorized_tag_filter_to_visible_skills(monkeypatch, status):
     monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", False)
     visible_skills = [{"skill_id": 10}, {"skill_id": 11}]
     tag_predicates = [{"definition_id": 1, "value_ids": [2]}]
@@ -997,7 +998,7 @@ def test_repository_list_applies_authorized_tag_filter_to_visible_skills(monkeyp
         srs.list_skill_repository_listings_impl(
             "tenant-1",
             user_id="user-1",
-            status="shared",
+            status=status,
             tag_predicates=tag_predicates,
         )
 
@@ -1010,6 +1011,35 @@ def test_repository_list_applies_authorized_tag_filter_to_visible_skills(monkeyp
     assert _skill_repo_db_mock.list_skill_repository_summaries.call_args.kwargs[
         "skill_ids"
     ] == [11]
+
+
+@pytest.mark.parametrize("matched_ids", [["11"], []])
+def test_shared_tags_include_private_sources_without_granting_source_access(monkeypatch, matched_ids):
+    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", False)
+    monkeypatch.setattr(srs, "_get_user_role", lambda _: "DEV")
+    refs = [
+        {"publisher_tenant_id": "tenant-1", "skill_id": 10},
+        {"publisher_tenant_id": "tenant-1", "skill_id": 11},
+    ]
+    with (
+        patch.object(srs, "list_skill_repository_skill_refs", return_value=refs) as listings,
+        patch.object(srs.SkillService, "list_visible_skills", return_value=[{"skill_id": 10}]) as visible,
+        patch.object(srs.TagManagementDB, "filter_authorized_resource_ids", return_value=matched_ids) as match,
+        patch.object(srs, "list_skill_repository_summaries", return_value={"items": []}) as summaries,
+    ):
+        predicates = [{"definition_id": 1, "value_ids": [2]}]
+        srs.list_skill_repository_listings_impl(
+            "tenant-1", user_id="dev", status="shared", tag_predicates=predicates,
+            skill_id=11, search="demo", page=2, page_size=1,
+        )
+    listings.assert_called_once_with(publisher_tenant_id="tenant-1", status="shared")
+    visible.assert_not_called()
+    match.assert_called_once_with("tenant-1", "skill", ["10", "11"], predicates)
+    filters = summaries.call_args.kwargs
+    assert filters["skill_ids"] == [int(value) for value in matched_ids]
+    assert filters["publisher_tenant_id"] == "tenant-1"
+    assert filters["status"] == "shared"
+    assert (filters["skill_id"], filters["search"], filters["page"], filters["page_size"]) == (11, "demo", 2, 1)
 
 
 def test_cross_tenant_repository_list_filters_shared_refs_before_pagination(monkeypatch):

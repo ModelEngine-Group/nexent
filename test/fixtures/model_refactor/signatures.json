@@ -1,6 +1,6 @@
 {
   "baseline": "develop@0fa09c1d7",
-  "signature_updates": "Runtime model create and probe boundaries and synchronous Management admin listing as of develop@513fb8de9.",
+  "signature_updates": "Management owns tenant catalog writes and probe dispatch, Runtime owns provider I/O. Baseline develop@a8dbb8d5d.",
   "functions": [
     {
       "path": "backend/management/services/model/reasoning.py",
@@ -73,56 +73,56 @@
       "returns": "Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/probe.py",
+      "path": "backend/management/services/model/probe.py",
       "name": "resolve_embedding_base_url",
       "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='model_data', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "args": "arguments(posonlyargs=[], args=[arg(arg='model_data', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[arg(arg='user_id'), arg(arg='tenant_id')], kw_defaults=[None, None], defaults=[])",
       "returns": "Subscript(value=Name(id='Tuple', ctx=Load()), slice=Tuple(elts=[Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()), Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='int', ctx=Load()), ctx=Load())], ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "create_model_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='user_id', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_data', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "create_provider_models_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='provider_request', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "batch_create_models_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='user_id', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='batch_payload', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "list_provider_models_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='provider', annotation=Name(id='str', ctx=Load())), arg(arg='model_type', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "update_single_model_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='user_id', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='current_display_name', annotation=Name(id='str', ctx=Load())), arg(arg='model_data', annotation=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "batch_update_models_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='user_id', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_list', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/registry.py",
+      "path": "backend/management/services/model/registry.py",
       "name": "delete_model_for_tenant",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='user_id', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='display_name', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
@@ -132,14 +132,14 @@
       "path": "backend/management/services/model/management.py",
       "name": "list_models_for_tenant",
       "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[arg(arg='user')], kw_defaults=[Constant(value=None)], defaults=[])",
       "returns": null
     },
     {
       "path": "backend/management/services/model/management.py",
       "name": "list_llm_models_for_tenant",
       "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "args": "arguments(posonlyargs=[], args=[arg(arg='tenant_id', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[arg(arg='user')], kw_defaults=[Constant(value=None)], defaults=[])",
       "returns": null
     },
     {
@@ -150,49 +150,49 @@
       "returns": "Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/provider.py",
+      "path": "backend/management/services/model/provider.py",
       "name": "get_provider_models",
       "async": true,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_data', annotation=Name(id='dict', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/provider.py",
+      "path": "backend/management/services/model/provider.py",
       "name": "prepare_model_dict",
       "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='provider', annotation=Name(id='str', ctx=Load())), arg(arg='model', annotation=Name(id='dict', ctx=Load())), arg(arg='model_url', annotation=Name(id='str', ctx=Load())), arg(arg='model_api_key', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "args": "arguments(posonlyargs=[], args=[arg(arg='provider', annotation=Name(id='str', ctx=Load())), arg(arg='model', annotation=Name(id='dict', ctx=Load())), arg(arg='model_url', annotation=Name(id='str', ctx=Load())), arg(arg='model_api_key', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[arg(arg='user_id'), arg(arg='tenant_id')], kw_defaults=[None, None], defaults=[])",
       "returns": "Name(id='dict', ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/provider.py",
+      "path": "backend/management/services/model/provider.py",
       "name": "merge_existing_model_attributes",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_list', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='provider', annotation=Name(id='str', ctx=Load())), arg(arg='model_type', annotation=Name(id='str', ctx=Load())), arg(arg='fields', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
       "returns": "Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/provider.py",
+      "path": "backend/management/services/model/provider.py",
       "name": "merge_existing_model_tokens",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_list', annotation=Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='provider', annotation=Name(id='str', ctx=Load())), arg(arg='model_type', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/probe.py",
+      "path": "backend/contracts/model/names.py",
       "name": "_normalize_embedding_url",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='base_url', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
       "returns": "Name(id='str', ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/probe.py",
+      "path": "backend/contracts/model/names.py",
       "name": "_embedding_url_candidates",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='base_url', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
-      "returns": "Subscript(value=Name(id='List', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())"
+      "returns": "Subscript(value=Name(id='list', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/runtime/model/probe.py",
+      "path": "backend/management/services/model/probe.py",
       "name": "_infer_model_factory",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='model_type', annotation=Name(id='str', ctx=Load())), arg(arg='base_url', annotation=Name(id='str', ctx=Load())), arg(arg='current_factory', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='str', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[Constant(value=None)])",
@@ -206,24 +206,24 @@
       "returns": null
     },
     {
-      "path": "backend/runtime/model/health.py",
+      "path": "backend/management/services/model/health.py",
       "name": "check_model_connectivity",
       "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='display_name', annotation=Name(id='str', ctx=Load())), arg(arg='tenant_id', annotation=Name(id='str', ctx=Load())), arg(arg='model_type', annotation=Name(id='str', ctx=Load()))], kwonlyargs=[arg(arg='persist_status', annotation=Name(id='bool', ctx=Load()))], kw_defaults=[Constant(value=True)], defaults=[Constant(value=None)])",
-      "returns": "Name(id='dict', ctx=Load())"
-    },
-    {
-      "path": "backend/runtime/model/health.py",
-      "name": "verify_model_config_connectivity",
-      "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='model_config', annotation=Name(id='dict', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "args": "arguments(posonlyargs=[], args=[arg(arg='display_name'), arg(arg='tenant_id'), arg(arg='model_type')], kwonlyargs=[arg(arg='user_id'), arg(arg='persist_status')], kw_defaults=[None, Constant(value=True)], defaults=[Constant(value=None)])",
       "returns": null
     },
     {
-      "path": "backend/runtime/model/probe.py",
+      "path": "backend/management/services/model/health.py",
+      "name": "verify_model_config_connectivity",
+      "async": true,
+      "args": "arguments(posonlyargs=[], args=[arg(arg='model_config')], kwonlyargs=[arg(arg='user_id'), arg(arg='tenant_id')], kw_defaults=[None, None], defaults=[])",
+      "returns": null
+    },
+    {
+      "path": "backend/management/services/model/probe.py",
       "name": "embedding_dimension_check",
       "async": true,
-      "args": "arguments(posonlyargs=[], args=[arg(arg='model_config', annotation=Name(id='dict', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",
+      "args": "arguments(posonlyargs=[], args=[arg(arg='model_config', annotation=Name(id='dict', ctx=Load()))], kwonlyargs=[arg(arg='user_id'), arg(arg='tenant_id')], kw_defaults=[None, None], defaults=[])",
       "returns": null
     },
     {
@@ -325,7 +325,7 @@
       "returns": "Subscript(value=Name(id='Dict', ctx=Load()), slice=Tuple(elts=[Name(id='str', ctx=Load()), Name(id='Any', ctx=Load())], ctx=Load()), ctx=Load())"
     },
     {
-      "path": "backend/management/services/model/reasoning.py",
+      "path": "sdk/nexent/core/model_service/compatibility/reasoning.py",
       "name": "reasoning_controls",
       "async": false,
       "args": "arguments(posonlyargs=[], args=[arg(arg='capability', annotation=Subscript(value=Name(id='Optional', ctx=Load()), slice=Name(id='dict', ctx=Load()), ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[])",

@@ -12,9 +12,7 @@ export class McpPage {
   }
 
   card(name: string): Locator {
-    return this.page
-      .getByRole("heading", { name, exact: true })
-      .locator("xpath=ancestor::div[contains(@class,'rounded-xl') and contains(@class,'shadow-sm')][1]");
+    return this.page.getByRole("button", { name, exact: true }).locator("xpath=..");
   }
 
   async search(name: string): Promise<void> {
@@ -41,37 +39,44 @@ export class McpPage {
     return id;
   }
 
-  private async openAdd(tab: string): Promise<{ dialog: Locator; panel: Locator }> {
+  private async openAdd(mode: string): Promise<Locator> {
     await this.page.getByRole("button", { name: /^添加\s*MCP\s*服务$/ }).click();
-    const dialog = this.page.getByRole("dialog", { name: /^添加\s*MCP\s*服务/ });
-    await dialog.getByRole("tab", { name: tab, exact: true }).click();
-    const panel = dialog.locator('[role="tabpanel"]:visible');
-    await expect(panel).toHaveCount(1);
-    return { dialog, panel };
+    const dialog = this.page.getByRole("dialog", { name: /^添加\s*MCP(?:\s*关闭)?$/ });
+    const option = dialog.getByRole("radio", { name: new RegExp("^" + mode) });
+    // Ant Design hides the radio input inside the visible mode card.
+    await dialog.getByText(mode, { exact: true }).click();
+    await expect(option).toBeChecked();
+    return dialog;
+  }
+
+  private async submit(dialog: Locator): Promise<void> {
+    const next = dialog.getByRole("button", { name: "下一步", exact: true });
+    if (await next.isVisible()) await next.click();
+    await dialog.getByRole("button", { name: /^(?:确\s*定|保存并添加)$/ }).click();
   }
 
   async addRemote(name: string, url: string): Promise<void> {
-    const { dialog, panel } = await this.openAdd("添加MCP服务器");
-    await panel.getByPlaceholder("服务器名称").fill(name);
-    await panel.getByPlaceholder(/服务器URL/).fill(url);
-    await panel.getByPlaceholder("服务描述").fill(`controlled remote ${name}`);
+    const dialog = await this.openAdd("添加MCP服务器");
+    await dialog.getByPlaceholder("请输入MCP名称").fill(name);
+    await dialog.getByPlaceholder(/服务器URL/).fill(url);
+    await dialog.getByPlaceholder("服务描述").fill(`controlled remote ${name}`);
     const response = this.page.waitForResponse((r) => /\/api\/.*mcp/i.test(r.url()) && r.request().method() === "POST");
-    await dialog.getByRole("button", { name: "保存并添加", exact: true }).click();
+    await this.submit(dialog);
     if (!(await response).ok()) throw new Error("Remote MCP creation failed");
     await this.search(name);
   }
 
   async addContainer(name: string, configJson: string, port: number): Promise<void> {
-    const { dialog, panel } = await this.openAdd("添加容器化MCP服务");
-    await panel.getByPlaceholder("请输入MCP服务器配置JSON").fill(configJson);
-    await panel.getByPlaceholder("请填写服务名称").fill(name);
-    await panel.getByPlaceholder("请输入端口号").fill(String(port));
-    await panel.getByPlaceholder("服务描述").fill(`controlled container ${name}`);
+    const dialog = await this.openAdd("添加容器化MCP");
+    await dialog.getByPlaceholder("请输入MCP服务器配置JSON").fill(configJson);
+    await dialog.getByPlaceholder("请输入MCP名称").fill(name);
+    await dialog.getByPlaceholder("请输入端口号").fill(String(port));
+    await dialog.getByPlaceholder("服务描述").fill(`controlled container ${name}`);
     const deploying = this.page.waitForResponse(
       (response) => response.request().method() === "POST" && response.url().includes("/mcp/add-from-config/stream"),
       { timeout: 180_000 },
     );
-    await dialog.getByRole("button", { name: "保存并添加", exact: true }).click();
+    await this.submit(dialog);
     const response = await deploying;
     if (!response.ok()) {
       const error = new Error(`container MCP creation returned HTTP ${response.status()}`);
@@ -84,7 +89,7 @@ export class McpPage {
     // service through a read-only lookup; HTTP 200 alone is not success.
     await expect.poll(async () => {
       if (!(await dialog.isVisible())) return true;
-      const save = dialog.getByRole("button", { name: "保存并添加", exact: true });
+      const save = dialog.getByRole("button", { name: /^(?:确\s*定|保存并添加)$/ });
       // While deploying the button changes its accessible label; do not let
       // isEnabled's locator wait abort the outer terminal-state polling.
       if (!(await save.isVisible())) return false;
@@ -99,12 +104,12 @@ export class McpPage {
   }
 
   async addApi(name: string, serverUrl: string, openApiJson: string): Promise<void> {
-    const { dialog, panel } = await this.openAdd("API转换为MCP");
-    await panel.getByPlaceholder(/服务名称/).fill(name);
-    await panel.getByPlaceholder(/服务器地址|Server URL|服务地址/).fill(serverUrl);
-    await panel.getByPlaceholder("服务描述").fill(`controlled api ${name}`);
-    await panel.getByPlaceholder("请输入OpenAPI JSON配置").fill(openApiJson);
-    await dialog.getByRole("button", { name: "保存并添加", exact: true }).click();
+    const dialog = await this.openAdd("通过API添加");
+    await dialog.getByPlaceholder("请输入MCP名称").fill(name);
+    await dialog.getByPlaceholder(/服务器地址|Server URL|服务地址/).fill(serverUrl);
+    await dialog.getByPlaceholder("服务描述").fill(`controlled api ${name}`);
+    await dialog.getByPlaceholder("请输入OpenAPI JSON配置").fill(openApiJson);
+    await this.submit(dialog);
     await this.search(name);
   }
 
@@ -130,35 +135,37 @@ export class McpPage {
     await expect(card.getByText("连接成功", { exact: true })).toBeVisible();
   }
 
+  async setEnabled(name: string, enabled: boolean): Promise<void> {
+    const card = this.card(name);
+    const state = card.getByText(enabled ? "已启用" : "未启用", { exact: true });
+    await expect(card.getByText(/^(?:已启用|未启用)$/)).toBeVisible();
+    if (await state.isVisible()) return;
+    await card.getByRole("button", { name: "更多操作", exact: true }).click();
+    const path = enabled ? "/api/mcp/enable" : "/api/mcp/disable";
+    const [response] = await Promise.all([
+      this.page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === path, { timeout: 180_000 }),
+      this.page.getByRole("menuitem", { name: enabled ? "启用" : "禁用", exact: true }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    await expect(state).toBeVisible({ timeout: 180_000 });
+  }
+
   async enable(name: string): Promise<void> {
-    const button = this.card(name).getByRole("button", { name: /^启\s*用$|^已启用$/ });
-    if ((await button.innerText()).replace(/\s/g, "") === "启用") {
-      const enabled = this.page.waitForResponse(
-        (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/mcp/enable",
-        { timeout: 180_000 },
-      );
-      await button.click();
-      if (!(await enabled).ok()) throw new Error(`MCP ${name} enable failed`);
-    }
-    await expect(button).toHaveText("已启用", { timeout: 180_000 });
+    await this.setEnabled(name, true);
   }
 
   async openTools(name: string, toolName: string): Promise<void> {
     await this.card(name).getByRole("button", { name, exact: true }).click();
     const dialog = this.page.getByRole("dialog");
-    await dialog.getByRole("button", { name: /查看工具|工具/ }).click();
-    await expect(this.page.getByText(toolName, { exact: true })).toBeVisible();
-    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const toolsDialog = this.page.getByRole("dialog", { name: new RegExp(`^${escapedName} - `) });
-    await expect(toolsDialog).toHaveCount(1);
-    await toolsDialog.locator(".ant-modal-footer").getByRole("button", { name: /^关\s*闭$|^Close$/ }).click();
-    await expect(toolsDialog).toBeHidden();
-    // Two rapid Escape events can target the same fading modal and leave its
-    // parent blocking subsequent lifecycle operations.
-    if (await dialog.isVisible()) {
-      await dialog.getByRole("button", { name: /^取\s*消$|^Cancel$/ }).click();
-      await expect(dialog).toBeHidden();
-    }
+    const tools = dialog.getByRole("region", { name: "工具", exact: true });
+    await expect(tools).toBeVisible();
+    const more = tools.getByRole("button", { name: /展开其余/ });
+    const tool = tools.getByText(toolName, { exact: true });
+    await expect(more.or(tool).first()).toBeVisible();
+    if (!(await tool.isVisible())) await more.click();
+    await expect(tool).toBeVisible();
+    await dialog.getByRole("button", { name: "关闭", exact: true }).first().click();
+    await expect(dialog).toBeHidden();
   }
 
   async delete(name: string): Promise<void> {

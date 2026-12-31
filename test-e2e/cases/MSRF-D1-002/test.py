@@ -15,7 +15,7 @@ pytestmark = [pytest.mark.case_id("MSRF-D1-002"), pytest.mark.stage("D1")]
 
 
 ROOT = Path(__file__).resolve().parents[3]
-MODEL = ROOT / "backend/management/services/model"
+
 def _tree(path):
     return ast.parse(path.read_text(encoding="utf-8-sig"))
 
@@ -89,7 +89,7 @@ def test_msrf_d1_002(monkeypatch):
     with pytest.raises(FrozenInstanceError):
         result.match_explanation = "changed"
 
-    names = _load_pure(monkeypatch, MODEL / "names.py", "msrf_names")
+    names = _load_pure(monkeypatch, ROOT / "backend/contracts/model/names.py", "msrf_names")
     assert names.get_model_name_from_config(None) == ""
     assert names.get_model_name_from_config({}) == ""
     assert (
@@ -98,4 +98,5 @@ def test_msrf_d1_002(monkeypatch):
     )
     assert names.get_model_name_from_config({"modelName": "legacy"}) == "legacy"
     assert names.split_repo_name("org/sub/model") == ("org/sub", "model")
-    assert names.add_repo_to_name("org", "org/model") == "org/model"
+    compat = _load_pure(monkeypatch, ROOT / "sdk/nexent/core/model_service/compatibility/model_names.py", "msrf_compat")
+    assert compat.add_repo_to_name("org", "org/model") == "org/model"

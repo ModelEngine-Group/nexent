@@ -63,7 +63,7 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
 
     original_session = client.get_db_session
     # Conversation DAC resolves this table lazily; load it before session routing.
-    for module_name in ("management.db.identity.user_tenant", "infrastructure.rdb.outlets", "management.db.conversation.model_preferences"):
+    for module_name in ("infrastructure.rdb.knowledge_search_records", "management.db.identity.user_tenant", "infrastructure.rdb.outlets", "management.db.conversation.model_preferences"):
         importlib.import_module(module_name)
     for name, module in list(sys.modules.items()):
         if name.startswith(("management.db.", "infrastructure.rdb.")) and getattr(module, "get_db_session", None) is original_session:
@@ -152,7 +152,7 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
                         example_questions=[], greeting_message="",
                     ))
                     session.flush()
-            for typ, sub in [("agent", "create"), ("skill", "create"), ("agent", "read"), ("agent", "use")]:
+            for typ, sub in [("agent", "create"), ("skill", "create"), ("agent", "read"), ("agent", "use"), ("agent", "edit"), ("kb", "view")]:
                 session.add(db_models.RolePermission(user_role="DEV", permission_category="RESOURCE",
                                                     permission_type=typ, permission_subtype=sub))
             for kind in ("embedding", "stt", "tts"):

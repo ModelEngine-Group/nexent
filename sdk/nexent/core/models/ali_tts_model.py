@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Ali TTS model implementation supporting both CosyVoice and Qwen Realtime APIs.
 """
@@ -15,6 +16,7 @@ DEFAULT_WS_OPEN_TIMEOUT = 60
 DEFAULT_WS_CLOSE_TIMEOUT = 10
 
 from .tts_model import BaseTTSModel
+from .voice_errors import raise_for_voice_transport_error
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +246,8 @@ class AliTTSModel(BaseTTSModel):
                 if event_type == "task-finished":
                     break
 
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
+                raise_for_voice_transport_error(exc)
                 logger.warning("Timeout waiting for CosyVoice task-finished event")
                 break
 
@@ -468,7 +471,8 @@ class AliTTSModel(BaseTTSModel):
                 if self._qwen_is_terminal_event(event_type):
                     audio_done = True
 
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
+                raise_for_voice_transport_error(exc)
                 logger.warning("Timeout waiting for Qwen Realtime response")
                 break
 
@@ -584,6 +588,7 @@ class AliTTSModel(BaseTTSModel):
             logger.error(f"Ali TTS connectivity test failed: {error_msg}")
             return False
         except Exception as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"Ali TTS connectivity test failed with exception: {str(e)}")
             import traceback
             logger.error(f"Traceback: {traceback.format_exc()}")

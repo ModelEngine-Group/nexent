@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from shared.http import assert_status, client
+from shared.http import assert_status, client, response_message
 
 
 STAGE = pytest.mark.stage("D2")
@@ -24,7 +24,7 @@ async def test_skill_repository_list_search_mine_counts_and_detail_contract(tena
         for raw, message in (("not-json", "must be valid JSON"), ("{}", "must be a list")):
             invalid = await api.get("/repository/skill", params={"tag_predicates": raw})
             assert_status(invalid, 400)
-            assert invalid.json()["detail"] == f"tag_predicates {message}"
+            assert response_message(invalid) == f"tag_predicates {message}"
     for response in (listing, mine, counts, empty):
         assert_status(response, 200)
     assert isinstance(listing.json()["items"], list)

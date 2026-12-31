@@ -27,13 +27,15 @@ export class SkillPage {
   async upload(name: string, marker: string, onCreated?: () => void): Promise<void> {
     await this.page.getByRole("button", { name: "创建技能", exact: true }).click();
     await this.page.getByRole("menuitem", { name: "导入创建", exact: true }).click();
-    const dialog = this.page.getByRole("dialog").filter({ hasText: "构建技能" });
-    await dialog.getByRole("tab", { name: "安装", exact: true }).click();
+    const dialog = this.page.getByRole("dialog").filter({ hasText: "导入创建" });
     const source = `---\nname: ${name}\ndescription: deterministic D4 skill ${marker}\n---\n\n# ${name}\n\nWhen asked for the D4 marker, answer exactly ${marker}.\n`;
     await dialog.locator("input[type=file]").setInputFiles({ name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from(source) });
-    await expect(dialog.getByPlaceholder("将从上传文件中提取技能名称")).toHaveValue(name);
-    const created = this.page.waitForResponse((r) => r.request().method() === "POST" && /skill/i.test(r.url()), { timeout: 120_000 });
-    await dialog.getByRole("button", { name: /^创\s*建$/ }).click();
+    await dialog.getByRole("button", { name: "解析文件", exact: true }).click();
+    await expect(dialog.getByLabel("技能名称")).toHaveValue(name);
+    await dialog.getByRole("button", { name: "下一步", exact: true }).click();
+    // The import drawer parses SKILL.md locally and submits the editable draft as JSON.
+    const created = this.page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/skills", { timeout: 120_000 });
+    await dialog.getByRole("button", { name: /^确\s*定$/ }).click();
     if (!(await created).ok()) throw new Error("skill upload/create failed");
     onCreated?.();
     await expect(dialog).toBeHidden({ timeout: 120_000 });
@@ -41,13 +43,18 @@ export class SkillPage {
 
   async edit(name: string, marker: string): Promise<void> {
     const card = this.card(name);
-    await card.getByRole("button", { name: /^编\s*辑$/ }).click();
-    const dialog = this.page.getByRole("dialog").filter({ hasText: "编辑技能" });
-    const description = dialog.getByPlaceholder("输入技能描述");
-    await description.fill(`edited ${marker}`);
-    const saved = this.page.waitForResponse((r) => /skill/i.test(r.url()) && ["POST", "PUT", "PATCH"].includes(r.request().method()));
-    await dialog.getByRole("button", { name: "保存更改", exact: true }).click();
-    if (!(await saved).ok()) throw new Error("skill edit failed");
+    await card.getByRole("button", { name, exact: true }).click();
+    // Autosave replaces the edit subtitle with a timestamp.
+    const dialog = this.page.getByRole("dialog", { name });
+    const description = dialog.getByRole("textbox", { name: /描述$/ });
+    const [saved] = await Promise.all([
+      this.page.waitForResponse((r) => r.request().method() === "PUT" &&
+        /^\/api\/skills\/\d+$/.test(new URL(r.url()).pathname)),
+      description.fill(`edited ${marker}`),
+    ]);
+    if (!saved.ok()) throw new Error("skill edit failed");
+    await dialog.getByRole("button", { name: "下一步", exact: true }).click();
+    await dialog.getByRole("button", { name: /^完\s*成$/ }).click();
     await expect(dialog).toBeHidden();
   }
 

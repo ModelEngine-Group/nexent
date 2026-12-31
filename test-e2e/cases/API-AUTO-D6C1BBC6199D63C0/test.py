@@ -12,6 +12,7 @@ import pytest
 from shared.asset_registry import mark_asset_state, register_asset
 from shared.factories.agent import _draft_agent
 from shared.http import assert_status, client, response_message
+from shared.repository_reviews import approve_listing
 
 CASE_ID = 'API-AUTO-D6C1BBC6199D63C0'
 JSON_ERROR = 'tag_predicates must be valid JSON'
@@ -90,17 +91,15 @@ async def _owned_repository(identity):
                             json={'icon': 'automation-agent', 'tags': [tags[i] for i in value_indices],
                                   'content': payload['name']})
                         assert_status(created, 200)
-                        listing_id = created.json()['agent_repository_id']
+                        listing_id = await approve_listing(api, created.json(), 'agent', agent_id)
                         listings.append(listing_id)
                         register_asset('owned_agent_listings', str(listing_id), listing_id, owner_case_id=CASE_ID,
                                        cleanup={'service': 'config', 'identity': identity.id, 'method': 'PATCH',
                                                 'path': f'/repository/agent/{listing_id}/status',
                                                 'json': {'status': 'not_shared'}, 'allowed_statuses': [200, 404]})
-                        reviewed = await api.patch(f'/repository/agent/{listing_id}/status', json={'status': 'shared'})
-                        assert_status(reviewed, 200)
                     # Listing search uses the user-visible display name, not
                     # the separately normalized internal Agent identifier.
-                    yield api, agents, listings, tags, definitions, payload['display_name']
+                    yield api, agents, listings, definitions, payload['display_name']
                 finally:
                     # Withdraw before Agent cleanup removes its assignments.
                     for listing_id in listings:
@@ -145,7 +144,7 @@ async def test_api_auto_d6c1bbc6199d63c0(tenant_a_admin, tenant_a_user, tenant_b
             for path in ('/repository/agent', '/repository/agent/mine'):
                 assert_status(await api.get(path), 401)
 
-    async with _owned_repository(tenant_a_admin) as (api, agents, listings, tags, definitions, search):
+    async with _owned_repository(tenant_a_admin) as (api, agents, listings, definitions, search):
         predicates = [{'definition_id': d['definition_id'], 'value_ids': [d['values'][0]['value_id']]}
                       for d in definitions]
         assert _ids(await _all(api, '/repository/agent', status='shared', tag_predicates=_enc(predicates))) == {agents[2]}
@@ -153,9 +152,9 @@ async def test_api_auto_d6c1bbc6199d63c0(tenant_a_admin, tenant_a_user, tenant_b
         assert _ids(await _all(api, '/repository/agent', status='shared', search=search,
                               search_tag_predicates=_enc(predicates))) == set(agents)
         assert _ids(await _all(api, '/repository/agent', status='shared', search=search)) == {agents[2]}
-        assert _ids(await _all(api, '/repository/agent', status='shared', tag=tags[0])) == {agents[0], agents[2]}
-        for wrong in (tags[0][:-1], tags[0].lower()):
-            assert _ids(await _all(api, '/repository/agent', status='shared', tag=wrong)) == set()
+        for index, predicate in enumerate(predicates):
+            hits = await _all(api, '/repository/agent', status='shared', tag_predicates=_enc([predicate]))
+            assert _ids(hits) == {agents[index], agents[2]}
         mine = await _all(api, '/repository/agent/mine', new_agent_padding='true', tag_predicates=_enc(predicates))
         assert _ids(mine) == {agents[2]}
         assert not any(item.get('new_agent_padding') is True for item in mine)

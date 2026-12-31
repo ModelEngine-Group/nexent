@@ -35,6 +35,5 @@ notes: Migration preparation and upgrade verification use the production entrypo
   migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
   or container and releases connections and resources in finally. Data seeds and database fault injection are
   separate from migration execution; no selected file or merged source section is executed by this Case. No
-  shared factory. Requires an isolated empty PostgreSQL database from the configured isolated PostgreSQL service.
-  The fixture creates and drops its own schema, closes its sessions and HTTP client, and leaves temporary ZIP
-  cleanup to pytest.
+  shared factory. The case resets seeded agent, tool and skill data only in the per-test migrated database.
+  Sessions and the HTTP client close before migrated_postgres drops that database. Pytest owns temporary ZIP cleanup.

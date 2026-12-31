@@ -4,7 +4,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import os
 from pathlib import Path
 import sys
 from zipfile import ZipFile
@@ -13,14 +12,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
 from web.server.exception_handlers import register_exception_handlers
-from permission.authorization import agent_debug as agent_debug_access, tool_access
-from infrastructure.rdb import account_access, agent_snapshot_records, client as rdb_client
+from permission.authorization import agent_debug as agent_debug_access, grant_storage, rbac, tool_access
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType
+from infrastructure.rdb.account_record import UserAccount, UserTenant
+from infrastructure.rdb import agent_snapshot_records, client as rdb_client
 from management.api.agent import configuration as agent_api
 from management.api.skill import skill as skill_api
 from management.api.tool import configuration as tool_api
@@ -31,7 +32,7 @@ from management.db.models import (
 )
 from management.db.skill import repository as skill_db
 from management.db.tool import repository as tool_db
-from management.services.agent import authorization
+from management.services.agent import authorization, configuration as agent_configuration
 from permission.resources import denylist as resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import discovery
@@ -40,7 +41,6 @@ from shared.postgres import postgres_url
 
 TENANT = "fixture-tenant"
 PACKAGE = "search-web-tavily"
-MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupInfo, TenantGroupUser]
 
 
 @pytest.fixture
@@ -57,7 +57,8 @@ def app_client(monkeypatch, tmp_path, migrated_postgres):
                 with Session(engine) as session, session.begin():
                     yield session
 
-        for module in (rdb_client, agent_db, agent_snapshot_records, group_db, service, shared_tool, skill_db, tool_db):
+        monkeypatch.setattr(rdb_client.db_client, "session_maker", sessionmaker(bind=engine))
+        for module in (rdb_client, agent_debug_access, agent_db, agent_snapshot_records, group_db, service, shared_tool, skill_db, tool_db):
             monkeypatch.setattr(module, "get_db_session", sessions)
         no_policy = lambda *args, **kwargs: None
 
@@ -70,12 +71,11 @@ def app_client(monkeypatch, tmp_path, migrated_postgres):
             monkeypatch.setattr(module, "get_current_user_id", lambda _: ("editor", TENANT))
             monkeypatch.setattr(module, "record_security_event", no_policy)
         monkeypatch.setattr(authorization, "get_user_role_by_tenant", lambda **_: "DEV")
-        monkeypatch.setattr(
-            agent_debug_access, "query_group_ids_by_user_in_tenant",
-            lambda user_id, tenant_id: account_access.query_group_ids_by_user_in_tenant(
-                user_id, tenant_id, session_factory=sessions,
-            ),
-        )
+        monkeypatch.setattr(agent_configuration, "get_user_tenant_by_user_id", lambda _: {"user_role": "DEV"})
+        monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+        monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None:
+                            frozenset({"agent:edit"}) if "DEV" in roles and tenant_id == TENANT else frozenset())
+
         monkeypatch.setattr(service, "get_config_snapshot", lambda: {"MAX_SKILL_UPLOAD_SIZE_MB": 1, "MAX_SKILLS_PER_TENANT": 30})
         monkeypatch.setattr(skill_db, "get_config_snapshot", service.get_config_snapshot)
         monkeypatch.setattr(service.SkillService, "_local_skills_dir", lambda *args: str(tmp_path / "installed"))
@@ -89,11 +89,20 @@ def app_client(monkeypatch, tmp_path, migrated_postgres):
                     f"---\nname: {PACKAGE}\ndescription: Fixture\nallowed-tools: [tavily_search]\n---\n{body}")
         zip_content("Original bundled content")
         with sessions() as session:
+            # The full migration seeds agents and tools. Keep this case's single-agent dataset isolated.
+            assert migrated_postgres.database.startswith("migration_test_")
+            assert session.scalar(text("SELECT current_database()")) == migrated_postgres.database
+            session.execute(text(
+                "TRUNCATE nexent.ag_tenant_agent_t, nexent.ag_tool_info_t, nexent.ag_tool_instance_t, "
+                "nexent.ag_skill_info_t, nexent.ag_skill_instance_t, nexent.ag_skill_tools_rel_t"
+            ))
             draft = AgentInfo(
                 agent_id=1, version_no=0, tenant_id=TENANT, name="example", created_by="owner",
-                ingroup_permission="EDIT", group_ids="7", delete_flag="N",
+                delete_flag="N",
             )
             session.add_all([
+                UserAccount(user_id="editor", user_email="editor@fixture.invalid", user_roles=["DEV"]),
+                UserTenant(user_id="editor", tenant_id=TENANT, delete_flag="N"),
                 TenantGroupInfo(group_id=7, group_name="Editors", tenant_id=TENANT, delete_flag="N"),
                 TenantGroupUser(group_id=7, user_id="editor", delete_flag="N"),
             ])
@@ -103,6 +112,12 @@ def app_client(monkeypatch, tmp_path, migrated_postgres):
                 {"name": "image_filter", "type": "boolean", "default": True, "optional": True},
             ])
             session.add_all([draft, tool])
+            session.flush()
+            grant_storage.replace(
+                session, tenant_id=TENANT, resource_type=ResourceType.AGENT,
+                resource_id="1", actor_id="owner", scope=GrantScope.GROUPS,
+                items=[(7, GrantAction.EDIT)],
+            )
 
         app = FastAPI()
         register_exception_handlers(app)

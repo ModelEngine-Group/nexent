@@ -13,7 +13,7 @@ case:
   automation: automated
   objective: Exercise Management HTTP configuration routes with real PostgreSQL and staged local ZIP files.
   preconditions:
-  - An isolated empty PostgreSQL database is provided as NEXENT_OFFICIAL_SKILL_TEST_DSN.
+  - The migrated_postgres fixture provisions a private database with the complete migration chain for each test.
   test_data:
     tenant: Case-owned tenant, Agent draft, source ZIP, custom Skill and Tavily Tool.
     profile: PostgreSQL and local filesystem with controlled caller identity and policy.

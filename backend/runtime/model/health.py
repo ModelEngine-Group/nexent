@@ -247,7 +247,7 @@ async def _perform_connectivity_check(
 
         # Determine TTS provider based on model_factory
         use_volc = model_factory and model_factory.lower() in [
-            "volcengine",
+            "volc",
             "volcano",
             "volcengine",
             "火山引擎",
