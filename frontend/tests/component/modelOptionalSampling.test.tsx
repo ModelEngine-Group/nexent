@@ -15,6 +15,12 @@ const api = vi.hoisted(() => ({
   validateModelOutlet: vi.fn(),
 }));
 vi.mock("../../services/modelProfileService", () => api);
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "tenant-1" } }),
+}));
+vi.mock("@/components/model/ModelGrantSettings", () => ({
+  ModelGrantSettings: () => null,
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -105,6 +111,19 @@ beforeEach(() => {
     ok: true,
     check_scope: "connection_only",
   });
+});
+
+it("keeps the form gutter stable while sampling errors appear and clear", async () => {
+  setup(saved({}));
+  const save = await ready();
+  const temperature = screen.getByRole("spinbutton", { name: "temperature" });
+  expect(temperature.closest("form")).toHaveStyle({ scrollbarGutter: "stable" });
+  fireEvent.change(temperature, { target: { value: "3" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("modelParams.allowedRange");
+  expect(save).toBeDisabled();
+  fireEvent.change(temperature, { target: { value: "1" } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await waitFor(() => expect(save).toBeEnabled());
 });
 
 it("AC-002 edits an upgraded outlet with missing sampling without inventing defaults", async () => {

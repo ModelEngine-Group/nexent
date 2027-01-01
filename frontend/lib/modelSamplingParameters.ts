@@ -11,10 +11,6 @@ export function isSamplingField(key: string): key is SamplingField {
   return key === "temperature" || key === "top_p";
 }
 
-export function samplingErrorKey(field: SamplingField) {
-  return field === "temperature" ? "modelParams.temperatureInvalid" : "modelParams.topPInvalid";
-}
-
 export function validSampling(
   field: SamplingField,
   value: unknown,

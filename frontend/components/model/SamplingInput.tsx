@@ -8,7 +8,6 @@ import { useTranslation } from "react-i18next";
 
 import {
   TOP_P_STEP,
-  samplingErrorKey,
   validSampling,
   type SamplingField,
 } from "@/lib/modelSamplingParameters";
@@ -67,6 +66,10 @@ export function SamplingInput({
     field === "top_p" && minimum === 0
       ? t("modelParams.rangeWithoutZero", { range })
       : range;
+  const current = value ?? inherited;
+  const outsideRange =
+    typeof current === "number" &&
+    (current < minimum || current > max || (field === "top_p" && current === 0));
 
   const commit = () => {
     if (!edited.current) return;
@@ -139,7 +142,9 @@ export function SamplingInput({
       </ConfigProvider>
       {invalid && (
         <p role="alert" className="text-xs text-destructive">
-          {t(samplingErrorKey(field))}
+          {outsideRange
+            ? t("modelParams.allowedRange", { range: rangeHint })
+            : t("modelParams.invalidValue")}
         </p>
       )}
     </div>

@@ -312,10 +312,16 @@ jobs:
         continue-on-error: true
         env:
           REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           base=$(git rev-parse HEAD^1)
           echo "Checking coverage against $base"
           baseline="$RUNNER_TEMP/ut-baseline-report-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/coverage.xml"
+          if [[ ! -s "$baseline" ]]; then
+            # The base push may have finished while the PR ran the full suite.
+            python3 test/ut_baseline.py "$base" "$(dirname "$baseline")" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ ! -s "$baseline" ]]; then
             # Older base runs uploaded to Codecov before the workflow saved XML artifacts.
             baseline="$RUNNER_TEMP/base-totals-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"

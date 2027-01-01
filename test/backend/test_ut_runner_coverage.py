@@ -9,7 +9,49 @@ from xml.etree import ElementTree
 import coverage
 import pytest
 
-from test import run_all_test, ut_coverage_gate
+from test import run_all_test, ut_baseline, ut_coverage_gate
+
+
+def test_late_baseline_waits_for_exact_successful_push(tmp_path, mocker):
+    pending = {"headSha": "base", "event": "push", "status": "in_progress", "databaseId": 7}
+    completed = {**pending, "status": "completed", "conclusion": "success"}
+    unrelated = [{**completed, "headSha": "other"}, {**completed, "event": "pull_request"}]
+    lookup = mocker.patch.object(ut_baseline, "_baseline_runs", side_effect=[
+        [*unrelated, pending], [*unrelated, completed],
+    ])
+    pause = mocker.patch.object(ut_baseline.time, "sleep")
+    download = mocker.patch.object(ut_baseline.subprocess, "run")
+
+    def publish_report(*args, **kwargs):
+        (tmp_path / "coverage.xml").write_text("<coverage/>")
+        return mocker.Mock(returncode=0)
+
+    download.side_effect = publish_report
+
+    ut_baseline.fetch_late_baseline("base", tmp_path)
+
+    assert lookup.call_args_list == [mocker.call("base"), mocker.call("base")]
+    pause.assert_called_once()
+    download.assert_called_once()
+    assert download.call_args.args[0][:4] == ["gh", "run", "download", "7"]
+    assert "ut-shard-coverage" in download.call_args.args[0]
+
+
+def test_missing_baseline_leaves_legacy_fallback_available(tmp_path, mocker):
+    mocker.patch.object(ut_baseline, "_baseline_runs", return_value=[])
+    pause = mocker.patch.object(ut_baseline.time, "sleep")
+    ut_baseline.fetch_late_baseline("base", tmp_path)
+    pause.assert_not_called()
+    assert not (tmp_path / "coverage.xml").exists()
+
+
+def test_pending_baseline_fails_explicitly_at_deadline(tmp_path, mocker):
+    mocker.patch.object(ut_baseline, "_baseline_runs", return_value=[
+        {"headSha": "base", "event": "push", "status": "queued"},
+    ])
+    mocker.patch.object(ut_baseline.time, "monotonic", side_effect=[100, 400])
+    with pytest.raises(TimeoutError, match="base"):
+        ut_baseline.fetch_late_baseline("base", tmp_path)
 
 
 @pytest.fixture
