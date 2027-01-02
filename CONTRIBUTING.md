@@ -83,7 +83,7 @@ git checkout -b your-branch-name
 ```
 
 ### Step 4 Make Your Changes
-🧙‍♂️ Code like a wizard! Follow our [Development Guide](https://modelengine-group.github.io/nexent/en/getting-started/development-guide) for setup instructions and coding standards. Ensure your changes are well-tested and documented.
+🧙‍♂️ Code like a wizard! Follow our [Development Guide](https://modelengine-group.github.io/nexent/en/developer-guide/overview) for setup instructions and coding standards. Ensure your changes are well-tested and documented.
 
 ### 📜 Copyright Header Requirement
 
