@@ -290,6 +290,9 @@ def test_ac003_runtime_result_contract_requires_actual_execution_before_final_an
     assert len(rendered) == 1 and rendered[0]['role'] == 'system'
     contract = text(rendered)
     assert 'Only the runtime emits RESULT, SUMMARIED_RESULT and OUTPUT_REF tags' in contract
+    assert '<OUTPUT preview="head_tail">' in contract
+    assert 'omits the middle' in contract
+    assert 'read_execution_output(output_ref' in contract
     assert 'do not generate these records yourself' in contract
     assert 'wait for the actual execution result' in contract
     assert 'the next response must confirm or revise' in contract
