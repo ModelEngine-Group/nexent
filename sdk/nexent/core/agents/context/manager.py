@@ -35,6 +35,14 @@ logger = logging.getLogger("agent_context")
 MessageFormat = Literal["codeagent", "openai_chat_completions", "openai_responses"]
 
 
+def _captured_output_size(fields: dict[str, str]) -> str:
+    """Count captured text before escaping or adding tags, not the original tool result."""
+    for channel in ("STDOUT", "OUTPUT"):
+        if fields.get(channel):
+            return f" Captured {channel}: {len(fields[channel])} characters."
+    return ""
+
+
 class ContextManager:
     """Owns ordering, budget checks, compaction and final rendering."""
 
@@ -584,7 +592,8 @@ class ContextManager:
             content.pop("summary", None)
             content.pop("output_ref", None)
             content["preview"] = (
-                text[:2000] + "\n[Execution output truncated; no original-output reference available]\n" + text[-2000:]
+                text[:2000] + "\n[Execution output truncated; no original-output reference available."
+                + _captured_output_size(content["execution_fields"]) + "]\n" + text[-2000:]
             )
             data = item.model_dump(exclude={"content", "token_estimate", "metadata"})
             return item.__class__(
@@ -615,7 +624,10 @@ class ContextManager:
             tail = "".join(lines[-20:])[-2000:]
             if len(lines) <= 40 and len(text) <= 4000:
                 return None
-            content["preview"] = head + "\n[Middle content unloaded; use OUTPUT_REF]\n" + tail
+            content["preview"] = (
+                head + "\n[Middle content unloaded; use OUTPUT_REF."
+                + _captured_output_size(record.fields) + "]\n" + tail
+            )
         data = item.model_dump(exclude={"content", "token_estimate", "metadata"})
         return item.__class__(**data, content=content,
                               metadata={**item.metadata, "representation": "compact"},
